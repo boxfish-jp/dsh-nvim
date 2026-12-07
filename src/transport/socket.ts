@@ -54,6 +54,7 @@ export const open_socket = (
   });
   socket.on('error', () => {
     current = 'closed';
+    socket.close();
   });
   return {
     status: () => current,
