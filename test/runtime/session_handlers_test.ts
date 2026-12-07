@@ -133,6 +133,31 @@ describe('sessions.list', () => {
     const result = result_of(await handlers['sessions.list']!('1', undefined));
     assert.deepEqual(result, { sessions: [{ id: 's9', title: 's9', status: 'idle' }], phase: 'ready' });
   });
+
+  it('subagent行を落とす', async () => {
+    const { handlers } = create_session_handlers(sessions_with({
+      list: {
+        getSnapshot: () => ({
+          ids: ['s1', 's2', 's3'],
+          byId: {
+            s1: { displayTitle: 'first', running: false },
+            s2: { displayTitle: 'worker', running: true, origin: 'subagent' },
+            s3: { displayTitle: 'third', running: false, parentId: 's1' },
+          },
+          phase: 'ready',
+          projectionsBySession: {},
+        }),
+      },
+    }));
+    const result = result_of(await handlers['sessions.list']!('1', undefined));
+    assert.deepEqual(result, {
+      sessions: [
+        { id: 's1', title: 'first', status: 'idle' },
+        { id: 's3', title: 'third', status: 'idle' },
+      ],
+      phase: 'ready',
+    });
+  });
 });
 
 describe('sessions.refresh', () => {

@@ -15,7 +15,7 @@
 
 :DshConnect [url]            トークン付き URL に接続する（省略時は setup の token_url）
                              接続中の再接続は受け付けない。切り替えは :DshShutdown 後
-:DshList                      セッション一覧を選び開く
+:DshList                      セッション一覧を選び開く（subagent は出さない）
 :DshRefresh                   一覧を更新して選び開く
 :DshNew                       新規セッションを作って開く
 :DshSearch [q]               セッションを検索して選び開く（引数省略時は入力）

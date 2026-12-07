@@ -37,6 +37,7 @@ export type SessionOutcome<T> =
 
 export type SessionListRow = {  readonly displayTitle?: unknown;
   readonly running?: unknown;
+  readonly origin?: unknown;
 };
 
 export type SessionListView = {
@@ -154,7 +155,9 @@ export const create_session_handlers = (
     'sessions.list': async (id) => {
       const snapshot = sessions.list.getSnapshot();
       return make_response(id, {
-        sessions: snapshot.ids.map((session_id) => summary_view(session_id, snapshot.byId[session_id])),
+        sessions: snapshot.ids
+          .filter((session_id) => snapshot.byId[session_id]?.origin !== 'subagent')
+          .map((session_id) => summary_view(session_id, snapshot.byId[session_id])),
         phase: snapshot.phase,
       });
     },
