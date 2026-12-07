@@ -40,15 +40,31 @@ describe('redact_text', () => {
     assert.equal(redact_text('(mytoken=abc)'), '(mytoken=abc)');
   });
 
-  it('引用符直後のtokenを隠す', () => {
-    assert.equal(redact_text('"token=abc"'), '"token=[redacted]');
-    assert.equal(redact_text("'TOKEN=abc'"), "'TOKEN=[redacted]");
+  it('引用符直後のtokenを隠して閉じ記号を残す', () => {
+    assert.equal(redact_text('"token=abc"'), '"token=[redacted]"');
+    assert.equal(redact_text("'TOKEN=abc'"), "'TOKEN=[redacted]'");
   });
 
-  it('括弧と区切り直後のtokenを隠す', () => {
-    assert.equal(redact_text('(token=abc)'), '(token=[redacted]');
+  it('括弧と区切り直後のtokenを隠して閉じ記号を残す', () => {
+    assert.equal(redact_text('(token=abc)'), '(token=[redacted])');
     assert.equal(redact_text('note:token=abc'), 'note:token=[redacted]');
     assert.equal(redact_text('a,token=abc'), 'a,token=[redacted]');
+  });
+
+  it('/や=や.の直後のtokenを隠す', () => {
+    assert.equal(redact_text('x/token=abc'), 'x/token=[redacted]');
+    assert.equal(redact_text('a=token=abc'), 'a=token=[redacted]');
+    assert.equal(redact_text('v1.token=abc'), 'v1.token=[redacted]');
+  });
+
+  it('空のtoken値も隠す', () => {
+    assert.equal(redact_text('?token='), '?token=[redacted]');
+    assert.equal(redact_text('?token=&next=1'), '?token=[redacted]&next=1');
+  });
+
+  it('単語末尾のtokenは隠さない', () => {
+    assert.equal(redact_text('mytoken2=abc'), 'mytoken2=abc');
+    assert.equal(redact_text('_token=abc'), '_token=abc');
   });
 });
 
