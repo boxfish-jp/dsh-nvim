@@ -1,5 +1,5 @@
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionItemsParams, TranscriptItem } from '../wire/protocol.ts';
+import type { ItemsChange, SessionItemsParams, TranscriptItem } from '../wire/protocol.ts';
 import { diff_items, project_entries } from '../view/transcript.ts';
 
 export type SessionFeedSnapshot = {
@@ -31,7 +31,7 @@ export const create_session_feed = (
   source: SessionEventFeed,
   sink: ItemsSink,
 ): SessionFeed => {
-  let previous = project_entries(source.getSnapshot().entries);
+  let previous: readonly TranscriptItem[] | undefined;
   const read = (): SessionFeedRead => {
     const snapshot = source.getSnapshot();
     previous = project_entries(snapshot.entries);
@@ -40,7 +40,9 @@ export const create_session_feed = (
   const unsubscribe = source.subscribe(() => {
     const snapshot = source.getSnapshot();
     const next = project_entries(snapshot.entries);
-    const change = diff_items(previous, next);
+    const change: ItemsChange = previous === undefined
+      ? { kind: 'append', items: [...next] }
+      : diff_items(previous, next);
     previous = next;
     sink({ sessionId: session_id, revision: snapshot.revision, change });
   });

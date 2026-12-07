@@ -61,6 +61,7 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
     assert.equal(seen.length, 1);
     const first = seen[0];
@@ -79,6 +80,7 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish([durable(turn_start(1, 0)), ...base], 2);
     assert.equal(seen.length, 1);
     assert.deepEqual(seen[0]?.change, { kind: 'append', items: [] });
@@ -92,6 +94,7 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish([durable(user_event(1, 'old')), ...base], 2);
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.change.kind, 'replace');
@@ -108,6 +111,7 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish(
       [durable(turn_start(1, 0)), durable(assistant_event(3, [text_block('half done')]))],
       2,
@@ -124,6 +128,7 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish([...base], 2);
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.revision, 2);
@@ -152,12 +157,50 @@ describe('create_session_feedの追従', () => {
     const feed = create_session_feed('s1', feeder.source, (params) => {
       seen.push(params);
     });
+    feed.read();
     feeder.publish([...base, durable(tool_result_event(5, 'c1', 'out'))], 2);
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.change.kind, 'replace');
     const items = seen[0]?.change.kind === 'replace' ? seen[0]?.change.items : [];
     assert.equal(items?.length, 1);
     assert.equal(items?.[0]?.kind, 'tool');
+    feed.dispose();
+  });
+});
+
+describe('create_session_feedの遅延読み', () => {
+  it('構築時には窓を読まない', () => {
+    let calls = 0;
+    const source = {
+      getSnapshot: () => {
+        calls += 1;
+        return { entries: [], hasMore: false, revision: 1 };
+      },
+      subscribe: (_listener: () => void) => () => {},
+    };
+    const seen: SessionItemsParams[] = [];
+    const feed = create_session_feed('s1', source, (params) => {
+      seen.push(params);
+    });
+    assert.equal(calls, 0);
+    const read = feed.read();
+    assert.equal(calls, 1);
+    assert.deepEqual(read.items, []);
+    feed.dispose();
+  });
+
+  it('初回通知の前は全体を追加で送る', () => {
+    const feeder = source_with([], 1);
+    const seen: SessionItemsParams[] = [];
+    const feed = create_session_feed('s1', feeder.source, (params) => {
+      seen.push(params);
+    });
+    feeder.publish([durable(user_event(2, 'hi'))], 2);
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0]?.change, {
+      kind: 'append',
+      items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
+    });
     feed.dispose();
   });
 });
