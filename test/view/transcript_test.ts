@@ -135,11 +135,35 @@ describe('project_entriesのtool行', () => {
   it('失敗結果をerrorにして理由を残す', () => {
     const items = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
-      durable(tool_result_event(5, 'c1', '', true)),
+      durable(tool_result_event(5, 'c1', '', true, undefined, 'nope')),
     ]);
-    assert.equal(items.length, 1);
-    const row = items[0];
-    assert.ok(row !== undefined && row.kind === 'tool' && row.status === 'error');
+    assert.deepEqual(items, [
+      {
+        kind: 'tool',
+        id: 'tool:c1',
+        seq: 4,
+        name: 'bash',
+        status: 'error',
+        text: 'Error: nope',
+      },
+    ]);
+  });
+
+  it('本文と理由がある失敗は両方残す', () => {
+    const items = project_entries([
+      durable(tool_call_event(4, 'c1', 'bash', '{}')),
+      durable(tool_result_event(5, 'c1', 'partial', true, undefined, 'nope')),
+    ]);
+    assert.deepEqual(items, [
+      {
+        kind: 'tool',
+        id: 'tool:c1',
+        seq: 4,
+        name: 'bash',
+        status: 'error',
+        text: 'partial\n\nError: nope',
+      },
+    ]);
   });
 
   it('呼び出しの無い結果をunknownで拾う', () => {
@@ -209,6 +233,23 @@ describe('project_entriesのlive行', () => {
   it('到着順に文を畳む', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half ' }),
+      live_chunk(2.6, 'a1', { type: 'text-delta', index: 1, text: 'done' }),
+    ]);
+    assert.deepEqual(items, [
+      {
+        kind: 'assistant',
+        id: 'live:a1',
+        seq: 2.5,
+        text: 'half done',
+        streaming: true,
+      },
+    ]);
+  });
+
+  it('推論は文に混ぜない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'think ' }),
       live_chunk(2.6, 'a1', { type: 'text-delta', index: 1, text: 'answer' }),
     ]);
@@ -217,7 +258,7 @@ describe('project_entriesのlive行', () => {
         kind: 'assistant',
         id: 'live:a1',
         seq: 2.5,
-        text: 'think answer',
+        text: 'answer',
         streaming: true,
       },
     ]);
@@ -257,13 +298,29 @@ describe('project_entriesのlive行', () => {
       live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' }),
       durable(assistant_event(3, [text_block('half done')])),
     ]);
-    assert.deepEqual(item_kinds(before), ['assistant', 'assistant']);
+    assert.deepEqual(
+      before.map((item) => item.id),
+      ['live:a1', 'e3'],
+    );
     const after = project_entries([
       durable(turn_start(1, 0)),
       durable(assistant_event(3, [text_block('half done')])),
     ]);
     assert.deepEqual(item_kinds(after), ['assistant']);
     assert.equal(diff_items(before, after).kind, 'replace');
+  });
+
+  it('live行をseq順に混ぜる', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(user_event(2, 'hi')),
+      live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'typing' }),
+      durable(assistant_event(4, [text_block('done')])),
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ['e2', 'live:a1', 'e4'],
+    );
   });
 });
 
@@ -311,23 +368,74 @@ describe('diff_items', () => {
 });
 
 describe('公式投影との対応', () => {
+  const happy_log: SessionEvent[] = [
+    turn_start(1, 0),
+    user_event(2, 'list files'),
+    assistant_event(3, [text_block('I will run ls.'), tool_call_block('c1', 'bash', '{"cmd":"ls"}')]),
+    tool_call_event(4, 'c1', 'bash', '{"cmd":"ls"}'),
+    tool_result_event(5, 'c1', 'a.txt\nb.txt'),
+    assistant_event(6, [text_block('Two files.')]),
+    turn_end(7, 0, { kind: 'completed' }),
+  ];
+
+  it('行列全体が期待通りになる', () => {
+    const items = project_entries(happy_log.map(durable));
+    assert.deepEqual(items, [
+      { kind: 'user', id: 'e2', seq: 2, text: 'list files' },
+      {
+        kind: 'assistant',
+        id: 'e3',
+        seq: 3,
+        text: 'I will run ls.',
+        streaming: false,
+      },
+      {
+        kind: 'tool',
+        id: 'tool:c1',
+        seq: 4,
+        name: 'bash',
+        status: 'done',
+        text: 'a.txt\nb.txt',
+      },
+      {
+        kind: 'assistant',
+        id: 'e6',
+        seq: 6,
+        text: 'Two files.',
+        streaming: false,
+      },
+    ]);
+  });
+
   it('投影の文言が公式Markdownに含まれる', () => {
-    const log: SessionEvent[] = [
-      turn_start(1, 0),
-      user_event(2, 'list files'),
-      assistant_event(3, [text_block('I will run ls.'), tool_call_block('c1', 'bash', '{"cmd":"ls"}')]),
-      tool_call_event(4, 'c1', 'bash', '{"cmd":"ls"}'),
-      tool_result_event(5, 'c1', 'a.txt\nb.txt'),
-      assistant_event(6, [text_block('Two files.')]),
-      turn_end(7, 0, { kind: 'completed' }),
-    ];
-    const items = project_entries(log.map(durable));
-    const markdown = formatSessionMarkdown(log);
+    const items = project_entries(happy_log.map(durable));
+    const markdown = formatSessionMarkdown(happy_log);
     for (const item of items) {
-      if (item.kind === 'notice') continue;
-      const key = item.kind === 'tool' ? item.name : item.text;
-      assert.ok(markdown.includes(key), `markdownに${key}が含まれる`);
+      if (item.kind === 'notice' || item.text === '') continue;
+      assert.ok(markdown.includes(item.text), `markdownに${item.text}が含まれる`);
     }
     assert.ok(markdown.includes('Two files.'));
+  });
+
+  it('通知行は公式Markdownに出ない', () => {
+    const log: SessionEvent[] = [
+      turn_start(1, 0),
+      user_event(2, 'stop now'),
+      turn_end(3, 0, { kind: 'aborted', reason: { kind: 'user' } }),
+    ];
+    const items = project_entries(log.map(durable));
+    assert.deepEqual(item_kinds(items), ['user', 'notice']);
+    const markdown = formatSessionMarkdown(log);
+    assert.ok(!markdown.includes('turn interrupted'));
+  });
+
+  it('置換は縮約通知になり本文はMarkdownに出ない', () => {
+    const log: SessionEvent[] = [user_event(2, 'hi', true, [2, 2])];
+    const items = project_entries(log.map(durable));
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e2', seq: 2, level: 'info', text: 'context compacted' },
+    ]);
+    const markdown = formatSessionMarkdown(log);
+    assert.ok(!markdown.includes('hi\n'));
   });
 });
