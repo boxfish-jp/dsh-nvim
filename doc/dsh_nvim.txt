@@ -32,11 +32,14 @@
 
 >lua
   require('dsh_nvim.init').setup({
-    node_cmd = nil,        -- 既定は exepath('node')
-    bridge_entry = nil,    -- 既定は <plugin>/src/runtime/startup.ts
+    node_cmd = nil,        -- 既定は DSH_NVIM_NODE、なければ exepath('node')
+    bridge_entry = nil,    -- 既定は DSH_NVIM_BRIDGE、なければ
+                           -- <plugin>/src/runtime/startup.ts
     token_url = nil,       -- :DshConnect の引数で渡す場合不要
   })
 <
+明示の引数は環境変数より優先される。setup を呼ばない接続では
+環境変数が揃っていれば自動で補って繋ぎ、揃わなければ断る。
 未接続のコマンドはエラーを出して何もしない。
 
 承認・質問が来ると選択肢が出る。閉じたら許可しない側で答える。
@@ -46,8 +49,8 @@
 文字列を返す。winbar や statusline に組み込める。
 
 nix で使う場合は `nix run` で起動する。node と橋の場所は
-組み込み済みのため setup 不要で `:DshConnect <url>` できる。
-引数なしの接続はできない。普段の設定は読まず単独で起動する。
-`--clean` を付けると setup が走らないため接続できない。
+環境変数でも組み込むため、VIMINIT を上書きしても
+`:DshConnect <url>` で繋がる。`--clean` ではラッパーの setup が
+走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 
  vim:tw=78:ts=8:ft=help:norl:

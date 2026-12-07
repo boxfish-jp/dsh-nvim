@@ -75,6 +75,47 @@ local function fresh_init(config)
   return fresh
 end
 
+local function with_env(values, fn)
+  local saved = {}
+  for name in pairs(values) do
+    saved[name] = vim.env[name]
+    vim.env[name] = values[name]
+  end
+  local ok, err = pcall(fn)
+  for name in pairs(values) do
+    vim.env[name] = saved[name]
+  end
+  if not ok then
+    error(err, 2)
+  end
+end
+
+local function without_env(names, fn)
+  local saved = {}
+  for _, name in ipairs(names) do
+    saved[name] = vim.env[name]
+    vim.env[name] = nil
+  end
+  local ok, err = pcall(fn)
+  for _, name in ipairs(names) do
+    vim.env[name] = saved[name]
+  end
+  if not ok then
+    error(err, 2)
+  end
+end
+
+local env_names = { 'DSH_NVIM_NODE', 'DSH_NVIM_BRIDGE' }
+
+local function bare_init()
+  package.loaded['dsh_nvim.init'] = nil
+  bridge_options = nil
+  bridge_responses = {}
+  open_count = 0
+  pending_ready = {}
+  return require('dsh_nvim.init')
+end
+
 local function with_stubs(select_answers, text, fn)
   stub_ui(select_answers, text)
   local ok, err = pcall(fn)
@@ -95,17 +136,19 @@ describe('init connect', function()
   end)
   it('setupなしのconnectを穏当に落とす', function()
     with_stubs({}, nil, function()
-      package.loaded['dsh_nvim.init'] = nil
-      bridge_options = nil
-      bridge_responses = {}
-      open_count = 0
-      pending_ready = {}
-      local fresh = require('dsh_nvim.init')
-      fresh.connect('http://x/?token=t')
-      check_eq(open_count, 0)
-      check_eq(bridge_options, nil)
-      check_eq(#notified, 1)
-      check_true(notified[1]:find('setup') ~= nil)
+      without_env(env_names, function()
+        package.loaded['dsh_nvim.init'] = nil
+        bridge_options = nil
+        bridge_responses = {}
+        open_count = 0
+        pending_ready = {}
+        local fresh = require('dsh_nvim.init')
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 0)
+        check_eq(bridge_options, nil)
+        check_eq(#notified, 1)
+        check_true(notified[1]:find('setup') ~= nil)
+      end)
     end)
   end)
   it('読めないentryを落とす', function()
@@ -150,6 +193,80 @@ describe('init connect', function()
       check_eq(open_count, 1)
       check_eq(#notified, 1)
       check_true(notified[1]:find('DshShutdown') ~= nil)
+    end)
+  end)
+end)
+
+describe('init env fallback', function()
+  it('setupなしでもenvがあれば繋ぐ', function()
+    with_stubs({}, nil, function()
+      with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'test/lua/run.lua' }, function()
+        local fresh = bare_init()
+        bridge_responses = { { err = nil, handle = { request = function()
+        end, close = function()
+        end } } }
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 1)
+        check_eq(bridge_options.node_cmd, 'env-node')
+        check_eq(bridge_options.bridge_entry, 'test/lua/run.lua')
+      end)
+    end)
+  end)
+  it('setup省略時はenvで補う', function()
+    with_stubs({}, nil, function()
+      with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'test/lua/run.lua' }, function()
+        local fresh = bare_init()
+        fresh.setup()
+        bridge_responses = { { err = nil, handle = { request = function()
+        end, close = function()
+        end } } }
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 1)
+        check_eq(bridge_options.node_cmd, 'env-node')
+        check_eq(bridge_options.bridge_entry, 'test/lua/run.lua')
+      end)
+    end)
+  end)
+  it('field省略時はenvで補う', function()
+    with_stubs({}, nil, function()
+      with_env({ DSH_NVIM_NODE = 'env-node' }, function()
+        local fresh = bare_init()
+        fresh.setup({ bridge_entry = 'test/lua/run.lua' })
+        bridge_responses = { { err = nil, handle = { request = function()
+        end, close = function()
+        end } } }
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 1)
+        check_eq(bridge_options.node_cmd, 'env-node')
+        check_eq(bridge_options.bridge_entry, 'test/lua/run.lua')
+      end)
+    end)
+  end)
+  it('明示引数がenvに勝つ', function()
+    with_stubs({}, nil, function()
+      with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'env-bridge' }, function()
+        local fresh = bare_init()
+        fresh.setup({ node_cmd = 'given-node', bridge_entry = 'test/lua/run.lua' })
+        bridge_responses = { { err = nil, handle = { request = function()
+        end, close = function()
+        end } } }
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 1)
+        check_eq(bridge_options.node_cmd, 'given-node')
+        check_eq(bridge_options.bridge_entry, 'test/lua/run.lua')
+      end)
+    end)
+  end)
+  it('envもなければ親切に断る', function()
+    with_stubs({}, nil, function()
+      without_env(env_names, function()
+        local fresh = bare_init()
+        fresh.connect('http://x/?token=t')
+        check_eq(open_count, 0)
+        check_eq(bridge_options, nil)
+        check_eq(#notified, 1)
+        check_true(notified[1]:find('setup') ~= nil)
+      end)
     end)
   end)
 end)

@@ -75,17 +75,29 @@ local function on_notification(method, params)
   end
 end
 
+local function env_value(name)
+  local value = vim.env[name]
+  if value == nil or value == '' then
+    return nil
+  end
+  return value
+end
+
 function init.setup(options)
   local source = debug.getinfo(1, 'S').source:sub(2)
   local root = vim.fn.fnamemodify(source, ':h:h:h')
+  local given = options or {}
   config = {
-    node_cmd = options.node_cmd,
-    bridge_entry = options.bridge_entry or (root .. '/src/runtime/startup.ts'),
-    token_url = options.token_url,
+    node_cmd = given.node_cmd or env_value('DSH_NVIM_NODE'),
+    bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or (root .. '/src/runtime/startup.ts'),
+    token_url = given.token_url,
   }
 end
 
 function init.connect(url)
+  if config.bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
+    init.setup()
+  end
   if config.bridge_entry == nil then
     ui.show_error('setup が呼ばれていません。--clean を外して起動してください')
     return
