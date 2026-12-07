@@ -212,6 +212,67 @@ describe('start_bridge', () => {
     assert.equal(parts.destroyed(), 1);
   });
 
+  it('組み立て途中の失敗で部分購読を閉じる', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const unsubscribed: string[] = [];
+    const hooks: BridgeHooks = {
+      ...hooks_with(fakes),
+      boot: async () => ({
+        ...fakes.runtime,
+        remote: {
+          $on: (event: 'approval/request' | 'user-questions/request'): (() => void) => {
+            if (event === 'user-questions/request') throw new Error('no question');
+            return () => {
+              unsubscribed.push(event);
+            };
+          },
+        },
+      }),
+    };
+    await start_bridge(parts.io, hooks);
+    assert.deepEqual(parts.exits, [1]);
+    assert.ok(parts.logs.some((line) => line.includes('bridge startup failed')));
+    assert.ok(parts.logs.every((line) => !line.includes('abc')));
+    assert.deepEqual(unsubscribed, ['approval/request']);
+    assert.equal(fakes.closed(), 1);
+    assert.equal(parts.destroyed(), 1);
+  });
+
+  it('失敗時のteardownは無効にする', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const hooks: BridgeHooks = {
+      ...hooks_with(fakes),
+      exchange: async () => {
+        throw new Error('down');
+      },
+    };
+    const control = await start_bridge(parts.io, hooks);
+    control.teardown(9);
+    assert.equal(fakes.closed(), 0);
+    assert.deepEqual(parts.exits, [1]);
+  });
+
+  it('生成済み終了の失敗でも終了する', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with({
+      readied: () => {
+        throw new Error('not ready');
+      },
+      closed: () => {
+        throw new Error('close down');
+      },
+    });
+    await start_bridge(parts.io, hooks_with(fakes));
+    await flush();
+    assert.deepEqual(parts.exits, [1]);
+    assert.ok(parts.logs.some((line) => line.includes('runtime close failed')));
+    assert.ok(parts.logs.every((line) => !line.includes('abc')));
+    assert.equal(fakes.closed(), 1);
+    assert.equal(parts.destroyed(), 1);
+  });
+
   it('起動して一覧に応答する', async () => {
     const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
     const exchanged: { endpoint?: unknown; cookie?: unknown } = {};

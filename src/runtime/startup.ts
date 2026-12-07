@@ -15,7 +15,7 @@ import {
   type DshRuntime,
   type RuntimeFetch,
 } from './dsh_client.ts';
-import { create_session_handlers, type SessionCatalog } from './session_handlers.ts';
+import { create_session_handlers, type SessionCatalog, type SessionHandlerSet } from './session_handlers.ts';
 
 export type StartupArgs =
   | { readonly ok: true; readonly endpoint: TokenEndpoint }
@@ -90,7 +90,31 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     io.stdin.destroy();
     return { teardown: () => {} };
   }
+  let torn = false;
+  let attached: ReturnType<typeof attach_interaction_broker> | undefined;
+  let session_set: SessionHandlerSet | undefined;
   let runtime: BridgeRuntime | undefined;
+  const stops: Array<() => void> = [];
+  const teardown = (code: number): void => {
+    if (torn) return;
+    torn = true;
+    attached?.detach();
+    while (stops.length > 0) stops.pop()?.();
+    session_set?.dispose();
+    if (runtime !== undefined) {
+      const closing = runtime;
+      void closing.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
+    }
+    io.set_exit(code);
+  };
+  const track_stop = (stop: () => void): (() => void) => {
+    stops.push(stop);
+    return () => {
+      const at = stops.indexOf(stop);
+      if (at >= 0) stops.splice(at, 1);
+      stop();
+    };
+  };
   try {
     const cookie = await hooks.exchange(fetch, resolved.endpoint);
     runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie });
@@ -107,9 +131,10 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
       live.sessions,
       (params) => emit('session.items', params),
     );
-    const attached = attach_interaction_broker(
-      (listener) => live.remote.$on('approval/request', listener),
-      (listener) => live.remote.$on('user-questions/request', listener),
+    session_set = session;
+    attached = attach_interaction_broker(
+      (listener: ApprovalListener) => track_stop(live.remote.$on('approval/request', listener)),
+      (listener: QuestionListener) => track_stop(live.remote.$on('user-questions/request', listener)),
       (owner) => {
         if (!(owner instanceof Context)) return undefined;
         return live.sessions.scopeOf(owner);
@@ -122,27 +147,11 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     );
     const interaction = create_interaction_handlers(attached);
     const handlers = { ...session.handlers, ...interaction };
-    let torn = false;
-    const teardown = (code: number): void => {
-      if (torn) return;
-      torn = true;
-      attached.detach();
-      session.dispose();
-      void live.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
-      io.set_exit(code);
-    };
     start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
     return { teardown };
   } catch (cause) {
     log_failure(io.write_log, 'bridge startup failed', cause);
-    if (runtime !== undefined) {
-      try {
-        await runtime.close();
-      } catch (close_cause) {
-        log_failure(io.write_log, 'runtime close failed', close_cause);
-      }
-    }
-    io.set_exit(1);
+    teardown(1);
     io.stdin.destroy();
     return { teardown: () => {} };
   }
