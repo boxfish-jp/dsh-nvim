@@ -113,13 +113,13 @@ describe('collect_checks', () => {
     assert.equal(checks[1]?.ok, true);
   });
 
-  it('未導入のsurfaceを落とす', async () => {
+  it('導入済みのsurfaceを通す', async () => {
     const checks = await collect_checks();
-    assert.equal(checks[2]?.ok, false);
+    assert.equal(checks[2]?.ok, true);
   });
 
   it('exit_code_forと整合する', async () => {
     const checks = await collect_checks();
-    assert.equal(exit_code_for(checks), 1);
+    assert.equal(exit_code_for(checks), 0);
   });
 });
