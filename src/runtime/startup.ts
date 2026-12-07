@@ -1,5 +1,4 @@
 import { Context } from '@deepseek-ai/cordis';
-import type {} from '@deepseek-ai/dsh-api-remotes/types';
 import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts';
 import { attach_interaction_broker, type ApprovalListener, type QuestionListener } from '../interactions/broker.ts';
 import { create_interaction_handlers } from '../interactions/handlers.ts';
@@ -69,7 +68,7 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
   };
 };
 
-export const default_hooks = (fetch_impl: RuntimeFetch): BridgeHooks => ({
+export const default_hooks = (): BridgeHooks => ({
   exchange: (impl, endpoint) => exchange_cookie(cookie_fetch(impl), endpoint),
   boot: async (options) => to_bridge(await boot_runtime(options)),
 });
@@ -83,13 +82,13 @@ export type BridgeIO = {
   readonly argv: readonly string[];
 };
 
-export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<void> => {
+export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<BridgeControl> => {
   const resolved = resolve_startup(io.argv);
   if (!resolved.ok) {
     io.write_log(resolved.message);
     io.set_exit(2);
     io.stdin.destroy();
-    return;
+    return { teardown: () => {} };
   }
   let runtime: BridgeRuntime;
   try {
@@ -100,7 +99,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<vo
     log_failure(io.write_log, 'bridge startup failed', cause);
     io.set_exit(1);
     io.stdin.destroy();
-    return;
+    return { teardown: () => {} };
   }
   const emit = (method: string, params: unknown): void => {
     try {
@@ -138,33 +137,50 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<vo
     io.set_exit(code);
   };
   start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
+  return { teardown };
+};
+
+export type BridgeControl = {
+  readonly teardown: (code: number) => void;
 };
 
 const start_real = (): void => {
-  void start_bridge(
-    {
-      stdin: process.stdin,
-      write_stdout: (line) => {
-        process.stdout.write(line);
-      },
-      write_log: (line) => {
-        process.stderr.write(`${line}\n`);
-      },
-      set_exit: (code) => {
-        process.exitCode = code;
-      },
-      versions: {
-        bridge: String(manifest['version'] ?? '0.0.0'),
-        dsh: String(manifest['dshVersion'] ?? 'unknown'),
-      },
-      argv: process.argv,
+  const io: BridgeIO = {
+    stdin: process.stdin,
+    write_stdout: (line) => {
+      process.stdout.write(line);
     },
-    default_hooks(fetch),
-  );
-  process.stdout.on('error', () => {
-    process.exitCode = 1;
+    write_log: (line) => {
+      process.stderr.write(`${line}\n`);
+    },
+    set_exit: (code) => {
+      process.exitCode = code;
+    },
+    versions: {
+      bridge: String(manifest['version'] ?? '0.0.0'),
+      dsh: String(manifest['dshVersion'] ?? 'unknown'),
+    },
+    argv: process.argv,
+  };
+  let finish = (code: number): void => {
+    process.exitCode = code;
     process.stdin.destroy();
+  };
+  process.stdout.on('error', () => {
+    finish(1);
   });
+  void start_bridge(io, default_hooks()).then(
+    (control) => {
+      finish = (code) => {
+        control.teardown(code);
+        process.stdin.destroy();
+      };
+    },
+    (cause) => {
+      log_failure(io.write_log, 'bridge startup failed', cause);
+      finish(1);
+    },
+  );
 };
 
 if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real();

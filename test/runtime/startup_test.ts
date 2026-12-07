@@ -5,6 +5,7 @@ import { resolve_startup, start_bridge, type BridgeHooks, type BridgeIO, type Br
 import type { SessionCatalog } from '../../src/runtime/session_handlers.ts';
 import type { StdinLike } from '../../src/main.ts';
 import type { ApprovalListener, QuestionListener } from '../../src/interactions/broker.ts';
+import { is_record } from '../../src/wire/protocol.ts';
 const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => ({
   list: {
     getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready' }),
@@ -89,9 +90,15 @@ const runtime_with = (overrides?: {
     assert.ok(entry !== undefined);
     return entry.listener;
   };
+  const question_listener = (): ApprovalListener | QuestionListener => {
+    const entry = calls.find((call) => call.event === 'user-questions/request');
+    assert.ok(entry !== undefined);
+    return entry.listener;
+  };
   return {
     runtime,
     approval_listener,
+    question_listener,
     unsubscribed,
     closed: () => closed,
     readied: () => readied,
@@ -224,5 +231,51 @@ describe('start_bridge', () => {
     assert.equal(fakes.closed(), 1);
     assert.deepEqual(fakes.unsubscribed, ['approval/request', 'user-questions/request']);
     assert.equal(parts.destroyed(), 1);
+  });
+
+  it('質問の保留中に終了で落とす', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    await start_bridge(parts.io, hooks_with(fakes));
+    const answered = Reflect.apply(fakes.question_listener(), {}, [{
+      questions: [{ id: 'q1', question: 'Pick' }],
+    }, () => {
+      throw new Error('must claim, not delegate');
+    }]);
+    const settled = assert.rejects(answered, /interaction channel closed/);
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' });
+    await flush();
+    await settled;
+    assert.deepEqual(parts.exits, [0]);
+    assert.equal(fakes.closed(), 1);
+    assert.deepEqual(fakes.unsubscribed, ['approval/request', 'user-questions/request']);
+    const closed = replies_of(parts.lines).filter((line) => is_record(line) && line['method'] === 'interaction.closed');
+    assert.deepEqual(closed, [{
+      kind: 'notification',
+      method: 'interaction.closed',
+      params: { id: 'q1', outcome: 'unavailable' },
+    }]);
+  });
+
+  it('teardownは正式な終了経路に寄せる', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const control = await start_bridge(parts.io, hooks_with(fakes));
+    control.teardown(1);
+    assert.deepEqual(parts.exits, [1]);
+    assert.deepEqual(fakes.unsubscribed, ['approval/request', 'user-questions/request']);
+    assert.equal(fakes.closed(), 1);
+  });
+
+  it('teardownは先勝ちにする', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const control = await start_bridge(parts.io, hooks_with(fakes));
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' });
+    await flush();
+    assert.deepEqual(parts.exits, [0]);
+    control.teardown(1);
+    assert.deepEqual(parts.exits, [0]);
+    assert.equal(fakes.closed(), 1);
   });
 });

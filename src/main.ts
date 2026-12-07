@@ -155,8 +155,3 @@ export const start = (
     fatal();
   });
 };
-
-export const on_stdout_error = (stdin: StdinLike, set_exit: (code: number) => void): void => {
-  set_exit(1);
-  stdin.destroy();
-};
