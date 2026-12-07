@@ -46,7 +46,7 @@ export const open_socket = (
 ): SocketHandle => {
   let current: ConnectionStatus = 'connecting';
   const socket = factory(to_socket_url(url), socket_headers(cookie));
-  const to_closed = (): void => {
+  const close_once = (): void => {
     if (current === 'closed') return;
     current = 'closed';
     socket.close();
@@ -54,11 +54,11 @@ export const open_socket = (
   socket.on('open', () => {
     if (current === 'connecting') current = 'open';
   });
-  socket.on('close', to_closed);
-  socket.on('error', to_closed);
+  socket.on('close', close_once);
+  socket.on('error', close_once);
   return {
     status: () => current,
-    close: to_closed,
+    close: close_once,
     socket,
   };
 };
