@@ -40,7 +40,6 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
   };
   const receive = (frames: readonly FrameResult[]): void => {
     for (const frame of frames) {
-      if (frame.status === 'empty') continue;
       if (frame.status === 'error') {
         log('discarding unparsable line');
         continue;
@@ -110,7 +109,7 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
 };
 
 export type StdinLike = {
-  readonly setEncoding: (encoding: string) => void;
+  readonly setEncoding: (encoding: BufferEncoding) => unknown;
   readonly on: (event: string, listener: (value?: unknown) => void) => void;
   readonly destroy: () => void;
 };

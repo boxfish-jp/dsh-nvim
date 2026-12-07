@@ -11,8 +11,8 @@ const context = (overrides?: Partial<ServerContext>): ServerContext => ({
 });
 
 describe('handle_message', () => {
-  it('helloに版と橋名を返す', () => {
-    const reply = handle_message(make_request(1, 'hello', { client: 'dsh-nvim', version: 1 }), context());
+  it('helloに版と橋名を返す', async () => {
+    const reply = await handle_message(make_request(1, 'hello', { client: 'dsh-nvim', version: 1 }), context());
     assert.deepEqual(reply, {
       kind: 'response',
       id: 1,
@@ -20,8 +20,8 @@ describe('handle_message', () => {
     });
   });
 
-  it('helloの版違いにversion_mismatchを返す', () => {
-    const reply = handle_message(make_request(2, 'hello', { client: 'dsh-nvim', version: 9 }), context());
+  it('helloの版違いにversion_mismatchを返す', async () => {
+    const reply = await handle_message(make_request(2, 'hello', { client: 'dsh-nvim', version: 9 }), context());
     assert.deepEqual(reply, {
       kind: 'response',
       id: 2,
@@ -29,24 +29,24 @@ describe('handle_message', () => {
     });
   });
 
-  it('helloのparams欠如にinvalid_paramsを返す', () => {
-    const reply = handle_message(make_request(3, 'hello'), context());
+  it('helloのparams欠如にinvalid_paramsを返す', async () => {
+    const reply = await handle_message(make_request(3, 'hello'), context());
     assert.equal(reply?.kind, 'response');
     assert.equal(reply?.kind === 'response' && 'error' in reply ? reply.error.code : undefined, ERROR_CODES.invalid_params);
   });
 
-  it('helloのparams型違いにinvalid_paramsを返す', () => {
-    const reply = handle_message(make_request(3, 'hello', { client: 42, version: 1 }), context());
+  it('helloのparams型違いにinvalid_paramsを返す', async () => {
+    const reply = await handle_message(make_request(3, 'hello', { client: 42, version: 1 }), context());
     assert.equal(reply?.kind, 'response');
     assert.equal(reply?.kind === 'response' && 'error' in reply ? reply.error.code : undefined, ERROR_CODES.invalid_params);
   });
 
-  it('shutdownにackを返す', () => {
-    const reply = handle_message(make_request(4, 'shutdown'), context());
+  it('shutdownにackを返す', async () => {
+    const reply = await handle_message(make_request(4, 'shutdown'), context());
     assert.deepEqual(reply, { kind: 'response', id: 4, result: { ok: true } });
   });
 
-  it('shutdownで閉じない', () => {
+  it('shutdownで閉じない', async () => {
     let closed = 0;
     handle_message(
       make_request(4, 'shutdown'),
@@ -55,8 +55,8 @@ describe('handle_message', () => {
     assert.equal(closed, 0);
   });
 
-  it('未知methodにmethod_not_foundを返す', () => {
-    const reply = handle_message(make_request(5, 'future.method'), context());
+  it('未知methodにmethod_not_foundを返す', async () => {
+    const reply = await handle_message(make_request(5, 'future.method'), context());
     assert.deepEqual(reply, {
       kind: 'response',
       id: 5,
@@ -64,8 +64,8 @@ describe('handle_message', () => {
     });
   });
 
-  it('接続が必要なmethodにsession_requiredを返す', () => {
-    const reply = handle_message(make_request(6, 'sessions.list'), context());
+  it('接続が必要なmethodにsession_requiredを返す', async () => {
+    const reply = await handle_message(make_request(6, 'sessions.list'), context());
     assert.deepEqual(reply, {
       kind: 'response',
       id: 6,
@@ -113,6 +113,7 @@ describe('handle_message', () => {
         },
       },
     );
+    assert.ok(reply);
     assert.equal(reply.kind, 'response');
     const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
     assert.ok(failure !== undefined);
@@ -131,6 +132,7 @@ describe('handle_message', () => {
         },
       },
     );
+    assert.ok(reply);
     assert.equal(reply.kind, 'response');
     const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
     assert.ok(failure !== undefined);
@@ -149,6 +151,7 @@ describe('handle_message', () => {
         },
       },
     );
+    assert.ok(reply);
     assert.equal(reply.kind, 'response');
     const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
     assert.ok(failure !== undefined);

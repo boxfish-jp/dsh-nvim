@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { create_loop, log_failure, on_stdout_error, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
 import { ERROR_CODES } from '../../src/wire/protocol.ts';
+import type { SessionHandlers } from '../../src/wire/server.ts';
 
 const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
@@ -314,7 +315,7 @@ describe('start', () => {
 });
 
 describe('create_loop with handlers', () => {
-  const harness_with = (handlers: Record<string, (id: unknown, params: unknown) => Promise<unknown>>) => {
+  const harness_with = (handlers: SessionHandlers) => {
     const out: string[] = [];
     const logs: string[] = [];
     const state: { closed: number; fatal: unknown[] } = { closed: 0, fatal: [] };
