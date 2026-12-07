@@ -121,6 +121,22 @@ describe('exchange_cookie', () => {
     assert.equal(failure.message.includes('leaked'), false);
   });
 
+  it('交換失敗の原因を残す', async () => {
+    const root = new Error('down');
+    const failure = await exchange_cookie(
+      async () => {
+        throw root;
+      },
+      { origin: 'http://example.invalid', token: 'leaked' },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    assert.ok(failure instanceof Error);
+    assert.equal(failure.message.includes('leaked'), false);
+    assert.equal(failure.cause, root);
+  });
+
   it('空tokenでTypeErrorを投げる', async () => {
     await assert.rejects(
       exchange_cookie(async () => ({ headers: { getSetCookie: () => [] } }), { origin: 'http://example.invalid', token: '' }),

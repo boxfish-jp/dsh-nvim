@@ -37,8 +37,8 @@ export const exchange_cookie = async (fetch_like: CookieFetch, endpoint: TokenEn
   let response: CookieResponse;
   try {
     response = await fetch_like(connect_url);
-  } catch {
-    throw new Error(`connect to ${endpoint.origin}/connect failed`);
+  } catch (cause) {
+    throw new Error(`connect to ${endpoint.origin}/connect failed`, { cause });
   }
   const pairs = response.headers.getSetCookie()
     .map((line) => line.split(';', 1)[0] ?? '')
