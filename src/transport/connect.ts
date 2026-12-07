@@ -10,11 +10,17 @@ export const parse_token_url = (raw: string): TokenEndpoint => {
   return { origin: url.origin, token };
 };
 
-export const build_connect_url = (endpoint: TokenEndpoint): string =>
-  `${endpoint.origin}/connect?token=${encodeURIComponent(endpoint.token)}&interactions=answer`;
+const build_connect_path = (token: string): string =>
+  `/connect?token=${encodeURIComponent(token)}&interactions=answer`;
+
+export const build_connect_url = (endpoint: TokenEndpoint): string => {
+  if (endpoint.token === '') throw new TypeError('token must be a non-empty string');
+  const base = new URL(endpoint.origin);
+  return `${base.origin}${build_connect_path(endpoint.token)}`;
+};
 
 export const redact_url = (raw: string): string =>
-  raw.replace(/([?&]token=)[^&]*/u, '$1[redacted]');
+  raw.replace(/([?&#;]token=)[^&#;]*/gu, '$1[redacted]');
 
 export type CookieHeaders = {
   readonly getSetCookie: () => readonly string[];
@@ -26,8 +32,14 @@ export type CookieResponse = {
 
 export type CookieFetch = (url: string) => Promise<CookieResponse>;
 
-export const exchange_cookie = async (fetch_like: CookieFetch, connect_url: string): Promise<string> => {
-  const response = await fetch_like(connect_url);
+export const exchange_cookie = async (fetch_like: CookieFetch, endpoint: TokenEndpoint): Promise<string> => {
+  const connect_url = build_connect_url(endpoint);
+  let response: CookieResponse;
+  try {
+    response = await fetch_like(connect_url);
+  } catch {
+    throw new Error(`connect to ${endpoint.origin}/connect failed`);
+  }
   const pairs = response.headers.getSetCookie()
     .map((line) => line.split(';', 1)[0] ?? '')
     .filter((pair) => pair !== '');
@@ -46,4 +58,9 @@ export const fetch_with_cookie = (
   base: string,
   cookie: string,
 ): ((path: string) => Promise<unknown>) =>
-  (path: string): Promise<unknown> => fetch_impl(new URL(path, base), { headers: { cookie } });
+  (path: string): Promise<unknown> => (async (): Promise<unknown> => {
+    const base_url = new URL(base);
+    const resolved = new URL(path, base_url);
+    if (resolved.origin !== base_url.origin) throw new TypeError('cookie is only sent to the connection origin');
+    return fetch_impl(resolved, { headers: { cookie } });
+  })();
