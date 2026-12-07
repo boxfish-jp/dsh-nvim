@@ -77,6 +77,49 @@ describe('handle_message', () => {
     assert.notEqual(ERROR_CODES.session_required, ERROR_CODES.method_not_found);
   });
 
+  it('表があるmethodは委譲する', async () => {
+    const reply = await handle_message(
+      make_request(6, 'sessions.list', undefined),
+      context(),
+      { 'sessions.list': async (id) => make_response(id, { sessions: [], phase: 'pending' }) },
+    );
+    assert.deepEqual(reply, {
+      kind: 'response',
+      id: 6,
+      result: { sessions: [], phase: 'pending' },
+    });
+  });
+
+  it('表にない既知methodはsession_requiredにする', async () => {
+    const reply = await handle_message(
+      make_request(6, 'sessions.list', undefined),
+      context(),
+      {},
+    );
+    assert.deepEqual(reply, {
+      kind: 'response',
+      id: 6,
+      error: { code: ERROR_CODES.session_required, message: 'method sessions.list needs a live session' },
+    });
+  });
+
+  it('委譲の失敗はinternal_errorにする', async () => {
+    const reply = await handle_message(
+      make_request(6, 'sessions.list', undefined),
+      context(),
+      {
+        'sessions.list': async () => {
+          throw new Error('broken handler');
+        },
+      },
+    );
+    assert.deepEqual(reply, {
+      kind: 'response',
+      id: 6,
+      error: { code: ERROR_CODES.internal_error, message: 'session handler failed' },
+    });
+  });
+
   it('notificationに応答しない', () => {
     assert.equal(handle_message(make_notification('session.items', { a: 1 }), context()), undefined);
   });

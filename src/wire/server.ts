@@ -1,4 +1,4 @@
-import { ERROR_CODES, is_known_method, make_error_response, make_response, negotiate_hello, type WireMessage, type WireResponse } from '../wire/protocol.ts';
+import { ERROR_CODES, is_known_method, make_error_response, make_response, negotiate_hello, type WireId, type WireMessage, type WireResponse } from '../wire/protocol.ts';
 
 export type ServerContext = {
   readonly bridge: string;
@@ -6,7 +6,11 @@ export type ServerContext = {
   readonly on_shutdown: () => void;
 };
 
-export const handle_message = (message: WireMessage, ctx: ServerContext): WireResponse | undefined => {
+export type SessionHandler = (id: WireId, params: unknown) => Promise<WireResponse>;
+
+export type SessionHandlers = { readonly [method: string]: SessionHandler | undefined };
+
+export const handle_message = (message: WireMessage, ctx: ServerContext, handlers?: SessionHandlers): WireResponse | Promise<WireResponse> | undefined => {
   if (message.kind !== 'request') return undefined;
   if (message.method === 'hello') {
     const outcome = negotiate_hello(message.params, ctx);
@@ -20,5 +24,16 @@ export const handle_message = (message: WireMessage, ctx: ServerContext): WireRe
   if (!is_known_method(message.method)) {
     return make_error_response(message.id, ERROR_CODES.method_not_found, `unknown method ${message.method}`);
   }
-  return make_error_response(message.id, ERROR_CODES.session_required, `method ${message.method} needs a live session`);
+  const handler = handlers?.[message.method];
+  if (handler === undefined) {
+    return make_error_response(message.id, ERROR_CODES.session_required, `method ${message.method} needs a live session`);
+  }
+  try {
+    return Promise.resolve(handler(message.id, message.params)).then(
+      (response) => response,
+      () => make_error_response(message.id, ERROR_CODES.internal_error, 'session handler failed'),
+    );
+  } catch {
+    return make_error_response(message.id, ERROR_CODES.internal_error, 'session handler failed');
+  }
 };

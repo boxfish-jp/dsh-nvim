@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { format_error } from './transport/redact.ts';
 import { create_framer, encode_line, type FrameResult } from './wire/framing.ts';
-import { parse_message, type WireMessage } from './wire/protocol.ts';
-import { handle_message, type ServerContext } from './wire/server.ts';
+import { parse_message, type WireMessage, type WireResponse } from './wire/protocol.ts';
+import { handle_message, type ServerContext, type SessionHandlers } from './wire/server.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 export type LineWriter = (line: string) => void;
@@ -22,7 +22,7 @@ export type Loop = {
 const is_shutdown_request = (message: WireMessage): boolean =>
   message.kind === 'request' && message.method === 'shutdown';
 
-export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWriter, on_fatal: FatalHook): Loop => {
+export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWriter, on_fatal: FatalHook, handlers?: SessionHandlers): Loop => {
   const framer = create_framer();
   const receive = (frames: readonly FrameResult[]): void => {
     for (const frame of frames) {
@@ -37,8 +37,16 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         continue;
       }
       try {
-        const reply = handle_message(parsed.message, ctx);
-        if (reply !== undefined) write(encode_line(reply));
+        const reply = handle_message(parsed.message, ctx, handlers);
+        if (reply === undefined) continue;
+        if (reply instanceof Promise) {
+          reply.then(
+            (settled: WireResponse) => write(encode_line(settled)),
+            (cause: unknown) => log_failure(log, 'session reply failed', cause),
+          );
+        } else {
+          write(encode_line(reply));
+        }
         if (is_shutdown_request(parsed.message)) ctx.on_shutdown();
       } catch (cause) {
         log_failure(log, 'message handling failed', cause);
@@ -74,6 +82,7 @@ export const start = (
   write_log: LineWriter,
   set_exit: (code: number) => void,
   versions: BridgeVersions,
+  handlers?: SessionHandlers,
 ): void => {
   const shutdown = (): void => {
     set_exit(0);
@@ -88,6 +97,7 @@ export const start = (
     { ...versions, on_shutdown: shutdown },
     write_log,
     fatal,
+    handlers,
   );
   stdin.setEncoding('utf8');
   stdin.on('data', (chunk) => loop.on_data(String(chunk)));

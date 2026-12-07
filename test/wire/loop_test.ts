@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { create_loop, log_failure, on_stdout_error, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
+import { ERROR_CODES } from '../../src/wire/protocol.ts';
 
 const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
@@ -300,5 +301,51 @@ describe('start', () => {
     emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}\n');
     assert.deepEqual(codes, [1]);
     assert.equal(double.state.destroyed, 1);
+  });
+});
+
+describe('create_loop with handlers', () => {
+  const harness_with = (handlers: Record<string, (id: unknown, params: unknown) => Promise<unknown>>) => {
+    const out: string[] = [];
+    const logs: string[] = [];
+    const state: { closed: number; fatal: unknown[] } = { closed: 0, fatal: [] };
+    const loop = create_loop(
+      (line) => out.push(line),
+      { ...versions, on_shutdown: () => { state.closed += 1; } },
+      (line) => logs.push(line),
+      (cause) => state.fatal.push(cause),
+      handlers,
+    );
+    return { out, logs, state, loop };
+  };
+
+  it('遅延応答を確定後に書く', async () => {
+    const h = harness_with({
+      'sessions.list': async (id) => ({ kind: 'response', id, result: { sessions: [], phase: 'pending' } }),
+    });
+    h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    assert.equal(h.out.length, 0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(h.out.length, 1);
+    assert.deepEqual(JSON.parse(h.out[0] ?? ''), { kind: 'response', id: 1, result: { sessions: [], phase: 'pending' } });
+  });
+
+  it('委譲失敗を書いて続けられる', async () => {
+    const h = harness_with({
+      'sessions.list': async () => {
+        throw new Error('broken');
+      },
+    });
+    h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(h.out.length, 1);
+    assert.deepEqual(JSON.parse(h.out[0] ?? ''), {
+      kind: 'response',
+      id: 1,
+      error: { code: ERROR_CODES.internal_error, message: 'session handler failed' },
+    });
+    assert.deepEqual(h.state.fatal, []);
+    h.loop.on_data('{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.equal(h.out.length, 2);
   });
 });
