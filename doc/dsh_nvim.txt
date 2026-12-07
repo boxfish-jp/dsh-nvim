@@ -1,0 +1,48 @@
+*dsh-nvim.txt*  DSH の Neovim フロントエンド
+
+==============================================================================
+使い方                                                     *dsh-nvim-usage*
+
+1. `:DshConnect <url>` で `dsh web` のトークン付き URL に接続する。
+   URL は `setup({ token_url = ... })` であらかじめ渡すこともできる。
+2. `:DshList` でセッション一覧を選び `:DshOpen` 相当で開く。
+   または `:DshNew` で新規作成して開く。
+3. `:DshPrompt` で入力して送信する。 transcript は自動で描き直される。
+4. `:DshRelease` で閉じる。`:DshShutdown` で切断する。
+
+==============================================================================
+コマンド                                                   *dsh-nvim-commands*
+
+:DshConnect [url]            トークン付き URL に接続する（省略時は setup の token_url）
+                             接続中の再接続は受け付けない。切り替えは :DshShutdown 後
+:DshList                      セッション一覧を選び開く
+:DshRefresh                   一覧を更新して選び開く
+:DshNew                       新規セッションを作って開く
+:DshSearch [q]               セッションを検索して選び開く（引数省略時は入力）
+:DshOpen [id]                 指定セッションを開く
+:DshRelease                   開いているセッションを閉じる
+:DshPrompt                    入力して送信する
+:DshCancel                    実行中を取り消す
+:DshOlder                     古い履歴を読み込む
+:DshRename [title]           開いているセッションに名前を付ける（引数省略時は入力）
+:DshShutdown                  切断する
+
+==============================================================================
+設定                                                         *dsh-nvim-setup*
+
+>lua
+  require('dsh_nvim.init').setup({
+    node_cmd = nil,        -- 既定は exepath('node')
+    bridge_entry = nil,    -- 既定は <plugin>/src/runtime/startup.ts
+    token_url = nil,       -- :DshConnect の引数で渡す場合不要
+  })
+<
+未接続のコマンドはエラーを出して何もしない。
+
+承認・質問が来ると選択肢が出る。閉じたら許可しない側で答える。
+質問の選択肢を閉じたら cancelled、完了を選んだら answered で送る。
+
+状態表示用に `require('dsh_nvim.init').status()` が `dsh:idle` 等の
+文字列を返す。winbar や statusline に組み込める。
+
+ vim:tw=78:ts=8:ft=help:norl:

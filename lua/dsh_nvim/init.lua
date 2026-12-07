@@ -1,0 +1,353 @@
+local bridge = require('dsh_nvim.bridge')
+local interaction = require('dsh_nvim.interaction')
+local state = require('dsh_nvim.state')
+local ui = require('dsh_nvim.ui')
+
+local init = {}
+
+local mirror = state.new()
+local buffers = {}
+local handle = nil
+local connecting = false
+local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
+
+local function connected()
+  return handle ~= nil
+end
+
+local function need_handle()
+  if not connected() then
+    ui.show_error('未接続です。:DshConnect <url> で接続してください')
+    return nil
+  end
+  return handle
+end
+
+local function refresh_current()
+  if mirror.open == nil then
+    return
+  end
+  local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
+  if vim.api.nvim_get_current_buf() ~= bufnr then
+    vim.api.nvim_set_current_buf(bufnr)
+  end
+  ui.render(bufnr, mirror.open.items)
+end
+
+local function on_notification(method, params)
+  if type(params) ~= 'table' then
+    return
+  end
+  if method == 'session.items' then
+    if type(params.sessionId) ~= 'string' or type(params.change) ~= 'table' or type(params.change.items) ~= 'table' then
+      return
+    end
+    local ok = state.apply_items(mirror, params.sessionId, params.revision, params.change)
+    if ok and mirror.open ~= nil and params.sessionId == mirror.open.id then
+      local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
+      ui.render(bufnr, mirror.open.items)
+    end
+  elseif method == 'session.state' then
+    if type(params.sessionId) ~= 'string' or type(params.status) ~= 'string' then
+      return
+    end
+    state.apply_state(mirror, params.sessionId, {
+      status = params.status,
+      has_more = params.hasMore,
+      revision = params.revision,
+    })
+  elseif method == 'interaction' then
+    if type(params.request) ~= 'table' then
+      return
+    end
+    if state.add_interaction(mirror, params.request) then
+      interaction.ask(params.request, function(method_name, method_params, callback)
+        if handle ~= nil then
+          handle.request(method_name, method_params, callback)
+        end
+      end)
+    end
+  elseif method == 'interaction.closed' then
+    if type(params.id) ~= 'string' then
+      return
+    end
+    state.close_interaction(mirror, params.id)
+  end
+end
+
+function init.setup(options)
+  local source = debug.getinfo(1, 'S').source:sub(2)
+  local root = vim.fn.fnamemodify(source, ':h:h:h')
+  config = {
+    node_cmd = options.node_cmd,
+    bridge_entry = options.bridge_entry or (root .. '/src/runtime/startup.ts'),
+    token_url = options.token_url,
+  }
+end
+
+function init.connect(url)
+  if connected() or connecting then
+    ui.show_error('接続中です。切り替える時は先に :DshShutdown してください')
+    return
+  end
+  local token_url = url
+  if token_url == nil or token_url == '' then
+    token_url = config.token_url
+  end
+  if token_url == nil or token_url == '' then
+    ui.show_error('接続先がありません。:DshConnect <url> で指定してください')
+    return
+  end
+  if vim.fn.filereadable(config.bridge_entry) == 0 then
+    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry)
+    return
+  end
+  connecting = true
+  bridge.open({
+    node_cmd = config.node_cmd,
+    bridge_entry = config.bridge_entry,
+    token_url = token_url,
+    on_notification = on_notification,
+    on_log = function(line)
+      ui.show_error(line)
+    end,
+    on_exit = function()
+      connecting = false
+      handle = nil
+    end,
+  }, function(err, opened)
+    connecting = false
+    if err ~= nil then
+      ui.show_error(err)
+      return
+    end
+    handle = opened
+    ui.show_info('接続しました')
+  end)
+end
+
+function init.list()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  rpc_handle.request('sessions.list', nil, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    state.set_sessions(mirror, result.sessions or {})
+    local entries = {}
+    for _, session_id in ipairs(mirror.order) do
+      entries[#entries + 1] = mirror.sessions[session_id]
+    end
+    ui.show_sessions(entries, function(choice)
+      if choice ~= nil then
+        init.open(choice.id)
+      end
+    end)
+  end)
+end
+
+function init.refresh()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  rpc_handle.request('sessions.refresh', nil, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    init.list()
+  end)
+end
+
+function init.new_session()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  rpc_handle.request('sessions.create', {}, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    init.open(result.sessionId)
+  end)
+end
+
+function init.search(query)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  local function run(text)
+    if text == nil or text == '' then
+      return
+    end
+    rpc_handle.request('sessions.search', { query = text }, function(search_err, result)
+      if search_err ~= nil then
+        ui.show_error(search_err.message)
+        return
+      end
+      ui.show_sessions(result.items or {}, function(choice)
+        if choice ~= nil then
+          init.open(choice.sessionId or choice.id)
+        end
+      end)
+    end)
+  end
+  if query ~= nil and query ~= '' then
+    run(query)
+    return
+  end
+  ui.search_input(run)
+end
+
+function init.open(session_id)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if session_id == nil or session_id == '' then
+    ui.show_error('開くセッションがありません')
+    return
+  end
+  rpc_handle.request('session.open', { sessionId = session_id }, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    state.open_session(mirror, result.sessionId, result.items or {}, result.revision or 0, {
+      status = result.state.status,
+      has_more = result.state.hasMore,
+      revision = result.revision or 0,
+    })
+    refresh_current()
+  end)
+end
+
+function init.release()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local session_id = mirror.open.id
+  rpc_handle.request('session.release', { sessionId = session_id }, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    ui.forget_buffer(buffers, session_id)
+    state.release(mirror)
+    ui.show_info('閉じました')
+  end)
+end
+
+function init.prompt()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local session_id = mirror.open.id
+  ui.prompt_input(function(text)
+    if text == nil or text == '' then
+      return
+    end
+    rpc_handle.request('session.prompt', { sessionId = session_id, text = text }, function(err)
+      if err ~= nil then
+        ui.show_error(err.message)
+      end
+    end)
+  end)
+end
+
+function init.cancel()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  rpc_handle.request('session.cancel', { sessionId = mirror.open.id }, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+    end
+  end)
+end
+
+function init.older()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  rpc_handle.request('session.loadOlder', { sessionId = mirror.open.id }, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+    end
+  end)
+end
+
+function init.rename(title)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local function run(text)
+    if text == nil or text == '' then
+      return
+    end
+    rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
+      if err ~= nil then
+        ui.show_error(err.message)
+      end
+    end)
+  end
+  if title ~= nil and title ~= '' then
+    run(title)
+    return
+  end
+  ui.title_input(run)
+end
+
+function init.shutdown()
+  if not connected() then
+    ui.show_error('未接続です')
+    return
+  end
+  local rpc_handle = handle
+  rpc_handle.request('shutdown', nil, function()
+    rpc_handle.close()
+    handle = nil
+    ui.show_info('切断しました')
+  end)
+end
+
+function init.status()
+  local pending = state.pending_count(mirror)
+  if mirror.open ~= nil then
+    return ui.status_string(connected(), { status = mirror.open.status }, pending)
+  end
+  return ui.status_string(connected(), nil, pending)
+end
+
+return init

@@ -1,0 +1,111 @@
+local state = {}
+
+function state.new()
+  return {
+    sessions = {},
+    order = {},
+    open = nil,
+    pending = {},
+    pending_order = {},
+  }
+end
+
+function state.set_sessions(mirror, sessions)
+  mirror.sessions = {}
+  mirror.order = {}
+  for _, session in ipairs(sessions) do
+    mirror.sessions[session.id] = session
+    mirror.order[#mirror.order + 1] = session.id
+  end
+end
+
+function state.get_session(mirror, session_id)
+  return mirror.sessions[session_id]
+end
+
+function state.open_session(mirror, session_id, items, revision, session_state)
+  local copied = {}
+  for index, item in ipairs(items) do
+    copied[index] = item
+  end
+  mirror.open = {
+    id = session_id,
+    items = copied,
+    revision = revision,
+    status = session_state.status,
+    has_more = session_state.has_more,
+  }
+end
+
+function state.release(mirror)
+  mirror.open = nil
+end
+
+function state.apply_items(mirror, session_id, revision, change)
+  if mirror.open == nil or mirror.open.id ~= session_id then
+    local total = 0
+    if change ~= nil and change.items ~= nil then
+      total = #change.items
+    end
+    return false, total
+  end
+  if change.kind == 'replace' then
+    mirror.open.items = {}
+  end
+  for _, item in ipairs(change.items) do
+    mirror.open.items[#mirror.open.items + 1] = item
+  end
+  mirror.open.revision = revision
+  return true, #change.items
+end
+
+function state.apply_state(mirror, session_id, session_state)
+  if mirror.open == nil or mirror.open.id ~= session_id then
+    return false
+  end
+  mirror.open.status = session_state.status
+  mirror.open.has_more = session_state.has_more
+  mirror.open.revision = session_state.revision
+  return true
+end
+
+function state.add_interaction(mirror, request)
+  if type(request) ~= 'table' or type(request.id) ~= 'string' then
+    return false
+  end
+  if mirror.pending[request.id] ~= nil then
+    return false
+  end
+  mirror.pending[request.id] = request
+  mirror.pending_order[#mirror.pending_order + 1] = request.id
+  return true
+end
+
+function state.close_interaction(mirror, interaction_id)
+  local request = mirror.pending[interaction_id]
+  if request == nil then
+    return nil
+  end
+  mirror.pending[interaction_id] = nil
+  for index, kept in ipairs(mirror.pending_order) do
+    if kept == interaction_id then
+      table.remove(mirror.pending_order, index)
+      break
+    end
+  end
+  return request
+end
+
+function state.pending_list(mirror)
+  local out = {}
+  for _, interaction_id in ipairs(mirror.pending_order) do
+    out[#out + 1] = mirror.pending[interaction_id]
+  end
+  return out
+end
+
+function state.pending_count(mirror)
+  return #mirror.pending_order
+end
+
+return state
