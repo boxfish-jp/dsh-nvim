@@ -25,6 +25,19 @@ describe('redact_text', () => {
   it('tokenがない行は変えない', () => {
     assert.equal(redact_text('http://127.0.0.1:3080/sessions'), 'http://127.0.0.1:3080/sessions');
   });
+
+  it('先頭のtokenを隠す', () => {
+    assert.equal(redact_text('token=abc123'), 'token=[redacted]');
+  });
+
+  it('大文字のtokenを隠す', () => {
+    assert.equal(redact_text('http://127.0.0.1:3080/x?TOKEN=abc'), 'http://127.0.0.1:3080/x?TOKEN=[redacted]');
+  });
+
+  it('語中のtokenは隠さない', () => {
+    assert.equal(redact_text('mytoken=abc'), 'mytoken=abc');
+    assert.equal(redact_text('http://127.0.0.1:3080/x?mytoken=abc'), 'http://127.0.0.1:3080/x?mytoken=abc');
+  });
 });
 
 describe('format_error', () => {
