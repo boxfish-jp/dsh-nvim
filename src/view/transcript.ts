@@ -82,8 +82,9 @@ const fold_live_chunk = (
   const chunk: StreamChunk = event.data.chunk;
   switch (chunk.type) {
     case 'text-delta':
-    case 'reasoning-delta':
       attempt.text += chunk.text;
+      break;
+    case 'reasoning-delta':
       break;
     case 'tool-call-delta': {
       const key = String(chunk.id);
@@ -191,7 +192,8 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         if (message === null || message.role !== 'tool') break;
         const call_id = message.toolCallId;
         const text = text_of_blocks(message.content);
-        const body = text !== '' ? text : error_text(event.data.error?.reason);
+        const reason = error_text(event.data.error?.reason);
+        const body = text !== '' && reason !== '' ? `${text}\n\n${reason}` : `${text}${reason}`;
         const status = message.isError === true ? 'error' : 'done';
         const at = tools.get(call_id);
         if (at === undefined) {
@@ -238,11 +240,12 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       }
     }
   }
+  const live_rows: TranscriptItem[] = [];
   for (const attempt_id of live_order) {
     const attempt = live.get(attempt_id);
     if (attempt === undefined) continue;
     if (attempt.text !== '') {
-      items.push({
+      live_rows.push({
         kind: 'assistant',
         id: `live:${attempt_id}`,
         seq: attempt.seq,
@@ -251,7 +254,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       });
     }
     for (const [call_id, tool] of attempt.tools) {
-      items.push({
+      live_rows.push({
         kind: 'tool',
         id: `live:${attempt_id}:${call_id}`,
         seq: tool.seq,
@@ -261,7 +264,24 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       });
     }
   }
-  return items;
+  const merged: TranscriptItem[] = [];
+  let live_at = 0;
+  for (const item of items) {
+    while (live_at < live_rows.length) {
+      const live_row = live_rows[live_at];
+      if (live_row === undefined || live_row.seq >= item.seq) break;
+      merged.push(live_row);
+      live_at += 1;
+    }
+    merged.push(item);
+  }
+  while (live_at < live_rows.length) {
+    const live_row = live_rows[live_at];
+    if (live_row === undefined) break;
+    merged.push(live_row);
+    live_at += 1;
+  }
+  return merged;
 };
 
 const same_item = (left: TranscriptItem, right: TranscriptItem): boolean =>

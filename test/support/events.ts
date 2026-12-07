@@ -96,6 +96,7 @@ export const tool_result_event = (
   text: string,
   failed = false,
   replace?: readonly [number, number],
+  reason?: string,
 ): SessionEvent => ({
   type: 'tool/result',
   seq: seq_of(seq),
@@ -111,6 +112,7 @@ export const tool_result_event = (
       toolCallId: ToolCallId(call),
       ...(failed ? { isError: true } : {}),
     },
+    ...(reason === undefined ? {} : { error: { name: 'error', code: 'error', reason } }),
   },
   surfaceOp: replace_op(replace),
 });
