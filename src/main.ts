@@ -9,6 +9,10 @@ export type LineWriter = (line: string) => void;
 
 export type FatalHook = (cause: unknown) => void;
 
+export const log_failure = (log: LineWriter, label: string, value: unknown): void => {
+  log(`${label}: ${format_error(value)}`);
+};
+
 export type Loop = {
   readonly on_data: (chunk: string) => void;
   readonly on_end: () => void;
@@ -36,7 +40,7 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         if (reply !== undefined) write(encode_line(reply));
         if (is_shutdown_request(parsed.message)) ctx.on_shutdown();
       } catch (cause) {
-        log(`message handling failed: ${format_error(cause)}`);
+        log_failure(log, 'message handling failed', cause);
         on_fatal(cause);
         return;
       }
@@ -95,7 +99,7 @@ export const start = (
     shutdown();
   });
   stdin.on('error', (value) => {
-    write_log(`stdin failed: ${format_error(value)}`);
+    log_failure(write_log, 'stdin failed', value);
     fatal();
   });
 };

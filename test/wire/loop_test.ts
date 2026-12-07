@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { create_loop, on_stdout_error, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
+import { create_loop, log_failure, on_stdout_error, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
 
 const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
@@ -185,6 +185,23 @@ describe('on_stdout_error', () => {
     on_stdout_error(double.stdin, (code) => codes.push(code));
     assert.deepEqual(codes, [1]);
     assert.equal(double.state.destroyed, 1);
+  });
+});
+
+describe('log_failure', () => {
+  it('文言を秘匿境界に通して出す', () => {
+    const logs: string[] = [];
+    log_failure((line) => logs.push(line), 'stdin failed', new Error('EIO http://example.invalid/?token=leaked'));
+    assert.equal(logs.length, 1);
+    assert.equal((logs[0] ?? '').startsWith('stdin failed: '), true);
+    assert.equal((logs[0] ?? '').includes('leaked'), false);
+    assert.equal((logs[0] ?? '').includes('[redacted]'), true);
+  });
+
+  it('Errorでない値も落とさず出す', () => {
+    const logs: string[] = [];
+    log_failure((line) => logs.push(line), 'message handling failed', 'plain');
+    assert.deepEqual(logs, ['message handling failed: plain']);
   });
 });
 
