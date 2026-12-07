@@ -30,37 +30,32 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
   }
   const next = [...seen, value];
   const fields = value as Record<string, unknown>;
-  let emitted = false;
+  const start = lines.length;
   const name = read_text_field(fields, 'name');
   if (name !== undefined && name.trim() !== '') {
     emit_line(lines, name);
-    emitted = true;
   }
   const message = read_text_field(fields, 'message');
   if (message !== undefined && message.trim() !== '') {
     emit_line(lines, message);
-    emitted = true;
   }
   const stack = read_text_field(fields, 'stack');
   if (stack !== undefined && stack.trim() !== '') {
     emit_line(lines, stack);
-    emitted = true;
   }
   const cause = read_field(fields, 'cause');
-  if (cause !== undefined && cause !== null && cause !== '') {
+  if (cause !== undefined && cause !== null) {
     collect_error(cause, next, lines);
-    emitted = true;
   }
   const errors = read_field(fields, 'errors');
-  if (errors !== undefined && errors !== null && errors !== '') {
+  if (errors !== undefined && errors !== null) {
     if (Array.isArray(errors)) {
       for (const item of errors) collect_error(item, next, lines);
     } else {
       collect_error(errors, next, lines);
     }
-    emitted = true;
   }
-  if (!emitted) emit_line(lines, safe_string(value));
+  if (lines.length === start) emit_line(lines, safe_string(value));
 };
 
 const read_field = (fields: Record<string, unknown>, key: string): unknown => {

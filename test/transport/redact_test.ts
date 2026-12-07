@@ -244,6 +244,13 @@ describe('format_error', () => {
 
   it('空の原因は無いものとして扱う', () => {
     assert.equal(format_error({ message: '   ', cause: '' }), format_error({ message: '   ' }));
+    assert.equal(format_error({ message: '   ', cause: '  ' }), format_error({ message: '   ' }));
+    assert.equal(format_error({ message: 'mark', cause: '  ' }), 'mark');
+  });
+
+  it('空白のみのerrorsは無いものとして扱う', () => {
+    assert.equal(format_error({ errors: ['  '] }), '[object Object]');
+    assert.equal(format_error({ message: '   ', errors: '  ' }), format_error({ message: '   ' }));
   });
 
   it('文中の空白のみ行を落とす', () => {
