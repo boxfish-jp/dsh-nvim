@@ -12,7 +12,7 @@ const harness = (): {
 } => {
   const out: string[] = [];
   const logs: string[] = [];
-  const state = { closed: 0, fatal: [] as unknown[] };
+  const state: { closed: number; fatal: unknown[] } = { closed: 0, fatal: [] };
   const loop = create_loop(
     (line) => out.push(line),
     { ...versions, on_shutdown: () => { state.closed += 1; } },
