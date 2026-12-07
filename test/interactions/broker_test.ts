@@ -390,14 +390,15 @@ describe('question', () => {
     approval_controller.abort();
     assert.equal(await approval, 'cancelled');
     const question_controller = new AbortController();
+    const question_reason = new Error('gone twice');
     const question = broker.question_listener.call(
       owner,
       question_request({ signal: question_controller.signal }),
       never_next,
     );
-    question_controller.abort();
-    question_controller.abort();
-    await assert.rejects(question);
+    question_controller.abort(question_reason);
+    question_controller.abort(question_reason);
+    await assert.rejects(question, (cause: unknown) => cause === question_reason);
     assert.deepEqual(closed, [
       { id: 'a1', outcome: 'cancelled' },
       { id: 'q2', outcome: 'cancelled' },

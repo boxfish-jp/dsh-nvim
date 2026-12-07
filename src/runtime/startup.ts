@@ -90,54 +90,62 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     io.stdin.destroy();
     return { teardown: () => {} };
   }
-  let runtime: BridgeRuntime;
+  let runtime: BridgeRuntime | undefined;
   try {
     const cookie = await hooks.exchange(fetch, resolved.endpoint);
     runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie });
-    await runtime.ready();
+    const live: BridgeRuntime = runtime;
+    await live.ready();
+    const emit = (method: string, params: unknown): void => {
+      try {
+        io.write_stdout(encode_line(make_notification(method, params)));
+      } catch (cause) {
+        log_failure(io.write_log, 'notify failed', cause);
+      }
+    };
+    const session = create_session_handlers(
+      live.sessions,
+      (params) => emit('session.items', params),
+    );
+    const attached = attach_interaction_broker(
+      (listener) => live.remote.$on('approval/request', listener),
+      (listener) => live.remote.$on('user-questions/request', listener),
+      (owner) => {
+        if (!(owner instanceof Context)) return undefined;
+        return live.sessions.scopeOf(owner);
+      },
+      {
+        notify: (params) => emit('interaction', params),
+        closed: (params) => emit('interaction.closed', params),
+        log: io.write_log,
+      },
+    );
+    const interaction = create_interaction_handlers(attached);
+    const handlers = { ...session.handlers, ...interaction };
+    let torn = false;
+    const teardown = (code: number): void => {
+      if (torn) return;
+      torn = true;
+      attached.detach();
+      session.dispose();
+      void live.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
+      io.set_exit(code);
+    };
+    start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
+    return { teardown };
   } catch (cause) {
     log_failure(io.write_log, 'bridge startup failed', cause);
+    if (runtime !== undefined) {
+      try {
+        await runtime.close();
+      } catch (close_cause) {
+        log_failure(io.write_log, 'runtime close failed', close_cause);
+      }
+    }
     io.set_exit(1);
     io.stdin.destroy();
     return { teardown: () => {} };
   }
-  const emit = (method: string, params: unknown): void => {
-    try {
-      io.write_stdout(encode_line(make_notification(method, params)));
-    } catch (cause) {
-      log_failure(io.write_log, 'notify failed', cause);
-    }
-  };
-  const session = create_session_handlers(
-    runtime.sessions,
-    (params) => emit('session.items', params),
-  );
-  const attached = attach_interaction_broker(
-    (listener) => runtime.remote.$on('approval/request', listener),
-    (listener) => runtime.remote.$on('user-questions/request', listener),
-    (owner) => {
-      if (!(owner instanceof Context)) return undefined;
-      return runtime.sessions.scopeOf(owner);
-    },
-    {
-      notify: (params) => emit('interaction', params),
-      closed: (params) => emit('interaction.closed', params),
-      log: io.write_log,
-    },
-  );
-  const interaction = create_interaction_handlers(attached);
-  const handlers = { ...session.handlers, ...interaction };
-  let torn = false;
-  const teardown = (code: number): void => {
-    if (torn) return;
-    torn = true;
-    attached.detach();
-    session.dispose();
-    void runtime.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
-    io.set_exit(code);
-  };
-  start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
-  return { teardown };
 };
 
 export type BridgeControl = {

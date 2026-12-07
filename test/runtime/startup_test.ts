@@ -175,6 +175,43 @@ describe('start_bridge', () => {
     assert.equal(fakes.closed(), 0);
   });
 
+  it('起動準備の失敗で生成済みを閉じる', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with({
+      readied: () => {
+        throw new Error('not ready');
+      },
+    });
+    await start_bridge(parts.io, hooks_with(fakes));
+    assert.deepEqual(parts.exits, [1]);
+    assert.ok(parts.logs.some((line) => line.includes('bridge startup failed')));
+    assert.ok(parts.logs.every((line) => !line.includes('abc')));
+    assert.equal(fakes.closed(), 1);
+    assert.equal(parts.destroyed(), 1);
+  });
+
+  it('起動後の組み立て失敗で生成済みを閉じる', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const hooks: BridgeHooks = {
+      ...hooks_with(fakes),
+      boot: async () => ({
+        ...fakes.runtime,
+        remote: {
+          $on: (): never => {
+            throw new Error('no subscribe');
+          },
+        },
+      }),
+    };
+    await start_bridge(parts.io, hooks);
+    assert.deepEqual(parts.exits, [1]);
+    assert.ok(parts.logs.some((line) => line.includes('bridge startup failed')));
+    assert.ok(parts.logs.every((line) => !line.includes('abc')));
+    assert.equal(fakes.closed(), 1);
+    assert.equal(parts.destroyed(), 1);
+  });
+
   it('起動して一覧に応答する', async () => {
     const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
     const exchanged: { endpoint?: unknown; cookie?: unknown } = {};
