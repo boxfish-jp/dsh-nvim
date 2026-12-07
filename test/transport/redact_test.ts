@@ -165,10 +165,11 @@ describe('format_error', () => {
     assert.equal(format_error(failure).includes('mark'), true);
   });
 
-  it('errorsが配列でないときは無視する', () => {
+  it('errorsが配列でなくても落とさず出す', () => {
     const text = format_error({ message: 'mark', errors: 'http://example.invalid/?token=no' });
     assert.equal(text.includes('mark'), true);
     assert.equal(text.includes('no'), false);
+    assert.equal(text.includes('[redacted]'), true);
   });
 
   it('undefinedとnullは空にする', () => {

@@ -45,8 +45,12 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
     emitted = true;
   }
   const errors = read_field(fields, 'errors');
-  if (Array.isArray(errors)) {
-    for (const item of errors) collect_error(item, next, lines);
+  if (errors !== undefined && errors !== null) {
+    if (Array.isArray(errors)) {
+      for (const item of errors) collect_error(item, next, lines);
+    } else {
+      collect_error(errors, next, lines);
+    }
     emitted = true;
   }
   if (!emitted) lines.push(redact_text(safe_string(value)));
