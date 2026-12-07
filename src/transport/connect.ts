@@ -58,9 +58,9 @@ export const fetch_with_cookie = (
   base: string,
   cookie: string,
 ): ((path: string) => Promise<unknown>) =>
-  (path: string): Promise<unknown> => (async (): Promise<unknown> => {
+  async (path: string): Promise<unknown> => {
     const base_url = new URL(base);
     const resolved = new URL(path, base_url);
     if (resolved.origin !== base_url.origin) throw new TypeError('cookie is only sent to the connection origin');
     return fetch_impl(resolved, { headers: { cookie } });
-  })();
+  };
