@@ -10,15 +10,82 @@ import {
 } from '../wire/protocol.ts'
 import type { SessionHandlers } from '../wire/server.ts'
 import type {
-  ISessions,
-  SessionBinding,
-  SessionReference,
+  SessionListPhase,
+  SessionRetainOptions,
+  SessionTarget,
 } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionId } from '@deepseek-ai/dsh-session/types';
+import type { PromptContentPart, QueueAction } from '@deepseek-ai/dsh-api-session-controller/types';
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand';
-import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types';
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types';
 import { brandNumber, brandString } from '@deepseek-ai/dsh-brand';
 import { session_source } from './client_entries.ts';
+
+export type SnapshotReader<T> = {
+  readonly getSnapshot: () => T;
+};
+
+export type SessionOutcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
+
+export type SessionStatusSnapshot = {
+  readonly running: boolean;
+  readonly openError: unknown;
+  readonly lastAgentError: unknown;
+};
+
+export type SessionListRow = {
+  readonly displayTitle?: unknown;
+  readonly running?: unknown;
+};
+
+export type SessionListView = {
+  readonly ids: readonly string[];
+  readonly byId: Readonly<Record<string, SessionListRow>>;
+  readonly phase: SessionListPhase;
+};
+
+export type SessionWindowView = {
+  readonly hasMore: boolean;
+  readonly revision: number;
+};
+
+export type SessionView = {
+  readonly getSnapshot: () => SessionStatusSnapshot;
+  readonly prompt: (content: PromptContentPart[], mode: 'queue' | 'steer') => Promise<SessionOutcome<{ readonly accepted: true }>>;
+  readonly cancel: () => Promise<SessionOutcome<{ readonly accepted: true }>>;
+  readonly loadOlder: (options?: { readonly deferConsumption?: boolean }) => Promise<void>;
+  readonly loadThrough: (seq: SessionSeq) => Promise<void>;
+  readonly updateQueue: (itemId: MessageId, action: QueueAction) => Promise<SessionOutcome<{ readonly accepted: true }>>;
+  readonly rename: (title: string) => Promise<SessionOutcome<{ readonly title: string; readonly seq: number }>>;
+  readonly command: (line: string) => Promise<SessionOutcome<{ readonly matched: boolean }>>;
+};
+
+export type SessionLink = {
+  readonly sessionId: string;
+  readonly session: SessionView;
+  readonly eventSource: SnapshotReader<SessionWindowView>;
+};
+
+export type SessionRetainer = {
+  readonly sessionId: string;
+  readonly binding: SessionLink;
+  readonly ready: Promise<SessionLink>;
+  readonly release: () => void;
+};
+
+export type SessionSearchItem = {
+  readonly sessionId: string;
+  readonly snippet: string;
+};
+
+export type SessionCatalog = {
+  readonly list: SnapshotReader<SessionListView>;
+  readonly retain: (target: SessionTarget, options: SessionRetainOptions) => SessionRetainer;
+  readonly refresh: () => Promise<void>;
+  readonly create: (opts?: { readonly cwd?: string; readonly agentPreset?: string }) => Promise<string>;
+  readonly search: (query: string, signal: AbortSignal) => Promise<SessionOutcome<{ readonly items: readonly SessionSearchItem[]; readonly hasMore: boolean }>>;
+};
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -49,12 +116,12 @@ const host_failure = (id: WireId, error: unknown): WireResponse => {
 const missing_session = (id: WireId, session_id: string): WireResponse =>
   make_error_response(id, ERROR_CODES.session_required, `no live session ${session_id}`);
 
-const session_status = (snapshot: { readonly running: boolean; readonly openError: unknown; readonly lastAgentError: unknown }): SessionStateView['status'] => {
+const session_status = (snapshot: SessionStatusSnapshot): SessionStateView['status'] => {
   if (snapshot.openError !== null || snapshot.lastAgentError !== null) return 'error';
   return snapshot.running ? 'busy' : 'idle';
 };
 
-const state_view = (binding: SessionBinding): SessionStateView => {
+const state_view = (binding: SessionLink): SessionStateView => {
   const snapshot = binding.session.getSnapshot();
   const window = binding.eventSource.getSnapshot();
   return {
@@ -65,7 +132,7 @@ const state_view = (binding: SessionBinding): SessionStateView => {
   };
 };
 
-const summary_view = (id: string, row: { readonly displayTitle?: unknown; readonly running?: unknown } | undefined): SessionSummaryView => ({
+const summary_view = (id: string, row: SessionListRow | undefined): SessionSummaryView => ({
   id,
   title: typeof row?.displayTitle === 'string' ? row.displayTitle : id,
   status: row?.running === true ? 'busy' : 'idle',
@@ -83,8 +150,8 @@ export type SessionHandlerSet = {
   readonly dispose: () => void;
 };
 
-export const create_session_handlers = (sessions: ISessions): SessionHandlerSet => {
-  const retained = new Map<string, SessionReference>();
+export const create_session_handlers = (sessions: SessionCatalog): SessionHandlerSet => {
+  const retained = new Map<string, SessionRetainer>();
   const face_of = (session_id: string) => retained.get(session_id)?.binding.session;
 
   const dispose = (): void => {
@@ -139,7 +206,7 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlerSet 
       if (existing !== undefined) {
         return make_response(id, { sessionId: session_id, state: state_view(existing.binding) });
       }
-      let reference: SessionReference | undefined;
+      let reference: SessionRetainer | undefined;
       try {
         reference = sessions.retain(brandString<SessionId>(session_id), { source: session_source });
         await reference.ready;
@@ -199,7 +266,7 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlerSet 
       const session = face_of(session_id);
       if (session === undefined) return missing_session(id, session_id);
       try {
-        await session.loadThrough(brandNumber(seq));
+        await session.loadThrough(brandNumber<SessionSeq>(seq));
       } catch (cause) {
         return host_failure(id, cause);
       }

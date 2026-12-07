@@ -1,7 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ERROR_CODES } from '../../src/wire/protocol.ts';
-import { create_session_handlers } from '../../src/runtime/session_handlers.ts';
+import {
+  create_session_handlers,
+  type SessionCatalog,
+  type SessionLink,
+  type SessionRetainer,
+  type SessionStatusSnapshot,
+  type SessionView,
+} from '../../src/runtime/session_handlers.ts';
 
 const window_of = (window?: { readonly hasMore?: boolean; readonly revision?: number }) => ({
   entries: [],
@@ -10,19 +17,17 @@ const window_of = (window?: { readonly hasMore?: boolean; readonly revision?: nu
   change: { kind: 'append', entries: [] },
 });
 
-const snapshot_of = (snapshot?: { readonly running?: boolean; readonly openError?: null; readonly lastAgentError?: null }) => ({
-  sessionId: 's1',
+const snapshot_of = (snapshot?: { readonly running?: boolean; readonly openError?: unknown; readonly lastAgentError?: unknown }): SessionStatusSnapshot => ({
   running: snapshot?.running ?? false,
   openError: snapshot?.openError ?? null,
   lastAgentError: snapshot?.lastAgentError ?? null,
 });
 
-const face_with = (overrides?: Record<string, unknown>) => ({
+const face_with = (overrides?: Partial<SessionView>): SessionView => ({
   getSnapshot: () => snapshot_of(),
   prompt: async () => ({ ok: true, value: { accepted: true } }),
   cancel: async () => ({ ok: true, value: { accepted: true } }),
   loadOlder: async () => {},
-  consumeOlder: () => false,
   loadThrough: async () => {},
   updateQueue: async () => ({ ok: true, value: { accepted: true } }),
   rename: async (title: string) => ({ ok: true, value: { title, seq: 3 } }),
@@ -30,14 +35,13 @@ const face_with = (overrides?: Record<string, unknown>) => ({
   ...overrides,
 });
 
-const binding_with = (face: ReturnType<typeof face_with>, window?: { readonly hasMore?: boolean; readonly revision?: number }) => ({
+const binding_with = (face: SessionView, window?: { readonly hasMore?: boolean; readonly revision?: number }): SessionLink => ({
   sessionId: 's1',
   session: face,
   eventSource: { getSnapshot: () => window_of(window) },
-  ctx: {},
 });
 
-const reference_with = (binding: ReturnType<typeof binding_with>, ready?: Promise<unknown>) => {
+const reference_with = (binding: SessionLink, ready?: Promise<SessionLink>) => {
   let released = false;
   return {
     reference: {
@@ -47,12 +51,12 @@ const reference_with = (binding: ReturnType<typeof binding_with>, ready?: Promis
       release: (): void => {
         released = true;
       },
-    },
+    } satisfies SessionRetainer,
     released: () => released,
   };
 };
 
-const sessions_with = (overrides?: Record<string, unknown>) => ({
+const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => ({
   list: {
     getSnapshot: () => ({
       ids: [],

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
-import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client';
+import type { ClientTransportHooks, ConnectionWebSocketFactory } from '@deepseek-ai/dsh-client-connection/client';
 import {
   boot_runtime,
   build_rpc_fetch,
@@ -9,13 +9,7 @@ import {
   wait_ready,
 } from '../../src/runtime/dsh_client.ts';
 
-const failing_rpc = (): ClientConnectionRpc => ({
-  call: async () => {
-    throw new Error('no active Connection');
-  },
-});
-
-const dummy_factory = () => {
+const dummy_factory: ConnectionWebSocketFactory = () => {
   const close_listeners = new Set<(event: object) => void>();
   let state = 0;
   const fire_close = (): void => {
@@ -33,28 +27,39 @@ const dummy_factory = () => {
     close: (): void => {
       fire_close();
     },
-    addEventListener: (event: string, listener: (event: object) => void, options?: { readonly once?: boolean }): void => {
+    addEventListener: (
+      event: 'open' | 'error' | 'close' | 'message',
+      listener: (event: never) => void,
+      options?: { readonly once?: boolean },
+    ): void => {
       if (event !== 'close') return;
+      const close_listener = listener as (event: object) => void;
       if (options?.once === true) {
         const once = (fired: object): void => {
           close_listeners.delete(once);
-          listener(fired);
+          close_listener(fired);
         };
         close_listeners.add(once);
         return;
       }
-      close_listeners.add(listener);
+      close_listeners.add(close_listener);
     },
-    removeEventListener: (event: string, listener: (event: object) => void): void => {
-      if (event === 'close') close_listeners.delete(listener);
+    removeEventListener: (
+      event: 'open' | 'error' | 'close' | 'message',
+      listener: (event: never) => void,
+    ): void => {
+      if (event !== 'close') return;
+      close_listeners.delete(listener as (event: object) => void);
     },
   };
 };
 
-const fake_transport = () => ({
-  rpc: failing_rpc(),
+const fake_transport = (origin: string): ClientTransportHooks => ({
+  fetch: build_rpc_fetch(origin, 'a=b', async () => {
+    throw new Error('no active Connection');
+  }),
   createWebSocket: dummy_factory,
-  streamBaseUrl: 'http://127.0.0.1:9',
+  streamBaseUrl: origin,
 });
 
 const endpoint_of = (origin: string) => ({ origin, token: 'test-token' });
@@ -118,7 +123,7 @@ describe('boot_runtime', () => {
     const runtime = await boot_runtime({
       endpoint: endpoint_of('http://127.0.0.1:9'),
       cookie: 'a=b',
-      transport: fake_transport(),
+      transport: fake_transport('http://127.0.0.1:9'),
     });
     try {
       assert.equal(runtime.connection.interactions, 'answer');
@@ -140,7 +145,7 @@ describe('boot_runtime', () => {
     const runtime = await boot_runtime({
       endpoint: endpoint_of('http://127.0.0.1:9'),
       cookie: 'a=b',
-      transport: fake_transport(),
+      transport: fake_transport('http://127.0.0.1:9'),
     });
     try {
       await assert.rejects(wait_ready(runtime, { timeoutMs: 200 }), /timed out/);
