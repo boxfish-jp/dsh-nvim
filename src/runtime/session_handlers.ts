@@ -13,17 +13,12 @@ import type {
   ISessions,
   SessionBinding,
   SessionReference,
-} from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types'
-import { brandNumber, brandString } from '@deepseek-ai/dsh-brand'
-
-declare module '@deepseek-ai/dsh-api-session-controller/client' {
-  interface SessionReferenceSourceMap {
-    dshNvim: unknown
-  }
-}
+} from '@deepseek-ai/dsh-api-session-controller/client';
+import type { SessionId } from '@deepseek-ai/dsh-session/types';
+import type { MessageId } from '@deepseek-ai/dsh-llm/brand';
+import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types';
+import { brandNumber, brandString } from '@deepseek-ai/dsh-brand';
+import { session_source } from './client_entries.ts';
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -83,11 +78,21 @@ const queue_action_of = (action: SessionUpdateQueueAction, text: string | undefi
   return { kind: 'edit', content: [{ type: 'text', text }] };
 };
 
-export const create_session_handlers = (sessions: ISessions): SessionHandlers => {
+export type SessionHandlerSet = {
+  readonly handlers: SessionHandlers;
+  readonly dispose: () => void;
+};
+
+export const create_session_handlers = (sessions: ISessions): SessionHandlerSet => {
   const retained = new Map<string, SessionReference>();
   const face_of = (session_id: string) => retained.get(session_id)?.binding.session;
 
-  return {
+  const dispose = (): void => {
+    for (const reference of retained.values()) reference.release();
+    retained.clear();
+  };
+
+  const handlers: SessionHandlers = {
     'sessions.list': async (id) => {
       const snapshot = sessions.list.getSnapshot();
       return make_response(id, {
@@ -134,11 +139,12 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlers =>
       if (existing !== undefined) {
         return make_response(id, { sessionId: session_id, state: state_view(existing.binding) });
       }
-      const reference = sessions.retain(brandString<SessionId>(session_id), { source: 'dshNvim' });
+      let reference: SessionReference | undefined;
       try {
+        reference = sessions.retain(brandString<SessionId>(session_id), { source: session_source });
         await reference.ready;
       } catch (cause) {
-        reference.release();
+        reference?.release();
         return host_failure(id, cause);
       }
       retained.set(session_id, reference);
@@ -177,7 +183,11 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlers =>
       if (!non_empty(session_id)) return invalid(id, 'loadOlder needs a sessionId');
       const session = face_of(session_id);
       if (session === undefined) return missing_session(id, session_id);
-      await session.loadOlder();
+      try {
+        await session.loadOlder();
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
       return make_response(id, { done: true });
     },
     'session.loadThrough': async (id, params) => {
@@ -188,7 +198,11 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlers =>
       }
       const session = face_of(session_id);
       if (session === undefined) return missing_session(id, session_id);
-      await session.loadThrough(brandNumber(seq));
+      try {
+        await session.loadThrough(brandNumber(seq));
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
       return make_response(id, { done: true });
     },
     'session.updateQueue': async (id, params) => {
@@ -230,4 +244,5 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlers =>
       return make_response(id, outcome.value);
     },
   };
+  return { handlers, dispose };
 };

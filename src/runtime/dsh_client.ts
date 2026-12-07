@@ -10,26 +10,18 @@ import {
 import { apply as apply_gateway } from '@deepseek-ai/dsh-api-gateway/client'
 import { apply as apply_typert } from '@deepseek-ai/dsh-typert-registry/client'
 import {
-  apply as apply_file_upload,
-  inject as inject_file_upload,
-} from '../../node_modules/@deepseek-ai/dsh-client-file-upload/lib/types/client/index.js'
-import {
-  apply as apply_session_controller,
-  inject as inject_session_controller,
-} from '../../node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/client/index.js'
+  apply_file_upload,
+  inject_file_upload,
+  apply_session_controller,
+  inject_session_controller,
+} from './client_entries.ts';
 import session_remote from '@deepseek-ai/dsh-api-session-controller/remote'
 import commands_remote from '@deepseek-ai/dsh-commands/remote'
 import subagents_remote from '@deepseek-ai/dsh-subagent/remote'
 import { WebSocket as WsSocket } from 'ws'
 import { Buffer } from 'node:buffer'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
 import { parse_token_url, exchange_cookie, type CookieFetch, type TokenEndpoint } from '../transport/connect.ts'
-
-declare module '@deepseek-ai/dsh-api-session-controller/client' {
-  interface SessionReferenceSourceMap {
-    dshNvim: unknown
-  }
-}
 
 export type RuntimeFetch = typeof fetch;
 
