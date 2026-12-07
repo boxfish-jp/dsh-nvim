@@ -498,3 +498,83 @@ describe('init flow', function()
     end)
   end)
 end)
+
+describe('init sessions', function()
+  it('取得した列をそのまま渡す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = {}
+      local selected = 0
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        selected = selected + 1
+        raw_select(items, options, callback)
+      end
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
+                  { id = 's2', title = 'U', status = 'busy' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(requests, { { method = 'sessions.list', params = nil } })
+      check_eq(got, {
+        { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
+        { id = 's2', title = 'U', status = 'busy' },
+      })
+      check_eq(selected, 0)
+    end)
+  end)
+  it('応答失敗では呼ばない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              callback({ code = -32002, message = 'boom' }, nil)
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local called = false
+      fresh.sessions(function(entries)
+        called = true
+      end)
+      check_eq(called, false)
+      check_eq(#notified, 2)
+      check_eq(notified[2], 'dsh-nvim: boom')
+    end)
+  end)
+  it('未接続では呼ばない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local called = false
+      fresh.sessions(function(entries)
+        called = true
+      end)
+      check_eq(called, false)
+      check_eq(#notified, 1)
+    end)
+  end)
+end)

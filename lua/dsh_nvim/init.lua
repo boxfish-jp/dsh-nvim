@@ -142,7 +142,7 @@ function init.connect(url)
   end)
 end
 
-function init.list()
+function init.sessions(callback)
   local rpc_handle = need_handle()
   if rpc_handle == nil then
     return
@@ -157,6 +157,12 @@ function init.list()
     for _, session_id in ipairs(mirror.order) do
       entries[#entries + 1] = mirror.sessions[session_id]
     end
+    callback(entries)
+  end)
+end
+
+function init.list()
+  init.sessions(function(entries)
     ui.show_sessions(entries, function(choice)
       if choice ~= nil then
         init.open(choice.id)
@@ -164,7 +170,6 @@ function init.list()
     end)
   end)
 end
-
 function init.refresh()
   local rpc_handle = need_handle()
   if rpc_handle == nil then

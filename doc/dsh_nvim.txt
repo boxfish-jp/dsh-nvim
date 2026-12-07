@@ -48,6 +48,10 @@
 
 状態表示用に `require('dsh_nvim.init').status()` が `dsh:idle` 等の
 文字列を返す。winbar や statusline に組み込める。
+一覧の材料だけ要る表示（neo-tree 等）は
+`require('dsh_nvim.init').sessions(function(entries) ... end)` を叩く。
+entries は `{id,title,status,cwd}` の行の配列。失敗時は表示して終わり、
+callback は呼ばない。
 
 nix で使う場合は `nix run` で起動する。node と橋の場所は
 環境変数でも組み込むため、VIMINIT を上書きしても
