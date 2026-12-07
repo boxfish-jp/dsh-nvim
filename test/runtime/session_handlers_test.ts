@@ -278,6 +278,21 @@ describe('session.release', () => {
     await handlers['session.release']!('2', { sessionId: 's1' });
     assert.equal(error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code, ERROR_CODES.session_required);
   });
+
+  it('二重確保は既存を使い回す', async () => {
+    let retained = 0;
+    const { reference } = reference_with(binding_with(face_with({})));
+    const handlers = create_session_handlers(sessions_with({
+      retain: () => {
+        retained += 1;
+        return reference;
+      },
+    }));
+    const first = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    const second = result_of(await handlers['session.open']!('2', { sessionId: 's1' }));
+    assert.deepEqual(second, first);
+    assert.equal(retained, 1);
+  });
 });
 
 describe('session.prompt', () => {

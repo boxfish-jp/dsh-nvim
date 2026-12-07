@@ -130,6 +130,10 @@ export const create_session_handlers = (sessions: ISessions): SessionHandlers =>
     'session.open': async (id, params) => {
       const session_id = field_of(params, 'sessionId');
       if (!non_empty(session_id)) return invalid(id, 'open needs a sessionId');
+      const existing = retained.get(session_id);
+      if (existing !== undefined) {
+        return make_response(id, { sessionId: session_id, state: state_view(existing.binding) });
+      }
       const reference = sessions.retain(brandString<SessionId>(session_id), { source: 'dshNvim' });
       try {
         await reference.ready;
