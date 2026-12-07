@@ -93,6 +93,21 @@ describe('init connect', function()
       check_eq(bridge_options, nil)
     end)
   end)
+  it('setupなしのconnectを穏当に落とす', function()
+    with_stubs({}, nil, function()
+      package.loaded['dsh_nvim.init'] = nil
+      bridge_options = nil
+      bridge_responses = {}
+      open_count = 0
+      pending_ready = {}
+      local fresh = require('dsh_nvim.init')
+      fresh.connect('http://x/?token=t')
+      check_eq(open_count, 0)
+      check_eq(bridge_options, nil)
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('setup') ~= nil)
+    end)
+  end)
   it('読めないentryを落とす', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init({ bridge_entry = 'no/such/file.ts' })

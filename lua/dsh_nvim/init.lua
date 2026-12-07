@@ -86,6 +86,10 @@ function init.setup(options)
 end
 
 function init.connect(url)
+  if config.bridge_entry == nil then
+    ui.show_error('setup が呼ばれていません。--clean を外して起動してください')
+    return
+  end
   if connected() or connecting then
     ui.show_error('接続中です。切り替える時は先に :DshShutdown してください')
     return
