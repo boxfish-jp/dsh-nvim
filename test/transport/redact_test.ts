@@ -1,0 +1,91 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { format_error, redact_text } from '../../src/transport/redact.ts';
+
+describe('redact_text', () => {
+  it('token値を隠す', () => {
+    const redacted = redact_text('http://127.0.0.1:3080/connect?token=secret123&interactions=answer');
+    assert.equal(redacted.includes('secret123'), false);
+    assert.equal(redacted, 'http://127.0.0.1:3080/connect?token=[redacted]&interactions=answer');
+  });
+
+  it('複数のtokenをすべて隠す', () => {
+    const redacted = redact_text('http://127.0.0.1:3080/x?token=one&next=1&token=two');
+    assert.equal(redacted.includes('one'), false);
+    assert.equal(redacted.includes('two'), false);
+    assert.equal(redacted, 'http://127.0.0.1:3080/x?token=[redacted]&next=1&token=[redacted]');
+  });
+
+  it('fragment内のtokenを隠す', () => {
+    const redacted = redact_text('http://127.0.0.1:3080/x#token=shard');
+    assert.equal(redacted.includes('shard'), false);
+    assert.equal(redacted, 'http://127.0.0.1:3080/x#token=[redacted]');
+  });
+
+  it('tokenがない行は変えない', () => {
+    assert.equal(redact_text('http://127.0.0.1:3080/sessions'), 'http://127.0.0.1:3080/sessions');
+  });
+});
+
+describe('format_error', () => {
+  it('Errorの文言を隠して返す', () => {
+    const text = format_error(new Error('get http://example.invalid/connect?token=leaked failed'));
+    assert.equal(text.includes('leaked'), false);
+    assert.equal(text.includes('[redacted]'), true);
+  });
+
+  it('stack内のtokenを隠す', () => {
+    const failure = new Error('boom');
+    failure.stack = 'Error: boom\n    at x (http://example.invalid/?token=shard)';
+    const text = format_error(failure);
+    assert.equal(text.includes('shard'), false);
+    assert.equal(text.includes('boom'), true);
+  });
+
+  it('原因連鎖を辿る', () => {
+    const text = format_error(new Error('outer', { cause: new Error('get http://example.invalid/?token=deep failed') }));
+    assert.equal(text.includes('outer'), true);
+    assert.equal(text.includes('deep'), false);
+  });
+
+  it('循環で打ち切る', () => {
+    const failure = new Error('loop');
+    failure.cause = failure;
+    assert.equal(format_error(failure).includes('[cyclic]'), true);
+  });
+
+  it('Errorでない値を文字列化する', () => {
+    assert.equal(format_error(42), '42');
+  });
+
+  it('文字列throwを隠して返す', () => {
+    const text = format_error('fail http://example.invalid/?token=plain');
+    assert.equal(text.includes('plain'), false);
+    assert.equal(text.includes('[redacted]'), true);
+  });
+
+  it('message持ちのplain objectを読む', () => {
+    const text = format_error({ message: 'fail http://example.invalid/?token=realm' });
+    assert.equal(text.includes('realm'), false);
+    assert.equal(text.includes('[redacted]'), true);
+  });
+
+  it('errors配列を辿る', () => {
+    const text = format_error({
+      message: 'many',
+      errors: [new Error('first http://example.invalid/?token=one'), new Error('second')],
+    });
+    assert.equal(text.includes('many'), true);
+    assert.equal(text.includes('second'), true);
+    assert.equal(text.includes('token=one'), false);
+  });
+
+  it('getterが投げても落ちない', () => {
+    const thrown = {
+      get message(): string {
+        throw new Error('getter');
+      },
+    };
+    assert.equal(typeof format_error(thrown), 'string');
+  });
+});

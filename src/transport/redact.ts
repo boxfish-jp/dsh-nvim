@@ -1,0 +1,70 @@
+export const redact_text = (text: string): string =>
+  text.replace(/([?&#;]token=)[^&#;]*/gu, '$1[redacted]');
+
+export const format_error = (value: unknown): string => {
+  const lines: string[] = [];
+  collect_error(value, [], lines);
+  return lines.join('\n');
+};
+
+const collect_error = (value: unknown, seen: readonly object[], lines: string[]): void => {
+  if (value === undefined || value === null) return;
+  if (typeof value === 'string') {
+    lines.push(redact_text(value));
+    return;
+  }
+  if (typeof value !== 'object') {
+    lines.push(redact_text(safe_string(value)));
+    return;
+  }
+  if (seen.includes(value)) {
+    lines.push('[cyclic]');
+    return;
+  }
+  const next = [...seen, value];
+  const fields = value as Record<string, unknown>;
+  let emitted = false;
+  const stack = read_text_field(fields, 'stack');
+  if (stack !== undefined) {
+    lines.push(redact_text(stack));
+    emitted = true;
+  } else {
+    const message = read_text_field(fields, 'message');
+    if (message !== undefined) {
+      lines.push(redact_text(message));
+      emitted = true;
+    }
+  }
+  const cause = read_field(fields, 'cause');
+  if (cause !== undefined && cause !== null) {
+    collect_error(cause, next, lines);
+    emitted = true;
+  }
+  const errors = read_field(fields, 'errors');
+  if (Array.isArray(errors)) {
+    for (const item of errors) collect_error(item, next, lines);
+    emitted = true;
+  }
+  if (!emitted) lines.push(redact_text(safe_string(value)));
+};
+
+const read_field = (fields: Record<string, unknown>, key: string): unknown => {
+  try {
+    return fields[key];
+  } catch {
+    return undefined;
+  }
+};
+
+const read_text_field = (fields: Record<string, unknown>, key: string): string | undefined => {
+  const value = read_field(fields, key);
+  return typeof value === 'string' ? value : undefined;
+};
+
+const safe_string = (value: unknown): string => {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+};
