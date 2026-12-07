@@ -45,4 +45,8 @@
 状態表示用に `require('dsh_nvim.init').status()` が `dsh:idle` 等の
 文字列を返す。winbar や statusline に組み込める。
 
+nix で使う場合は `nix run` で起動する。node と橋の場所は
+組み込み済みのため setup 不要で `:DshConnect <url>` できる。
+引数なしの接続はできない。普段の設定は読まず単独で起動する。
+
  vim:tw=78:ts=8:ft=help:norl:
