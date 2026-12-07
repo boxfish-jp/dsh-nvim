@@ -7,7 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test test/*/*_test.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && node --test test/*/*_test.ts",
     "doctor": "node src/doctor.ts"
   },
   "dshVersion": "0.2.2-rc.5",
@@ -26,5 +27,10 @@
     "immer": "10.1.1",
     "ws": "^8.23.1",
     "zustand": "4.5.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
   }
 }

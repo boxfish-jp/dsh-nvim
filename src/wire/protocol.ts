@@ -328,11 +328,11 @@ export const parse_message = (value: unknown): ParseOutcome => {
   return { ok: true, message: { kind: 'response', id: value['id'], result: value['result'] } };
 };
 
-const assert_wire_id = (id: unknown): asserts id is WireId => {
+const assert_wire_id: (id: unknown) => asserts id is WireId = (id) => {
   if (!is_wire_id(id)) throw new TypeError('wire id must be a string or number');
 };
 
-const assert_method = (method: unknown): asserts method is string => {
+const assert_method: (method: unknown) => asserts method is string = (method) => {
   if (!is_non_empty_string(method)) throw new TypeError('method must be a non-empty string');
 };
 
