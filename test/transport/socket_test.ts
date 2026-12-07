@@ -133,6 +133,7 @@ describe('open_socket', () => {
     const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     emit(double.events, 'open');
     emit(double.events, 'error');
+    emit(double.events, 'error');
     assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
   });
@@ -141,6 +142,7 @@ describe('open_socket', () => {
     const double = fake_factory();
     const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     emit(double.events, 'open');
+    emit(double.events, 'close');
     emit(double.events, 'close');
     assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
