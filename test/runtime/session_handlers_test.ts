@@ -74,15 +74,15 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
   ...overrides,
 });
 
-const result_of = (reply: { readonly kind: string; readonly result?: unknown }) => {
+const result_of = (reply: WireResponse) => {
   assert.equal(reply.kind, 'response');
-  assert.ok(!('error' in reply));
+  if ('error' in reply) throw new Error('unexpected error in reply');
   return reply.result;
 };
 
-const error_of = (reply: { readonly kind: string; readonly error?: { readonly code: number; readonly message: string } }) => {
+const error_of = (reply: WireResponse) => {
   assert.equal(reply.kind, 'response');
-  if (!('error' in reply) || reply.error === undefined) throw new Error('missing error in reply');
+  if (!('error' in reply)) throw new Error('missing error in reply');
   return reply.error;
 };
 
