@@ -211,4 +211,14 @@ describe('format_error', () => {
   it('空だけのobjectは文字形に落ちる', () => {
     assert.equal(format_error({ message: '', stack: '' }), '[object Object]');
   });
+
+  it('空白のみの文言は行を出さない', () => {
+    assert.equal(format_error('   '), '');
+    assert.equal(format_error({ message: '   ' }), '[object Object]');
+  });
+
+  it('空の原因は辿らず文言だけ出す', () => {
+    assert.equal(format_error({ message: 'mark', cause: '' }), 'mark');
+    assert.equal(format_error({ message: 'mark', errors: ['  ', null] }), 'mark');
+  });
 });

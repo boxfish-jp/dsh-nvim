@@ -7,14 +7,19 @@ export const format_error = (value: unknown): string => {
   return lines.join('\n');
 };
 
+const emit_line = (lines: string[], text: string): void => {
+  if (text.trim() === '') return;
+  lines.push(redact_text(text));
+};
+
 const collect_error = (value: unknown, seen: readonly object[], lines: string[]): void => {
   if (value === undefined || value === null) return;
   if (typeof value === 'string') {
-    lines.push(redact_text(value));
+    emit_line(lines, value);
     return;
   }
   if (typeof value !== 'object') {
-    lines.push(redact_text(safe_string(value)));
+    emit_line(lines, safe_string(value));
     return;
   }
   if (seen.includes(value)) {
@@ -25,18 +30,18 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
   const fields = value as Record<string, unknown>;
   let emitted = false;
   const name = read_text_field(fields, 'name');
-  if (name !== undefined && name !== '') {
-    lines.push(redact_text(name));
+  if (name !== undefined && name.trim() !== '') {
+    emit_line(lines, name);
     emitted = true;
   }
   const message = read_text_field(fields, 'message');
-  if (message !== undefined && message !== '') {
-    lines.push(redact_text(message));
+  if (message !== undefined && message.trim() !== '') {
+    emit_line(lines, message);
     emitted = true;
   }
   const stack = read_text_field(fields, 'stack');
-  if (stack !== undefined && stack !== '') {
-    lines.push(redact_text(stack));
+  if (stack !== undefined && stack.trim() !== '') {
+    emit_line(lines, stack);
     emitted = true;
   }
   const cause = read_field(fields, 'cause');
@@ -53,7 +58,7 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
     }
     emitted = true;
   }
-  if (!emitted) lines.push(redact_text(safe_string(value)));
+  if (!emitted) emit_line(lines, safe_string(value));
 };
 
 const read_field = (fields: Record<string, unknown>, key: string): unknown => {
