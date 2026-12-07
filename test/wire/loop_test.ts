@@ -348,4 +348,24 @@ describe('create_loop with handlers', () => {
     h.loop.on_data('{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n');
     assert.equal(h.out.length, 2);
   });
+
+  it('遅延応答の書き込み失敗で異常終了する', async () => {
+    const fatals: unknown[] = [];
+    const loop = create_loop(
+      () => {
+        throw new Error('EPIPE');
+      },
+      { ...versions, on_shutdown: () => undefined },
+      () => undefined,
+      (cause) => fatals.push(cause),
+      {
+        'sessions.list': async (id) => ({ kind: 'response', id, result: { sessions: [], phase: 'pending' } }),
+      },
+    );
+    loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fatals.length, 1);
+    const first = fatals[0];
+    assert.match(first instanceof Error ? first.message : String(first), /EPIPE/);
+  });
 });

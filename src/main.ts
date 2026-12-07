@@ -41,7 +41,13 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         if (reply === undefined) continue;
         if (reply instanceof Promise) {
           reply.then(
-            (settled: WireResponse) => write(encode_line(settled)),
+            (settled: WireResponse) => {
+              try {
+                write(encode_line(settled));
+              } catch (cause) {
+                on_fatal(cause);
+              }
+            },
             (cause: unknown) => log_failure(log, 'session reply failed', cause),
           );
         } else {
