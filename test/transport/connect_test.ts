@@ -107,7 +107,7 @@ describe('exchange_cookie', () => {
     );
   });
 
-  it('交換失敗のErrorにtokenを含めない', async () => {
+  it('交換失敗の文言と原因にtokenを含めない', async () => {
     const failure = await exchange_cookie(
       async () => {
         throw new Error('fetch http://example.invalid/connect?token=leaked failed');
@@ -119,9 +119,10 @@ describe('exchange_cookie', () => {
     );
     assert.ok(failure instanceof Error);
     assert.equal(failure.message.includes('leaked'), false);
+    assert.equal(String(failure.cause).includes('leaked'), false);
   });
 
-  it('交換失敗の原因を残す', async () => {
+  it('交換失敗の原因を等価に残す', async () => {
     const root = new Error('down');
     const failure = await exchange_cookie(
       async () => {
@@ -133,8 +134,38 @@ describe('exchange_cookie', () => {
       (cause: unknown) => cause,
     );
     assert.ok(failure instanceof Error);
-    assert.equal(failure.message.includes('leaked'), false);
-    assert.equal(failure.cause, root);
+    const inner = failure.cause;
+    assert.ok(inner instanceof Error);
+    assert.notEqual(inner, root);
+    assert.equal(inner.message, 'down');
+  });
+
+  it('原因連鎖の内側のtokenを隠す', async () => {
+    const failure = await exchange_cookie(
+      async () => {
+        throw new Error('outer', { cause: new Error('get http://example.invalid/connect?token=leaked failed') });
+      },
+      { origin: 'http://example.invalid', token: 'leaked' },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    assert.ok(failure instanceof Error);
+    assert.equal(String(failure.cause).includes('leaked'), false);
+  });
+
+  it('Errorでない原因はそのまま残す', async () => {
+    const failure = await exchange_cookie(
+      async () => {
+        throw 'plain';
+      },
+      { origin: 'http://example.invalid', token: 'leaked' },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    assert.ok(failure instanceof Error);
+    assert.equal(failure.cause, 'plain');
   });
 
   it('空tokenでTypeErrorを投げる', async () => {

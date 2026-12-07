@@ -32,13 +32,22 @@ export type CookieResponse = {
 
 export type CookieFetch = (url: string) => Promise<CookieResponse>;
 
+export const redact_cause = (cause: unknown, seen: readonly unknown[] = []): unknown => {
+  if (!(cause instanceof Error)) return cause;
+  if (seen.includes(cause)) return new Error('[cyclic]');
+  const copy = new Error(redact_url(cause.message), { cause: redact_cause(cause.cause, [...seen, cause]) });
+  copy.name = cause.name;
+  if (cause.stack !== undefined) copy.stack = redact_url(cause.stack);
+  return copy;
+};
+
 export const exchange_cookie = async (fetch_like: CookieFetch, endpoint: TokenEndpoint): Promise<string> => {
   const connect_url = build_connect_url(endpoint);
   let response: CookieResponse;
   try {
     response = await fetch_like(connect_url);
   } catch (cause) {
-    throw new Error(`connect to ${endpoint.origin}/connect failed`, { cause });
+    throw new Error(`connect to ${endpoint.origin}/connect failed`, { cause: redact_cause(cause) });
   }
   const pairs = response.headers.getSetCookie()
     .map((line) => line.split(';', 1)[0] ?? '')
