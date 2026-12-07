@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { create_loop, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
+import { create_loop, on_stdout_error, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
 
 const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
@@ -156,6 +156,16 @@ describe('create_loop', () => {
     h.loop.on_data('{"jsonrpc":"2.0","id":7,"method":"hello","params":{"client":"c","version":1}}');
     h.loop.on_end();
     assert.equal(h.out.length, 1);
+  });
+});
+
+describe('on_stdout_error', () => {
+  it('異常終了してstdinを壊す', () => {
+    const double = fake_stdin();
+    const codes: number[] = [];
+    on_stdout_error(double.stdin, (code) => codes.push(code));
+    assert.deepEqual(codes, [1]);
+    assert.equal(double.state.destroyed, 1);
   });
 });
 

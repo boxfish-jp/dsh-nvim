@@ -99,6 +99,11 @@ export const start = (
   });
 };
 
+export const on_stdout_error = (stdin: StdinLike, set_exit: (code: number) => void): void => {
+  set_exit(1);
+  stdin.destroy();
+};
+
 const start_real = (): void => {
   const versions = {
     bridge: String(manifest['version'] ?? '0.0.0'),
@@ -117,9 +122,9 @@ const start_real = (): void => {
     },
     versions,
   );
-  process.stdout.on('error', () => {
-    process.exitCode = 1;
-  });
+  process.stdout.on('error', () => on_stdout_error(process.stdin, (code) => {
+    process.exitCode = code;
+  }));
 };
 
 if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real();
