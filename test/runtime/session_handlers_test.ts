@@ -1,19 +1,19 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ERROR_CODES, type SessionItemsParams, type WireResponse } from '../../src/wire/protocol.ts';
+import { ERROR_CODES, type SessionItemsParams, type SessionStateView, type WireResponse } from '../../src/wire/protocol.ts';
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import {
   create_session_handlers,
   type SessionCatalog,
   type SessionLink,
   type SessionRetainer,
-  type SessionStatusSnapshot,
   type SessionView,
 } from '../../src/runtime/session_handlers.ts';
 import {
   assistant_event,
   durable,
   text_block,
+  turn_end,
   turn_start,
   user_event,
 } from '../support/events.ts';
@@ -29,14 +29,7 @@ const window_of = (window?: {
   change: { kind: 'append', entries: [] },
 });
 
-const snapshot_of = (snapshot?: { readonly running?: boolean; readonly openError?: unknown; readonly lastAgentError?: unknown }): SessionStatusSnapshot => ({
-  running: snapshot?.running ?? false,
-  openError: snapshot?.openError ?? null,
-  lastAgentError: snapshot?.lastAgentError ?? null,
-});
-
 const face_with = (overrides?: Partial<SessionView>): SessionView => ({
-  getSnapshot: () => snapshot_of(),
   prompt: async () => ({ ok: true, value: { accepted: true } }),
   cancel: async () => ({ ok: true, value: { accepted: true } }),
   loadOlder: async () => {},
@@ -252,9 +245,12 @@ describe('session.open', () => {
     });
   });
 
-  it('実行中はbusyにする', async () => {
-    const face = face_with({ getSnapshot: () => snapshot_of({ running: true }) });
-    const { reference } = reference_with(binding_with(face));
+  it('開いた窓に閉じていないturnがあると作業中にする', async () => {
+    const face = face_with({});
+    const binding = binding_with(face, {
+      entries: [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))],
+    });
+    const { reference } = reference_with(binding);
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
     assert.ok(typeof result === 'object' && result !== null && 'state' in result);
@@ -263,9 +259,15 @@ describe('session.open', () => {
     assert.equal(state.status, 'busy');
   });
 
-  it('失敗はerrorにする', async () => {
-    const face = face_with({ getSnapshot: () => snapshot_of({ lastAgentError: 'boom' }) });
-    const { reference } = reference_with(binding_with(face));
+  it('失敗で閉じたturnがあると異常にする', async () => {
+    const face = face_with({});
+    const binding = binding_with(face, {
+      entries: [
+        durable(turn_start(1, 0)),
+        durable(turn_end(2, 0, { kind: 'error', error: { message: 'nope', code: 'E' } })),
+      ],
+    });
+    const { reference } = reference_with(binding);
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
     assert.ok(typeof result === 'object' && result !== null && 'state' in result);
@@ -695,7 +697,7 @@ describe('session.openの初回窓', () => {
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
     assert.deepEqual(result, {
       sessionId: 's1',
-      state: { sessionId: 's1', status: 'idle', hasMore: false, revision: 7 },
+      state: { sessionId: 's1', status: 'busy', hasMore: false, revision: 7 },
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
       revision: 7,
     });
@@ -734,8 +736,11 @@ describe('窓購読の通知', () => {
     const seen: SessionItemsParams[] = [];
     const { handlers } = create_session_handlers(
       sessions_with({ retain: () => reference }),
-      (params) => {
-        seen.push(params);
+      {
+        items: (params) => {
+          seen.push(params);
+        },
+        state: () => {},
       },
     );
     await handlers['session.open']!('1', { sessionId: 's1' });
@@ -757,13 +762,130 @@ describe('窓購読の通知', () => {
     const seen: SessionItemsParams[] = [];
     const { handlers } = create_session_handlers(
       sessions_with({ retain: () => reference }),
-      (params) => {
-        seen.push(params);
+      {
+        items: (params) => {
+          seen.push(params);
+        },
+        state: () => {},
       },
     );
     await handlers['session.open']!('1', { sessionId: 's1' });
     await handlers['session.release']!('2', { sessionId: 's1' });
     feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
     assert.deepEqual(seen, []);
+  });
+});
+
+describe('窓購読の状態通知', () => {
+  const states_with = () => {
+    const items: SessionItemsParams[] = [];
+    const states: SessionStateView[] = [];
+    return {
+      items,
+      states,
+      sinks: {
+        items: (params: SessionItemsParams) => {
+          items.push(params);
+        },
+        state: (state: SessionStateView) => {
+          states.push(state);
+        },
+      },
+    };
+  };
+
+  const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
+    let entries_value = entries;
+    let revision_value = revision;
+    const listeners = new Set<() => void>();
+    return {
+      source: {
+        getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
+      },
+      publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
+        entries_value = next;
+        revision_value = next_revision;
+        for (const listener of [...listeners]) listener();
+      },
+    };
+  };
+
+  const opened_with = async (entries: readonly SessionEventLikeEntry[]) => {
+    const feeder = live_source_with(entries, 1);
+    const face = face_with({});
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
+    const { reference } = reference_with(binding);
+    const seen = states_with();
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      seen.sinks,
+    );
+    const opened = await handlers['session.open']!('1', { sessionId: 's1' });
+    return { feeder, handlers, seen, opened };
+  };
+
+  it('開く待機から作業中を経て待機に戻る', async () => {
+    const { feeder, handlers, seen, opened } = await opened_with([]);
+    const result = result_of(opened);
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
+    assert.deepEqual(result.state, {
+      sessionId: 's1',
+      status: 'idle',
+      hasMore: false,
+      revision: 1,
+    });
+    assert.deepEqual(seen.states, []);
+    feeder.publish([durable(turn_start(1, 0)), durable(user_event(2, 'hi'))], 2);
+    assert.deepEqual(seen.states, [{
+      sessionId: 's1',
+      status: 'busy',
+      hasMore: false,
+      revision: 2,
+    }]);
+    feeder.publish(
+      [durable(turn_start(1, 0)), durable(user_event(2, 'hi')), durable(turn_end(3, 0, { kind: 'completed' }))],
+      3,
+    );
+    assert.deepEqual(seen.states, [
+      {
+        sessionId: 's1',
+        status: 'busy',
+        hasMore: false,
+        revision: 2,
+      },
+      {
+        sessionId: 's1',
+        status: 'idle',
+        hasMore: false,
+        revision: 3,
+      },
+    ]);
+    await handlers['session.release']!('2', { sessionId: 's1' });
+  });
+
+  it('変化が無いと送らない', async () => {
+    const base = [durable(user_event(2, 'hi'))];
+    const { feeder, handlers, seen } = await opened_with(base);
+    feeder.publish([...base], 2);
+    assert.equal(seen.items.length, 1);
+    assert.deepEqual(seen.states, []);
+    await handlers['session.release']!('2', { sessionId: 's1' });
+  });
+
+  it('release後は送らない', async () => {
+    const base = [durable(turn_start(1, 0))];
+    const { feeder, handlers, seen } = await opened_with(base);
+    await handlers['session.release']!('2', { sessionId: 's1' });
+    feeder.publish(
+      [...base, durable(turn_end(2, 0, { kind: 'completed' }))],
+      2,
+    );
+    assert.deepEqual(seen.states, []);
   });
 });

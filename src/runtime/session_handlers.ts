@@ -3,7 +3,6 @@ import {
   ERROR_CODES,
   make_error_response,
   make_response,
-  type SessionStateView,
   type SessionSummaryView,
   type SessionUpdateQueueAction,
   type WireId,
@@ -12,9 +11,9 @@ import {
 import type { SessionHandlers } from '../wire/server.ts'
 import {
   create_session_feed,
-  type ItemsSink,
   type SessionEventFeed,
   type SessionFeed,
+  type SessionSinks,
 } from './session_feed.ts';
 import type {
   SessionListPhase,
@@ -36,14 +35,7 @@ export type SessionOutcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
 
-export type SessionStatusSnapshot = {
-  readonly running: boolean;
-  readonly openError: unknown;
-  readonly lastAgentError: unknown;
-};
-
-export type SessionListRow = {
-  readonly displayTitle?: unknown;
+export type SessionListRow = {  readonly displayTitle?: unknown;
   readonly running?: unknown;
 };
 
@@ -60,7 +52,6 @@ export type SessionWindowView = {
 };
 
 export type SessionView = {
-  readonly getSnapshot: () => SessionStatusSnapshot;
   readonly prompt: (content: PromptContentPart[], mode: 'queue' | 'steer') => Promise<SessionOutcome<{ readonly accepted: true }>>;
   readonly cancel: () => Promise<SessionOutcome<{ readonly accepted: true }>>;
   readonly loadOlder: (options?: { readonly deferConsumption?: boolean }) => Promise<void>;
@@ -126,22 +117,6 @@ const host_failure = (id: WireId, error: unknown): WireResponse => {
 const missing_session = (id: WireId, session_id: string): WireResponse =>
   make_error_response(id, ERROR_CODES.session_required, `no live session ${session_id}`);
 
-const session_status = (snapshot: SessionStatusSnapshot): SessionStateView['status'] => {
-  if (snapshot.openError !== null || snapshot.lastAgentError !== null) return 'error';
-  return snapshot.running ? 'busy' : 'idle';
-};
-
-const state_view = (binding: SessionLink): SessionStateView => {
-  const snapshot = binding.session.getSnapshot();
-  const window = binding.eventSource.getSnapshot();
-  return {
-    sessionId: binding.sessionId,
-    status: session_status(snapshot),
-    hasMore: window.hasMore,
-    revision: window.revision,
-  };
-};
-
 const summary_view = (id: string, row: SessionListRow | undefined): SessionSummaryView => ({
   id,
   title: typeof row?.displayTitle === 'string' ? row.displayTitle : id,
@@ -162,7 +137,7 @@ export type SessionHandlerSet = {
 
 export const create_session_handlers = (
   sessions: SessionCatalog,
-  notify?: ItemsSink,
+  sinks: SessionSinks = { items: () => {}, state: () => {} },
 ): SessionHandlerSet => {
   const retained = new Map<string, { readonly reference: SessionRetainer; readonly feed: SessionFeed }>();
   const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session;
@@ -223,7 +198,7 @@ export const create_session_handlers = (
         const read = existing.feed.read();
         return make_response(id, {
           sessionId: session_id,
-          state: state_view(existing.reference.binding),
+          state: read.state,
           items: read.items,
           revision: read.revision,
         });
@@ -236,14 +211,12 @@ export const create_session_handlers = (
         reference?.release();
         return host_failure(id, cause);
       }
-      const feed = create_session_feed(session_id, reference.binding.eventSource, (feed_params) => {
-        notify?.(feed_params);
-      });
+      const feed = create_session_feed(session_id, reference.binding.eventSource, sinks);
       retained.set(session_id, { reference, feed });
       const read = feed.read();
       return make_response(id, {
         sessionId: session_id,
-        state: state_view(reference.binding),
+        state: read.state,
         items: read.items,
         revision: read.revision,
       });

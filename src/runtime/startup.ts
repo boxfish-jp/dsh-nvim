@@ -133,7 +133,10 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     };
     const session = create_session_handlers(
       live.sessions,
-      (params) => emit('session.items', params),
+      {
+        items: (params) => emit('session.items', params),
+        state: (state) => emit('session.state', state),
+      },
     );
     session_set = session;
     attached = attach_interaction_broker(
