@@ -37,6 +37,18 @@ describe('redact_text', () => {
   it('語中のtokenは隠さない', () => {
     assert.equal(redact_text('mytoken=abc'), 'mytoken=abc');
     assert.equal(redact_text('http://127.0.0.1:3080/x?mytoken=abc'), 'http://127.0.0.1:3080/x?mytoken=abc');
+    assert.equal(redact_text('(mytoken=abc)'), '(mytoken=abc)');
+  });
+
+  it('引用符直後のtokenを隠す', () => {
+    assert.equal(redact_text('"token=abc"'), '"token=[redacted]');
+    assert.equal(redact_text("'TOKEN=abc'"), "'TOKEN=[redacted]");
+  });
+
+  it('括弧と区切り直後のtokenを隠す', () => {
+    assert.equal(redact_text('(token=abc)'), '(token=[redacted]');
+    assert.equal(redact_text('note:token=abc'), 'note:token=[redacted]');
+    assert.equal(redact_text('a,token=abc'), 'a,token=[redacted]');
   });
 });
 

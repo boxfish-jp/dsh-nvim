@@ -1,5 +1,5 @@
 export const redact_text = (text: string): string =>
-  text.replace(/(^|[?&#;\s])(token=)(?:[^&#;\s]*)/giu, (whole: string, head: string, keyword: string): string => `${head}${keyword}[redacted]`);
+  text.replace(/(^|[?&#;\s"'(),:])(token=)(?:[^&#;\s]*)/giu, (whole: string, head: string, keyword: string): string => `${head}${keyword}[redacted]`);
 
 export const format_error = (value: unknown): string => {
   const lines: string[] = [];
