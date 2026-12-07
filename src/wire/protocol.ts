@@ -8,6 +8,7 @@ export const ERROR_CODES = {
   invalid_params: -32602,
   internal_error: -32603,
   version_mismatch: -32000,
+  session_required: -32001,
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

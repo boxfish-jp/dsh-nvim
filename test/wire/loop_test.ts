@@ -1,22 +1,51 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { create_loop } from '../../src/main.ts';
+import { create_loop, start, type BridgeVersions, type StdinLike } from '../../src/main.ts';
+
+const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
 const harness = (): {
   readonly out: string[];
   readonly logs: string[];
-  readonly state: { closed: number };
+  readonly state: { closed: number; fatal: unknown[] };
   readonly loop: ReturnType<typeof create_loop>;
 } => {
   const out: string[] = [];
   const logs: string[] = [];
-  const state = { closed: 0 };
+  const state = { closed: 0, fatal: [] as unknown[] };
   const loop = create_loop(
     (line) => out.push(line),
-    { bridge: '0.1.0', dsh: '0.2.2-rc.5', on_shutdown: () => { state.closed += 1; } },
+    { ...versions, on_shutdown: () => { state.closed += 1; } },
     (line) => logs.push(line),
+    (cause) => state.fatal.push(cause),
   );
   return { out, logs, state, loop };
+};
+
+const fake_stdin = (): {
+  readonly listeners: Map<string, ((value?: unknown) => void)[]>;
+  readonly state: { destroyed: number };
+  readonly stdin: StdinLike;
+} => {
+  const listeners = new Map<string, ((value?: unknown) => void)[]>();
+  const state = { destroyed: 0 };
+  return {
+    listeners,
+    state,
+    stdin: {
+      setEncoding: () => undefined,
+      on: (event, listener) => {
+        listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      },
+      destroy: () => {
+        state.destroyed += 1;
+      },
+    },
+  };
+};
+
+const emit = (listeners: Map<string, ((value?: unknown) => void)[]>, event: string, value?: unknown): void => {
+  for (const listener of listeners.get(event) ?? []) listener(value);
 };
 
 describe('create_loop', () => {
@@ -39,11 +68,24 @@ describe('create_loop', () => {
     assert.equal(h.out.length, 1);
   });
 
+  it('空行を捨てて次を処理する', () => {
+    const h = harness();
+    h.loop.on_data('\n{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.equal(h.out.length, 1);
+    assert.equal(h.logs.length, 0);
+  });
+
   it('不正行を捨てて次を処理する', () => {
     const h = harness();
     h.loop.on_data('not json\n{"jsonrpc":"2.0","id":3,"method":"hello","params":{"client":"c","version":1}}\n');
     assert.equal(h.out.length, 1);
     assert.equal(h.logs.length, 1);
+  });
+
+  it('不正行の文言を記録する', () => {
+    const h = harness();
+    h.loop.on_data('not json\n');
+    assert.deepEqual(h.logs, ['discarding unparsable line']);
   });
 
   it('封筒不正を捨てて次を処理する', () => {
@@ -53,11 +95,60 @@ describe('create_loop', () => {
     assert.equal(h.logs.length, 1);
   });
 
-  it('shutdownで閉じる', () => {
+  it('封筒不正の符号を記録する', () => {
     const h = harness();
-    h.loop.on_data('{"jsonrpc":"2.0","id":6,"method":"shutdown"}\n');
-    assert.equal(h.state.closed, 1);
-    assert.equal(h.out.length, 1);
+    h.loop.on_data('{"id":4}\n');
+    assert.deepEqual(h.logs, ['discarding invalid envelope -32600']);
+  });
+
+  it('shutdownでackを書いてから閉じる', () => {
+    const out: string[] = [];
+    const state = { closed: 0, at_close: -1 };
+    const loop = create_loop(
+      (line) => out.push(line),
+      {
+        ...versions,
+        on_shutdown: () => {
+          state.at_close = out.length;
+          state.closed += 1;
+        },
+      },
+      () => undefined,
+      () => undefined,
+    );
+    loop.on_data('{"jsonrpc":"2.0","id":6,"method":"shutdown"}\n');
+    assert.equal(state.closed, 1);
+    assert.equal(state.at_close, 1);
+    assert.deepEqual(JSON.parse(out[0] ?? ''), { kind: 'response', id: 6, result: { ok: true } });
+  });
+
+  it('二重shutdownで二回閉じる', () => {
+    const h = harness();
+    h.loop.on_data('{"jsonrpc":"2.0","id":6,"method":"shutdown"}\n{"jsonrpc":"2.0","id":7,"method":"shutdown"}\n');
+    assert.equal(h.state.closed, 2);
+    assert.equal(h.out.length, 2);
+  });
+
+  it('notificationに応答しない', () => {
+    const h = harness();
+    h.loop.on_data('{"jsonrpc":"2.0","method":"log","params":{"text":"hi"}}\n');
+    assert.equal(h.out.length, 0);
+  });
+
+  it('書き込み失敗でfatalに回す', () => {
+    const h = harness();
+    const failing = create_loop(
+      () => {
+        throw new Error('EPIPE');
+      },
+      { ...versions, on_shutdown: () => undefined },
+      (line) => h.logs.push(line),
+      (cause) => h.state.fatal.push(cause),
+    );
+    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.equal(h.out.length, 0);
+    assert.equal(h.state.fatal.length, 1);
+    assert.deepEqual(h.logs, ['message handling failed']);
   });
 
   it('on_endで残余を流す', () => {
@@ -65,5 +156,79 @@ describe('create_loop', () => {
     h.loop.on_data('{"jsonrpc":"2.0","id":7,"method":"hello","params":{"client":"c","version":1}}');
     h.loop.on_end();
     assert.equal(h.out.length, 1);
+  });
+});
+
+describe('start', () => {
+  it('dataでhello往復ができる', () => {
+    const double = fake_stdin();
+    const out: string[] = [];
+    start(double.stdin, (line) => out.push(line), () => undefined, () => undefined, versions);
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.equal(out.length, 1);
+  });
+
+  it('endで残余を流して正常終了する', () => {
+    const double = fake_stdin();
+    const out: string[] = [];
+    const codes: number[] = [];
+    start(double.stdin, (line) => out.push(line), () => undefined, (code) => codes.push(code), versions);
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}');
+    emit(double.listeners, 'end');
+    assert.equal(out.length, 1);
+    assert.deepEqual(codes, [0]);
+    assert.equal(double.state.destroyed, 1);
+  });
+
+  it('closeで残余を流して正常終了する', () => {
+    const double = fake_stdin();
+    const out: string[] = [];
+    const codes: number[] = [];
+    start(double.stdin, (line) => out.push(line), () => undefined, (code) => codes.push(code), versions);
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}');
+    emit(double.listeners, 'close');
+    assert.equal(out.length, 1);
+    assert.deepEqual(codes, [0]);
+    assert.equal(double.state.destroyed, 1);
+  });
+
+  it('stdin異常で異常終了する', () => {
+    const double = fake_stdin();
+    const logs: string[] = [];
+    const codes: number[] = [];
+    start(double.stdin, () => undefined, (line) => logs.push(line), (code) => codes.push(code), versions);
+    emit(double.listeners, 'error', new Error('EIO'));
+    assert.deepEqual(codes, [1]);
+    assert.equal(double.state.destroyed, 1);
+    assert.deepEqual(logs, ['stdin failed']);
+  });
+
+  it('shutdownでackを書いてから正常終了する', () => {
+    const double = fake_stdin();
+    const out: string[] = [];
+    const codes: number[] = [];
+    start(double.stdin, (line) => out.push(line), () => undefined, (code) => codes.push(code), versions);
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":9,"method":"shutdown"}\n');
+    assert.equal(out.length, 1);
+    assert.deepEqual(JSON.parse(out[0] ?? ''), { kind: 'response', id: 9, result: { ok: true } });
+    assert.deepEqual(codes, [0]);
+    assert.equal(double.state.destroyed, 1);
+  });
+
+  it('書き込み失敗で異常終了する', () => {
+    const double = fake_stdin();
+    const codes: number[] = [];
+    start(
+      double.stdin,
+      () => {
+        throw new Error('EPIPE');
+      },
+      () => undefined,
+      (code) => codes.push(code),
+      versions,
+    );
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.deepEqual(codes, [1]);
+    assert.equal(double.state.destroyed, 1);
   });
 });

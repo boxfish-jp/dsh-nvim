@@ -15,11 +15,10 @@ export const handle_message = (message: WireMessage, ctx: ServerContext): WireRe
       : make_error_response(message.id, outcome.error.code, outcome.error.message);
   }
   if (message.method === 'shutdown') {
-    ctx.on_shutdown();
     return make_response(message.id, { ok: true });
   }
   if (!is_known_method(message.method)) {
     return make_error_response(message.id, ERROR_CODES.method_not_found, `unknown method ${message.method}`);
   }
-  return make_error_response(message.id, ERROR_CODES.method_not_found, `method ${message.method} needs a live session`);
+  return make_error_response(message.id, ERROR_CODES.session_required, `method ${message.method} needs a live session`);
 };

@@ -1,17 +1,22 @@
 import { resolve } from 'node:path';
 import { create_framer, encode_line, type FrameResult } from './wire/framing.ts';
-import { parse_message } from './wire/protocol.ts';
+import { parse_message, type WireMessage } from './wire/protocol.ts';
 import { handle_message, type ServerContext } from './wire/server.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 export type LineWriter = (line: string) => void;
+
+export type FatalHook = (cause: unknown) => void;
 
 export type Loop = {
   readonly on_data: (chunk: string) => void;
   readonly on_end: () => void;
 };
 
-export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWriter): Loop => {
+const is_shutdown_request = (message: WireMessage): boolean =>
+  message.kind === 'request' && message.method === 'shutdown';
+
+export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWriter, on_fatal: FatalHook): Loop => {
   const framer = create_framer();
   const receive = (frames: readonly FrameResult[]): void => {
     for (const frame of frames) {
@@ -25,8 +30,15 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         log(`discarding invalid envelope ${String(parsed.error.code)}`);
         continue;
       }
-      const reply = handle_message(parsed.message, ctx);
-      if (reply !== undefined) write(encode_line(reply));
+      try {
+        const reply = handle_message(parsed.message, ctx);
+        if (reply !== undefined) write(encode_line(reply));
+        if (is_shutdown_request(parsed.message)) ctx.on_shutdown();
+      } catch (cause) {
+        log('message handling failed');
+        on_fatal(cause);
+        return;
+      }
     }
   };
   return {
@@ -39,22 +51,75 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
   };
 };
 
-const start = (): void => {
+export type StdinLike = {
+  readonly setEncoding: (encoding: string) => void;
+  readonly on: (event: string, listener: (value?: unknown) => void) => void;
+  readonly destroy: () => void;
+};
+
+export type BridgeVersions = {
+  readonly bridge: string;
+  readonly dsh: string;
+};
+
+export const start = (
+  stdin: StdinLike,
+  write_stdout: LineWriter,
+  write_log: LineWriter,
+  set_exit: (code: number) => void,
+  versions: BridgeVersions,
+): void => {
+  const shutdown = (): void => {
+    set_exit(0);
+    stdin.destroy();
+  };
+  const fatal = (): void => {
+    set_exit(1);
+    stdin.destroy();
+  };
+  const loop = create_loop(
+    write_stdout,
+    { ...versions, on_shutdown: shutdown },
+    write_log,
+    fatal,
+  );
+  stdin.setEncoding('utf8');
+  stdin.on('data', (chunk) => loop.on_data(String(chunk)));
+  stdin.on('end', () => {
+    loop.on_end();
+    shutdown();
+  });
+  stdin.on('close', () => {
+    loop.on_end();
+    shutdown();
+  });
+  stdin.on('error', () => {
+    write_log('stdin failed');
+    fatal();
+  });
+};
+
+const start_real = (): void => {
   const versions = {
     bridge: String(manifest['version'] ?? '0.0.0'),
     dsh: String(manifest['dshVersion'] ?? 'unknown'),
   };
-  const loop = create_loop(
-    (line) => process.stdout.write(line),
-    { ...versions, on_shutdown: () => process.exit(0) },
-    (line) => process.stderr.write(`${line}\n`),
+  start(
+    process.stdin,
+    (line) => {
+      process.stdout.write(line);
+    },
+    (line) => {
+      process.stderr.write(`${line}\n`);
+    },
+    (code) => {
+      process.exitCode = code;
+    },
+    versions,
   );
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (chunk) => loop.on_data(String(chunk)));
-  process.stdin.on('end', () => {
-    loop.on_end();
-    process.exit(0);
+  process.stdout.on('error', () => {
+    process.exitCode = 1;
   });
 };
 
-if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start();
+if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real();
