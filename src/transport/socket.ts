@@ -8,16 +8,59 @@ export const to_socket_url = (http_url: string): string => {
     throw new TypeError('socket url must be http or https');
   }
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.search = '';
+  url.hash = '';
   return url.toString();
 };
 
 export const socket_headers = (cookie: string): { readonly headers: Record<string, string> } =>
   ({ headers: { cookie } });
 
-export type SocketFactory = (url: string, options: { readonly headers: Record<string, string> }) => unknown;
+export type SocketEvents = {
+  readonly on: (event: 'open' | 'close' | 'error', listener: () => void) => void;
+  readonly close: () => void;
+};
+
+export type SocketFactory = (url: string, options: { readonly headers: Record<string, string> }) => SocketEvents;
+
+export type SocketHandle = {
+  readonly status: () => ConnectionStatus;
+  readonly close: () => void;
+  readonly socket: SocketEvents;
+};
 
 export const open_socket = (
   url: string,
   cookie: string,
-  factory: SocketFactory = (target, options) => new WebSocket(target, options),
-): unknown => factory(to_socket_url(url), socket_headers(cookie));
+  factory: SocketFactory = (target, options) => {
+    const socket = new WebSocket(target, options);
+    return {
+      on: (event, listener) => {
+        socket.on(event, listener);
+      },
+      close: () => {
+        socket.close();
+      },
+    };
+  },
+): SocketHandle => {
+  let current: ConnectionStatus = 'connecting';
+  const socket = factory(to_socket_url(url), socket_headers(cookie));
+  socket.on('open', () => {
+    if (current === 'connecting') current = 'open';
+  });
+  socket.on('close', () => {
+    current = 'closed';
+  });
+  socket.on('error', () => {
+    current = 'closed';
+  });
+  return {
+    status: () => current,
+    close: () => {
+      current = 'closed';
+      socket.close();
+    },
+    socket,
+  };
+};
