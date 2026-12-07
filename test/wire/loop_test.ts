@@ -203,6 +203,18 @@ describe('log_failure', () => {
     log_failure((line) => logs.push(line), 'message handling failed', 'plain');
     assert.deepEqual(logs, ['message handling failed: plain']);
   });
+
+  it('詳細が空のときはラベルのみ出す', () => {
+    const logs: string[] = [];
+    log_failure((line) => logs.push(line), 'stdin failed', undefined);
+    assert.deepEqual(logs, ['stdin failed']);
+  });
+
+  it('空白のみの詳細のときはラベルのみ出す', () => {
+    const logs: string[] = [];
+    log_failure((line) => logs.push(line), 'stdin failed', '   ');
+    assert.deepEqual(logs, ['stdin failed']);
+  });
 });
 
 describe('start', () => {

@@ -10,7 +10,8 @@ export type LineWriter = (line: string) => void;
 export type FatalHook = (cause: unknown) => void;
 
 export const log_failure = (log: LineWriter, label: string, value: unknown): void => {
-  log(`${label}: ${format_error(value)}`);
+  const detail = format_error(value);
+  log(detail === '' ? label : `${label}: ${detail}`);
 };
 
 export type Loop = {
