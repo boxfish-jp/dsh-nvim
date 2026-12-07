@@ -40,6 +40,18 @@ describe('redact_text', () => {
     assert.equal(redact_text('(mytoken=abc)'), '(mytoken=abc)');
   });
 
+  it('cookie値を隠す', () => {
+    assert.equal(redact_text('cookie=a=b'), 'cookie=[redacted]');
+    assert.equal(redact_text('http://127.0.0.1:3080/x?cookie=secret'), 'http://127.0.0.1:3080/x?cookie=[redacted]');
+    assert.equal(redact_text('mycookie=abc'), 'mycookie=abc');
+  });
+
+  it('Cookie見出しの値を隠す', () => {
+    assert.equal(redact_text('Cookie: session=abc'), 'Cookie: [redacted]');
+    assert.equal(redact_text('Set-Cookie: a=b; Path=/'), 'Set-Cookie: [redacted]; Path=/');
+    assert.equal(redact_text('cookie: abc'), 'cookie: [redacted]');
+  });
+
   it('引用符直後のtokenを隠して閉じ記号を残す', () => {
     assert.equal(redact_text('"token=abc"'), '"token=[redacted]"');
     assert.equal(redact_text("'TOKEN=abc'"), "'TOKEN=[redacted]'");
