@@ -122,8 +122,36 @@ describe('open_socket', () => {
 
   it('errorイベントで下層を閉じる', () => {
     const double = fake_factory();
-    open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     emit(double.events, 'error');
+    assert.equal(handle.status(), 'closed');
+    assert.equal(double.state.closed, 1);
+  });
+
+  it('open後のerrorで下層を1回だけ閉じる', () => {
+    const double = fake_factory();
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    emit(double.events, 'open');
+    emit(double.events, 'error');
+    assert.equal(handle.status(), 'closed');
+    assert.equal(double.state.closed, 1);
+  });
+
+  it('open後のcloseで下層を1回だけ閉じる', () => {
+    const double = fake_factory();
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    emit(double.events, 'open');
+    emit(double.events, 'close');
+    assert.equal(handle.status(), 'closed');
+    assert.equal(double.state.closed, 1);
+  });
+
+  it('closeイベント後のopenで開かない', () => {
+    const double = fake_factory();
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    emit(double.events, 'close');
+    emit(double.events, 'open');
+    assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
   });
 
@@ -164,17 +192,19 @@ describe('open_socket', () => {
 
   it('closeイベント二重で下層を1回だけ閉じる', () => {
     const double = fake_factory();
-    open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     emit(double.events, 'close');
     emit(double.events, 'close');
+    assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
   });
 
   it('errorの後のcloseで下層を増やさない', () => {
     const double = fake_factory();
-    open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
+    const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     emit(double.events, 'error');
     emit(double.events, 'close');
+    assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
   });
 
@@ -183,6 +213,7 @@ describe('open_socket', () => {
     const handle = open_socket('http://127.0.0.1:3080/api/remote.mux', 'sid=xyz', double.factory);
     handle.close();
     handle.close();
+    assert.equal(handle.status(), 'closed');
     assert.equal(double.state.closed, 1);
   });
 
