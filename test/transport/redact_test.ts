@@ -121,4 +121,57 @@ describe('format_error', () => {
     };
     assert.equal(typeof format_error(thrown), 'string');
   });
+
+  it('stackのgetterが投げても文言を出す', () => {
+    const failure = {
+      message: 'mark',
+      get stack(): string {
+        throw new Error('getter');
+      },
+    };
+    const text = format_error(failure);
+    assert.equal(text.includes('mark'), true);
+  });
+
+  it('causeのgetterが投げても文言を出す', () => {
+    const failure = {
+      message: 'mark',
+      get cause(): unknown {
+        throw new Error('getter');
+      },
+    };
+    assert.equal(format_error(failure).includes('mark'), true);
+  });
+
+  it('errorsのgetterが投げても文言を出す', () => {
+    const failure = {
+      message: 'mark',
+      get errors(): unknown {
+        throw new Error('getter');
+      },
+    };
+    assert.equal(format_error(failure).includes('mark'), true);
+  });
+
+  it('errorsが配列でないときは無視する', () => {
+    const text = format_error({ message: 'mark', errors: 'http://example.invalid/?token=no' });
+    assert.equal(text.includes('mark'), true);
+    assert.equal(text.includes('no'), false);
+  });
+
+  it('undefinedとnullは空にする', () => {
+    assert.equal(format_error(undefined), '');
+    assert.equal(format_error(null), '');
+  });
+
+  it('共有された原因を二回出す', () => {
+    const shared = { message: 'shared-mark' };
+    const text = format_error({ message: 'parent', cause: shared, errors: [shared] });
+    assert.equal(text.split('shared-mark').length - 1, 2);
+    assert.equal(text.includes('[cyclic]'), false);
+  });
+
+  it('nameだけでも出す', () => {
+    assert.equal(format_error({ name: 'OnlyMark' }).includes('OnlyMark'), true);
+  });
 });
