@@ -31,6 +31,9 @@
           packages.default = pkgs.callPackage ./nix/nvim.nix {
             inherit vimPlugin bridge;
           };
+          packages.full = pkgs.callPackage ./nix/nvim-full.nix {
+            inherit vimPlugin bridge;
+          };
         };
       column = attr: builtins.listToAttrs (map
         (system: {

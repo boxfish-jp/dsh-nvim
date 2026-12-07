@@ -95,7 +95,7 @@ function ui.forget_buffer(buffers, session_id)
   buffers[session_id] = nil
 end
 
-local function session_label(session)
+function ui.session_label(session)
   local id = session.id or session.sessionId or '?'
   local title = session.title or session.snippet or id
   local status = session.status or '?'
@@ -113,7 +113,7 @@ function ui.show_sessions(sessions, callback)
   end
   vim.ui.select(sessions, {
     prompt = 'dsh session:',
-    format_item = session_label,
+    format_item = ui.session_label,
   }, function(choice)
     callback(choice)
   end)

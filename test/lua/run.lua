@@ -74,6 +74,7 @@ require('interaction_spec')
 require('bridge_spec')
 require('init_spec')
 require('commands_spec')
+require('neotree_spec')
 
 print('specs: ' .. count .. ' failures: ' .. failures)
 if failures > 0 then
