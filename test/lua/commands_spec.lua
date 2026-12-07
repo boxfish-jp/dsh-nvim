@@ -1,0 +1,52 @@
+package.loaded['dsh_nvim.bridge'] = nil
+package.loaded['dsh_nvim.rpc'] = nil
+package.loaded['dsh_nvim.init'] = nil
+
+local saved_notify
+local saved_input
+local notified
+
+package.loaded['dsh_nvim.bridge'] = {
+  open = function(options, on_ready)
+    on_ready(nil, { request = function()
+    end, close = function()
+    end })
+  end,
+}
+
+local function stub_ui()
+  saved_notify = vim.notify
+  saved_input = vim.ui.input
+  notified = {}
+  vim.notify = function(message)
+    notified[#notified + 1] = message
+  end
+  vim.ui.input = function(options, callback)
+    callback(nil)
+  end
+end
+
+local function unstub_ui()
+  vim.notify = saved_notify
+  vim.ui.input = saved_input
+end
+
+describe('plugin commands', function()
+  it('引数省略のコマンドが定義不足で落ちない', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim.init').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshConnect')
+      vim.cmd('DshSearch')
+      vim.cmd('DshOpen')
+      vim.cmd('DshRename')
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+    check_true(#notified >= 4)
+  end)
+end)

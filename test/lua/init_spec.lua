@@ -1,0 +1,326 @@
+package.loaded['dsh_nvim.bridge'] = nil
+package.loaded['dsh_nvim.init'] = nil
+
+local saved_select
+local saved_input
+local saved_notify
+local select_script
+local input_text
+local notified
+
+local bridge_options = nil
+local bridge_responses = {}
+local open_count = 0
+local pending_ready = {}
+
+package.loaded['dsh_nvim.bridge'] = {
+  open = function(options, on_ready)
+    bridge_options = options
+    open_count = open_count + 1
+    local scripted = table.remove(bridge_responses, 1)
+    if scripted ~= nil and scripted.defer then
+      pending_ready[#pending_ready + 1] = on_ready
+      return
+    end
+    if scripted == nil then
+      on_ready(nil, {
+        request = function()
+        end,
+        close = function()
+        end,
+      })
+      return
+    end
+    on_ready(scripted.err, scripted.handle)
+  end,
+}
+
+local function stub_ui(select_answers, text)
+  saved_select = vim.ui.select
+  saved_input = vim.ui.input
+  saved_notify = vim.notify
+  select_script = select_answers
+  input_text = text
+  notified = {}
+  vim.ui.select = function(items, options, callback)
+    local scripted = table.remove(select_script, 1)
+    if scripted == nil then
+      callback(nil)
+      return
+    end
+    callback(items[scripted])
+  end
+  vim.ui.input = function(options, callback)
+    callback(input_text)
+  end
+  vim.notify = function(message)
+    notified[#notified + 1] = message
+  end
+end
+
+local function unstub_ui()
+  vim.ui.select = saved_select
+  vim.ui.input = saved_input
+  vim.notify = saved_notify
+end
+
+local function fresh_init(config)
+  package.loaded['dsh_nvim.init'] = nil
+  local fresh = require('dsh_nvim.init')
+  bridge_options = nil
+  bridge_responses = {}
+  open_count = 0
+  fresh.setup(config or { bridge_entry = 'test/lua/run.lua' })
+  pending_ready = {}
+  return fresh
+end
+
+local function with_stubs(select_answers, text, fn)
+  stub_ui(select_answers, text)
+  local ok, err = pcall(fn)
+  unstub_ui()
+  if not ok then
+    error(err, 2)
+  end
+end
+
+describe('init connect', function()
+  it('接続先なしを落とす', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.connect('')
+      check_eq(#notified, 1)
+      check_eq(bridge_options, nil)
+    end)
+  end)
+  it('読めないentryを落とす', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init({ bridge_entry = 'no/such/file.ts' })
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 1)
+      check_eq(bridge_options, nil)
+    end)
+  end)
+  it('未接続のコマンドを落とす', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.list()
+      fresh.prompt()
+      fresh.shutdown()
+      check_eq(#notified, 3)
+    end)
+  end)
+  it('接続中の再connectを断る', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      check_eq(open_count, 1)
+      fresh.connect('http://y/?token=t')
+      check_eq(open_count, 1)
+      check_eq(#notified, 2)
+      check_true(notified[2]:find('DshShutdown') ~= nil)
+    end)
+  end)
+  it('hello待ちの二連打で二重起動しない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      check_eq(open_count, 1)
+      check_eq(#notified, 0)
+      fresh.connect('http://y/?token=t')
+      check_eq(open_count, 1)
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('DshShutdown') ~= nil)
+    end)
+  end)
+end)
+
+describe('init flow', function()
+  it('一覧から開いて描く', function()
+    with_stubs({ 1 }, nil, function()
+      local fresh = fresh_init()
+      local requests = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = { { kind = 'user', id = 'e1', seq = 1, text = 'hello' } },
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      check_true(bridge_options ~= nil)
+      fresh.list()
+      local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      check_eq(lines, { '> hello' })
+      check_eq(requests[1].method, 'sessions.list')
+      check_eq(requests[2].method, 'session.open')
+      check_eq(requests[2].params, { sessionId = 's1' })
+    end)
+  end)
+  it('他sessionの通知を無視する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('session.items', { sessionId = 's9', revision = 2, change = { kind = 'append', items = {} } })
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+  it('承認を聞いて答える', function()
+    with_stubs({ 1 }, nil, function()
+      local sent = {}
+      local fake_handle = {
+        request = function(method, params, callback)
+          sent[#sent + 1] = { method = method, params = params }
+          if callback ~= nil then
+            callback(nil, {})
+          end
+        end,
+        close = function()
+        end,
+      }
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = fake_handle } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(sent[1].method, 'interaction.respond')
+      check_eq(sent[1].params, { id = 'a1', outcome = 'allowed-once' })
+      bridge_options.on_notification('interaction.closed', { id = 'a1', outcome = 'allowed-once' })
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+  it('検索結果を選んで開く', function()
+    with_stubs({ 1 }, nil, function()
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        if options ~= nil and options.format_item ~= nil then
+          for _, item in ipairs(items) do
+            options.format_item(item)
+          end
+        end
+        raw_select(items, options, callback)
+      end
+      local fresh = fresh_init()
+      local requests = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'sessions.search' then
+                callback(nil, { items = { { sessionId = 's9', snippet = '断片' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's9',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.search('断片')
+      check_eq(requests[1].method, 'sessions.search')
+      check_eq(requests[1].params, { query = '断片' })
+      check_eq(requests[2].method, 'session.open')
+      check_eq(requests[2].params, { sessionId = 's9' })
+    end)
+  end)
+  it('壊れた通知を捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('session.items', nil)
+      bridge_options.on_notification('session.items', { sessionId = 's1' })
+      bridge_options.on_notification('session.items', { sessionId = 's1', revision = 1 })
+      bridge_options.on_notification('session.state', nil)
+      bridge_options.on_notification('session.state', { sessionId = 's1' })
+      bridge_options.on_notification('interaction', nil)
+      bridge_options.on_notification('interaction.closed', nil)
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+  it('重複通知で二重に聞かない', function()
+    with_stubs({ 1 }, nil, function()
+      local sent = {}
+      local fake_handle = {
+        request = function(method, params, callback)
+          sent[#sent + 1] = { method = method, params = params }
+          if callback ~= nil then
+            callback(nil, {})
+          end
+        end,
+        close = function()
+        end,
+      }
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = fake_handle } }
+      fresh.connect('http://x/?token=t')
+      local note = { request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' } }
+      bridge_options.on_notification('interaction', note)
+      bridge_options.on_notification('interaction', note)
+      check_eq(#sent, 1)
+    end)
+  end)
+  it('入力して送る', function()
+    with_stubs({}, 'やれ', function()
+      local sent = {}
+      local fake_handle = {
+        request = function(method, params, callback)
+          sent[#sent + 1] = { method = method, params = params }
+          if method == 'session.open' then
+            callback(nil, {
+              sessionId = 's1',
+              state = { status = 'idle', hasMore = false },
+              items = {},
+              revision = 1,
+            })
+          elseif callback ~= nil then
+            callback(nil, { accepted = true })
+          end
+        end,
+        close = function()
+        end,
+      }
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = fake_handle } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.prompt()
+      check_eq(sent[#sent].method, 'session.prompt')
+      check_eq(sent[#sent].params, { sessionId = 's1', text = 'やれ' })
+    end)
+  end)
+end)
