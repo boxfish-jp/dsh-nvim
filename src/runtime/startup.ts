@@ -82,6 +82,18 @@ export type BridgeIO = {
   readonly argv: readonly string[];
 };
 
+export const tracked_stop = (stops: Array<() => void>, stop: () => void): (() => void) => {
+  stops.push(stop);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const at = stops.indexOf(stop);
+    if (at >= 0) stops.splice(at, 1);
+    stop();
+  };
+};
+
 export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<BridgeControl> => {
   const resolved = resolve_startup(io.argv);
   if (!resolved.ok) {
@@ -107,14 +119,6 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     }
     io.set_exit(code);
   };
-  const track_stop = (stop: () => void): (() => void) => {
-    stops.push(stop);
-    return () => {
-      const at = stops.indexOf(stop);
-      if (at >= 0) stops.splice(at, 1);
-      stop();
-    };
-  };
   try {
     const cookie = await hooks.exchange(fetch, resolved.endpoint);
     runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie });
@@ -133,8 +137,8 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     );
     session_set = session;
     attached = attach_interaction_broker(
-      (listener: ApprovalListener) => track_stop(live.remote.$on('approval/request', listener)),
-      (listener: QuestionListener) => track_stop(live.remote.$on('user-questions/request', listener)),
+      (listener: ApprovalListener) => tracked_stop(stops, live.remote.$on('approval/request', listener)),
+      (listener: QuestionListener) => tracked_stop(stops, live.remote.$on('user-questions/request', listener)),
       (owner) => {
         if (!(owner instanceof Context)) return undefined;
         return live.sessions.scopeOf(owner);

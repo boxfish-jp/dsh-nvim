@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
-import { resolve_startup, start_bridge, type BridgeHooks, type BridgeIO, type BridgeRuntime } from '../../src/runtime/startup.ts';
+import { resolve_startup, start_bridge, tracked_stop, type BridgeHooks, type BridgeIO, type BridgeRuntime } from '../../src/runtime/startup.ts';
 import type { SessionCatalog } from '../../src/runtime/session_handlers.ts';
 import type { StdinLike } from '../../src/main.ts';
 import type { ApprovalListener, QuestionListener } from '../../src/interactions/broker.ts';
@@ -375,5 +375,26 @@ describe('start_bridge', () => {
     control.teardown(1);
     assert.deepEqual(parts.exits, [0]);
     assert.equal(fakes.closed(), 1);
+  });
+});
+
+describe('tracked_stop', () => {
+  it('二重呼び出しで内側を1回だけ呼ぶ', () => {
+    const stops: Array<() => void> = [];
+    let calls = 0;
+    const stop = tracked_stop(stops, () => {
+      calls += 1;
+    });
+    stop();
+    stop();
+    assert.equal(calls, 1);
+  });
+
+  it('呼び出しで登録を取り除く', () => {
+    const stops: Array<() => void> = [];
+    const stop = tracked_stop(stops, () => {});
+    assert.equal(stops.length, 1);
+    stop();
+    assert.deepEqual(stops, []);
   });
 });
