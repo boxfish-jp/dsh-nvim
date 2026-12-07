@@ -90,6 +90,7 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
   refresh: async () => {},
   create: async () => 'created-id',
   search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
+  scopeOf: () => undefined,
   ...overrides,
 });
 

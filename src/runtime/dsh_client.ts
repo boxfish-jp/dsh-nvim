@@ -99,7 +99,7 @@ export const build_socket_factory = (cookie: string): ConnectionWebSocketFactory
     };
   };
 
-const cookie_fetch = (fetch_impl: RuntimeFetch): CookieFetch => async (url: string) => {
+export const cookie_fetch = (fetch_impl: RuntimeFetch): CookieFetch => async (url: string) => {
   const response = await fetch_impl(url, { redirect: 'manual' });
   return { headers: { getSetCookie: () => response.headers.getSetCookie() } };
 };

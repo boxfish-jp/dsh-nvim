@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis';
 import {
   ERROR_CODES,
   make_error_response,
@@ -93,6 +94,7 @@ export type SessionCatalog = {
   readonly refresh: () => Promise<void>;
   readonly create: (opts?: { readonly cwd?: string; readonly agentPreset?: string }) => Promise<string>;
   readonly search: (query: string, signal: AbortSignal) => Promise<SessionOutcome<{ readonly items: readonly SessionSearchItem[]; readonly hasMore: boolean }>>;
+  readonly scopeOf: (owner: Context) => string | undefined;
 };
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
