@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ERROR_CODES, is_items_change, is_known_method, is_record, is_transcript_item, is_wire_id, make_ack, make_error_response, make_notification, make_request, make_response, negotiate_hello, parse_message } from '../../src/wire/protocol.ts';
+import { ERROR_CODES, is_interaction_respond_params, is_items_change, is_known_method, is_record, is_transcript_item, is_wire_id, make_ack, make_error_response, make_notification, make_request, make_response, negotiate_hello, parse_message } from '../../src/wire/protocol.ts';
 
 describe('parse_message', () => {
   it('requestのenvelopeを解釈する', () => {
@@ -406,5 +406,44 @@ describe('session.items往復', () => {
     const notice_params: unknown = itemsParsed.ok && itemsParsed.message.kind === 'notification' ? itemsParsed.message.params : undefined;
     const change: unknown = is_record(notice_params) ? notice_params['change'] : undefined;
     assert.equal(is_items_change(change), false);
+  });
+});
+
+describe('is_interaction_respond_params', () => {
+  it('承認の応答を通す', () => {
+    assert.equal(is_interaction_respond_params({ id: 'a1', outcome: 'rejected' }), true);
+    assert.equal(is_interaction_respond_params({ id: 'a1', outcome: 'allowed-once' }), true);
+  });
+
+  it('質問の回答を通す', () => {
+    assert.equal(is_interaction_respond_params({
+      id: 'q1',
+      outcome: 'answered',
+      answers: [{ questionId: 'q1', selected: ['A'], custom: 'free' }],
+    }), true);
+    assert.equal(is_interaction_respond_params({
+      id: 'q1', outcome: 'answered', answers: [{ questionId: 'q1', selected: [] }],
+    }), true);
+  });
+
+  it('型違いを落とす', () => {
+    assert.equal(is_interaction_respond_params(undefined), false);
+    assert.equal(is_interaction_respond_params({ id: '', outcome: 'rejected' }), false);
+    assert.equal(is_interaction_respond_params({ id: 'a1', outcome: 'maybe' }), false);
+    assert.equal(is_interaction_respond_params({ id: 'a1' }), false);
+  });
+
+  it('answeredとanswersの不整合を落とす', () => {
+    assert.equal(is_interaction_respond_params({ id: 'a1', outcome: 'answered' }), false);
+    assert.equal(is_interaction_respond_params({ id: 'a1', outcome: 'rejected', answers: [] }), false);
+    assert.equal(is_interaction_respond_params({
+      id: 'q1', outcome: 'answered', answers: [{ questionId: 'q1', selected: 'A' }],
+    }), false);
+    assert.equal(is_interaction_respond_params({
+      id: 'q1', outcome: 'answered', answers: [{ questionId: '', selected: [] }],
+    }), false);
+    assert.equal(is_interaction_respond_params({
+      id: 'q1', outcome: 'answered', answers: [{ questionId: 'q1', selected: [], custom: 42 }],
+    }), false);
   });
 });

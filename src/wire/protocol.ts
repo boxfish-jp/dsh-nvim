@@ -243,7 +243,10 @@ export type QuestionOption = {
 export type QuestionItem = {
   readonly id: string;
   readonly question: string;
+  readonly detail?: string;
+  readonly header?: string;
   readonly options?: readonly QuestionOption[];
+  readonly multiSelect?: boolean;
 };
 
 export type QuestionRequest = {
@@ -267,6 +270,15 @@ export type InteractionRespondParams = {
   readonly id: string;
   readonly outcome: InteractionOutcome;
   readonly answers?: readonly InteractionAnswer[];
+};
+
+export type InteractionEventParams = {
+  readonly request: InteractionRequest;
+};
+
+export type InteractionClosedParams = {
+  readonly id: string;
+  readonly outcome: string;
 };
 
 export const is_record = (value: unknown): value is Record<string, unknown> =>
@@ -386,6 +398,24 @@ export const negotiate_hello = (
     };
   }
   return { ok: true, result: { bridge: versions.bridge, dsh: versions.dsh, version: WIRE_VERSION } };
+};
+
+export const is_interaction_respond_params = (value: unknown): value is InteractionRespondParams => {
+  if (!is_record(value)) return false;
+  if (!is_non_empty_string(value['id'])) return false;
+  const outcome = value['outcome'];
+  if (outcome !== 'allowed-once' && outcome !== 'rejected' && outcome !== 'cancelled'
+    && outcome !== 'unavailable' && outcome !== 'answered') return false;
+  const answers = value['answers'];
+  if (outcome !== 'answered') return answers === undefined;
+  if (answers === undefined || !Array.isArray(answers)) return false;
+  return answers.every((answer) => {
+    if (!is_record(answer)) return false;
+    if (!is_non_empty_string(answer['questionId'])) return false;
+    if (!Array.isArray(answer['selected'])) return false;
+    if (!(answer['selected'] as readonly unknown[]).every((label) => typeof label === 'string')) return false;
+    return answer['custom'] === undefined || typeof answer['custom'] === 'string';
+  });
 };
 
 const is_transcript_base = (value: Record<string, unknown>): boolean =>
