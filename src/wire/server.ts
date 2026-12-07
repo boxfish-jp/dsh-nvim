@@ -1,4 +1,5 @@
 import { ERROR_CODES, is_known_method, make_error_response, make_response, negotiate_hello, type WireId, type WireMessage, type WireResponse } from '../wire/protocol.ts';
+import { format_error } from '../transport/redact.ts';
 
 export type ServerContext = {
   readonly bridge: string;
@@ -31,9 +32,18 @@ export const handle_message = (message: WireMessage, ctx: ServerContext, handler
   try {
     return Promise.resolve(handler(message.id, message.params)).then(
       (response) => response,
-      () => make_error_response(message.id, ERROR_CODES.internal_error, 'session handler failed'),
+      (cause: unknown) => handler_failure(message.id, cause),
     );
-  } catch {
-    return make_error_response(message.id, ERROR_CODES.internal_error, 'session handler failed');
+  } catch (cause) {
+    return handler_failure(message.id, cause);
   }
+};
+
+const handler_failure = (id: WireId, cause: unknown): WireResponse => {
+  const detail = format_error(cause);
+  return make_error_response(
+    id,
+    ERROR_CODES.internal_error,
+    detail === '' ? 'session handler failed' : `session handler failed: ${detail}`,
+  );
 };

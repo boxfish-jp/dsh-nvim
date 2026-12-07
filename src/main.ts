@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { format_error } from './transport/redact.ts';
 import { create_framer, encode_line, type FrameResult } from './wire/framing.ts';
-import { parse_message, type WireMessage, type WireResponse } from './wire/protocol.ts';
+import { ERROR_CODES, make_error_response, parse_message, type WireMessage, type WireResponse } from './wire/protocol.ts';
 import { handle_message, type ServerContext, type SessionHandlers } from './wire/server.ts';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -24,6 +24,20 @@ const is_shutdown_request = (message: WireMessage): boolean =>
 
 export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWriter, on_fatal: FatalHook, handlers?: SessionHandlers): Loop => {
   const framer = create_framer();
+  let pending = 0;
+  let draining = false;
+  let queued_shutdowns = 0;
+  let failed = false;
+  const fatal = (cause: unknown): void => {
+    failed = true;
+    on_fatal(cause);
+  };
+  const maybe_shutdown = (): void => {
+    while (queued_shutdowns > 0 && pending === 0 && !failed) {
+      queued_shutdowns -= 1;
+      ctx.on_shutdown();
+    }
+  };
   const receive = (frames: readonly FrameResult[]): void => {
     for (const frame of frames) {
       if (frame.status === 'empty') continue;
@@ -36,27 +50,51 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         log(`discarding invalid envelope ${String(parsed.error.code)}`);
         continue;
       }
+      if (draining && !is_shutdown_request(parsed.message)) {
+        if (parsed.message.kind === 'request') {
+          try {
+            write(encode_line(make_error_response(parsed.message.id, ERROR_CODES.internal_error, 'server is shutting down')));
+          } catch (cause) {
+            log_failure(log, 'session reply failed', cause);
+            fatal(cause);
+            return;
+          }
+        }
+        continue;
+      }
       try {
         const reply = handle_message(parsed.message, ctx, handlers);
         if (reply === undefined) continue;
         if (reply instanceof Promise) {
+          pending += 1;
           reply.then(
             (settled: WireResponse) => {
+              pending -= 1;
               try {
                 write(encode_line(settled));
               } catch (cause) {
-                on_fatal(cause);
+                log_failure(log, 'session reply failed', cause);
+                fatal(cause);
               }
+              maybe_shutdown();
             },
-            (cause: unknown) => log_failure(log, 'session reply failed', cause),
+            (cause: unknown) => {
+              pending -= 1;
+              log_failure(log, 'session reply failed', cause);
+              maybe_shutdown();
+            },
           );
         } else {
           write(encode_line(reply));
         }
-        if (is_shutdown_request(parsed.message)) ctx.on_shutdown();
+        if (is_shutdown_request(parsed.message)) {
+          draining = true;
+          queued_shutdowns += 1;
+          maybe_shutdown();
+        }
       } catch (cause) {
         log_failure(log, 'message handling failed', cause);
-        on_fatal(cause);
+        fatal(cause);
         return;
       }
     }

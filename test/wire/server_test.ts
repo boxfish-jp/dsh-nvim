@@ -113,11 +113,48 @@ describe('handle_message', () => {
         },
       },
     );
-    assert.deepEqual(reply, {
-      kind: 'response',
-      id: 6,
-      error: { code: ERROR_CODES.internal_error, message: 'session handler failed' },
-    });
+    assert.equal(reply.kind, 'response');
+    const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
+    assert.ok(failure !== undefined);
+    assert.equal(failure.code, ERROR_CODES.internal_error);
+    assert.equal(failure.message.startsWith('session handler failed: '), true);
+    assert.equal(failure.message.includes('broken handler'), true);
+  });
+
+  it('委譲の失敗文を秘匿して返す', async () => {
+    const reply = await handle_message(
+      make_request(6, 'sessions.list', undefined),
+      context(),
+      {
+        'sessions.list': async () => {
+          throw new Error('fetch http://example.invalid/?token=leaked failed');
+        },
+      },
+    );
+    assert.equal(reply.kind, 'response');
+    const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
+    assert.ok(failure !== undefined);
+    assert.equal(failure.code, ERROR_CODES.internal_error);
+    assert.equal(failure.message.includes('leaked'), false);
+    assert.equal(failure.message.includes('[redacted]'), true);
+  });
+
+  it('同期の失敗はinternal_errorにする', async () => {
+    const reply = await handle_message(
+      make_request(6, 'sessions.list', undefined),
+      context(),
+      {
+        'sessions.list': (): Promise<never> => {
+          throw new Error('sync broken');
+        },
+      },
+    );
+    assert.equal(reply.kind, 'response');
+    const failure = reply.kind === 'response' && 'error' in reply ? reply.error : undefined;
+    assert.ok(failure !== undefined);
+    assert.equal(failure.code, ERROR_CODES.internal_error);
+    assert.equal(failure.message.startsWith('session handler failed: '), true);
+    assert.equal(failure.message.includes('sync broken'), true);
   });
 
   it('notificationに応答しない', () => {

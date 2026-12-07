@@ -339,24 +339,111 @@ describe('create_loop with handlers', () => {
     h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(h.out.length, 1);
-    assert.deepEqual(JSON.parse(h.out[0] ?? ''), {
-      kind: 'response',
-      id: 1,
-      error: { code: ERROR_CODES.internal_error, message: 'session handler failed' },
-    });
+    const decoded: unknown = JSON.parse(h.out[0] ?? '');
+    assert.ok(typeof decoded === 'object' && decoded !== null && 'error' in decoded);
+    const failure: unknown = decoded.error;
+    assert.ok(typeof failure === 'object' && failure !== null && 'code' in failure && 'message' in failure);
+    assert.equal(failure.code, ERROR_CODES.internal_error);
+    assert.ok(typeof failure.message === 'string' && failure.message.startsWith('session handler failed: '));
+    assert.ok(typeof failure.message === 'string' && failure.message.includes('broken'));
     assert.deepEqual(h.state.fatal, []);
     h.loop.on_data('{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n');
     assert.equal(h.out.length, 2);
   });
 
+  it('shutdownは処理中応答の確定を待って閉じる', async () => {
+    const out: string[] = [];
+    let closed = 0;
+    let release: (() => void) | undefined;
+    const loop = create_loop(
+      (line) => out.push(line),
+      { ...versions, on_shutdown: () => { closed += 1; } },
+      () => undefined,
+      () => undefined,
+      {
+        'sessions.list': (id) => new Promise((resolve) => {
+          release = () => resolve({ kind: 'response', id, result: { ok: true } });
+        }),
+      },
+    );
+    loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    loop.on_data('{"jsonrpc":"2.0","id":2,"method":"shutdown"}\n');
+    assert.equal(closed, 0);
+    assert.equal(out.length, 1);
+    assert.deepEqual(JSON.parse(out[0] ?? ''), { kind: 'response', id: 2, result: { ok: true } });
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(out.length, 2);
+    assert.deepEqual(JSON.parse(out[1] ?? ''), { kind: 'response', id: 1, result: { ok: true } });
+    assert.equal(closed, 1);
+  });
+
+  it('閉鎖中は新規受付を断る', async () => {
+    const out: string[] = [];
+    let closed = 0;
+    let release: (() => void) | undefined;
+    const loop = create_loop(
+      (line) => out.push(line),
+      { ...versions, on_shutdown: () => { closed += 1; } },
+      () => undefined,
+      () => undefined,
+      {
+        'sessions.list': (id) => new Promise((resolve) => {
+          release = () => resolve({ kind: 'response', id, result: { ok: true } });
+        }),
+      },
+    );
+    loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    loop.on_data('{"jsonrpc":"2.0","id":2,"method":"shutdown"}\n');
+    loop.on_data('{"jsonrpc":"2.0","id":3,"method":"sessions.list"}\n');
+    loop.on_data('{"jsonrpc":"2.0","method":"log","params":{"text":"hi"}}\n');
+    assert.equal(out.length, 2);
+    assert.deepEqual(JSON.parse(out[1] ?? ''), {
+      kind: 'response',
+      id: 3,
+      error: { code: ERROR_CODES.internal_error, message: 'server is shutting down' },
+    });
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(closed, 1);
+  });
+
+  it('異常時は閉鎖完了を抑える', async () => {
+    const out: string[] = [];
+    let closed = 0;
+    const fatals: unknown[] = [];
+    let release: (() => void) | undefined;
+    const loop = create_loop(
+      (line) => {
+        if (line.includes('"id":1')) throw new Error('EPIPE');
+        out.push(line);
+      },
+      { ...versions, on_shutdown: () => { closed += 1; } },
+      () => undefined,
+      (cause) => fatals.push(cause),
+      {
+        'sessions.list': (id) => new Promise((resolve) => {
+          release = () => resolve({ kind: 'response', id, result: { ok: true } });
+        }),
+      },
+    );
+    loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
+    loop.on_data('{"jsonrpc":"2.0","id":2,"method":"shutdown"}\n');
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fatals.length, 1);
+    assert.equal(closed, 0);
+  });
+
   it('遅延応答の書き込み失敗で異常終了する', async () => {
     const fatals: unknown[] = [];
+    const logs: string[] = [];
     const loop = create_loop(
       () => {
         throw new Error('EPIPE');
       },
       { ...versions, on_shutdown: () => undefined },
-      () => undefined,
+      (line) => logs.push(line),
       (cause) => fatals.push(cause),
       {
         'sessions.list': async (id) => ({ kind: 'response', id, result: { sessions: [], phase: 'pending' } }),
@@ -367,5 +454,7 @@ describe('create_loop with handlers', () => {
     assert.equal(fatals.length, 1);
     const first = fatals[0];
     assert.match(first instanceof Error ? first.message : String(first), /EPIPE/);
+    assert.equal(logs.length, 1);
+    assert.equal((logs[0] ?? '').startsWith('session reply failed: '), true);
   });
 });
