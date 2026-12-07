@@ -5,6 +5,15 @@ import { ERROR_CODES } from '../../src/wire/protocol.ts';
 
 const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
 
+const wait_for = async (read: () => boolean, what: string): Promise<void> => {
+  const start = Date.now();
+  for (;;) {
+    if (read()) return;
+    if (Date.now() - start > 1000) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+};
+
 const harness = (): {
   readonly out: string[];
   readonly logs: string[];
@@ -325,8 +334,7 @@ describe('create_loop with handlers', () => {
     });
     h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
     assert.equal(h.out.length, 0);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(h.out.length, 1);
+    await wait_for(() => h.out.length === 1, 'delayed reply');
     assert.deepEqual(JSON.parse(h.out[0] ?? ''), { kind: 'response', id: 1, result: { sessions: [], phase: 'pending' } });
   });
 
@@ -337,8 +345,7 @@ describe('create_loop with handlers', () => {
       },
     });
     h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(h.out.length, 1);
+    await wait_for(() => h.out.length === 1, 'delegated failure');
     const decoded: unknown = JSON.parse(h.out[0] ?? '');
     assert.ok(typeof decoded === 'object' && decoded !== null && 'error' in decoded);
     const failure: unknown = decoded.error;
@@ -372,10 +379,8 @@ describe('create_loop with handlers', () => {
     assert.equal(out.length, 1);
     assert.deepEqual(JSON.parse(out[0] ?? ''), { kind: 'response', id: 2, result: { ok: true } });
     release?.();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(out.length, 2);
+    await wait_for(() => out.length === 2 && closed === 1, 'drained shutdown');
     assert.deepEqual(JSON.parse(out[1] ?? ''), { kind: 'response', id: 1, result: { ok: true } });
-    assert.equal(closed, 1);
   });
 
   it('閉鎖中は新規受付を断る', async () => {
@@ -404,8 +409,7 @@ describe('create_loop with handlers', () => {
       error: { code: ERROR_CODES.internal_error, message: 'server is shutting down' },
     });
     release?.();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(closed, 1);
+    await wait_for(() => closed === 1, 'refused shutdown');
   });
 
   it('異常時は閉鎖完了を抑える', async () => {
@@ -430,8 +434,7 @@ describe('create_loop with handlers', () => {
     loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
     loop.on_data('{"jsonrpc":"2.0","id":2,"method":"shutdown"}\n');
     release?.();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(fatals.length, 1);
+    await wait_for(() => fatals.length === 1, 'suppressed shutdown');
     assert.equal(closed, 0);
   });
 
@@ -450,8 +453,7 @@ describe('create_loop with handlers', () => {
       },
     );
     loop.on_data('{"jsonrpc":"2.0","id":1,"method":"sessions.list"}\n');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(fatals.length, 1);
+    await wait_for(() => fatals.length === 1 && logs.length === 1, 'async write failure');
     const first = fatals[0];
     assert.match(first instanceof Error ? first.message : String(first), /EPIPE/);
     assert.equal(logs.length, 1);
