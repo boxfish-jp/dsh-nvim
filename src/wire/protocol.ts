@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   internal_error: -32603,
   version_mismatch: -32000,
   session_required: -32001,
+  host_error: -32002,
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -111,7 +112,6 @@ export type SessionSummaryView = {
   readonly id: string;
   readonly title: string;
   readonly status: SessionStatus;
-  readonly updatedAt: number;
 };
 
 export type SessionsListResult = {
@@ -119,12 +119,12 @@ export type SessionsListResult = {
 };
 
 export type SessionsCreateParams = {
-  readonly title?: string;
+  readonly cwd?: string;
+  readonly agentPreset?: string;
 };
 
 export type SessionsSearchParams = {
   readonly query: string;
-  readonly limit?: number;
 };
 
 export type SessionOpenParams = {
@@ -146,7 +146,6 @@ export type SessionCancelParams = {
 
 export type SessionLoadOlderParams = {
   readonly sessionId: string;
-  readonly limit?: number;
 };
 
 export type SessionLoadThroughParams = {
@@ -154,9 +153,13 @@ export type SessionLoadThroughParams = {
   readonly seq: number;
 };
 
+export type SessionUpdateQueueAction = 'edit' | 'remove' | 'steer';
+
 export type SessionUpdateQueueParams = {
   readonly sessionId: string;
-  readonly text: string;
+  readonly itemId: string;
+  readonly action: SessionUpdateQueueAction;
+  readonly text?: string;
 };
 
 export type SessionRenameParams = {
@@ -166,8 +169,7 @@ export type SessionRenameParams = {
 
 export type SessionCommandParams = {
   readonly sessionId: string;
-  readonly command: string;
-  readonly args?: string;
+  readonly line: string;
 };
 
 export type SessionStateView = {
