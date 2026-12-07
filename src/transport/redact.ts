@@ -1,5 +1,5 @@
 export const redact_text = (text: string): string =>
-  text.replace(/(^|[^A-Za-z0-9_])(token=)(?:[^\s&#"'(),:;\]}[]*)/gimu, (whole: string, head: string, keyword: string): string => `${head}${keyword}[redacted]`);
+  text.replace(/(^|[^A-Za-z0-9_])(token=)(?:[^\s&#"'(),:;\]}[<>?]*)/gimu, (whole: string, head: string, keyword: string): string => `${head}${keyword}[redacted]`);
 
 export const format_error = (value: unknown): string => {
   const lines: string[] = [];
@@ -8,8 +8,10 @@ export const format_error = (value: unknown): string => {
 };
 
 const emit_line = (lines: string[], text: string): void => {
-  if (text.trim() === '') return;
-  lines.push(redact_text(text));
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    lines.push(redact_text(line));
+  }
 };
 
 const collect_error = (value: unknown, seen: readonly object[], lines: string[]): void => {
@@ -45,12 +47,12 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
     emitted = true;
   }
   const cause = read_field(fields, 'cause');
-  if (cause !== undefined && cause !== null) {
+  if (cause !== undefined && cause !== null && cause !== '') {
     collect_error(cause, next, lines);
     emitted = true;
   }
   const errors = read_field(fields, 'errors');
-  if (errors !== undefined && errors !== null) {
+  if (errors !== undefined && errors !== null && errors !== '') {
     if (Array.isArray(errors)) {
       for (const item of errors) collect_error(item, next, lines);
     } else {

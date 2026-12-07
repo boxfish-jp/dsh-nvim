@@ -63,8 +63,28 @@ describe('redact_text', () => {
   });
 
   it('単語末尾のtokenは隠さない', () => {
-    assert.equal(redact_text('mytoken2=abc'), 'mytoken2=abc');
+    assert.equal(redact_text('atoken=abc'), 'atoken=abc');
     assert.equal(redact_text('_token=abc'), '_token=abc');
+  });
+
+  it('ハイフン直後のtokenは隠す', () => {
+    assert.equal(redact_text('my-token=abc'), 'my-token=[redacted]');
+  });
+
+  it('非ASCII直後のtokenは隠す', () => {
+    assert.equal(redact_text('日本語token=abc'), '日本語token=[redacted]');
+  });
+
+  it('山括弧内のtokenを隠して閉じ記号を残す', () => {
+    assert.equal(redact_text('<token=abc>'), '<token=[redacted]>');
+  });
+
+  it('疑問符以降は値に含めない', () => {
+    assert.equal(redact_text('token=abc?x=1'), 'token=[redacted]?x=1');
+  });
+
+  it('文末ピリオドは値に含めて隠す', () => {
+    assert.equal(redact_text('see token=abc.'), 'see token=[redacted]');
   });
 });
 
@@ -220,5 +240,14 @@ describe('format_error', () => {
   it('空の原因は辿らず文言だけ出す', () => {
     assert.equal(format_error({ message: 'mark', cause: '' }), 'mark');
     assert.equal(format_error({ message: 'mark', errors: ['  ', null] }), 'mark');
+  });
+
+  it('空の原因は無いものとして扱う', () => {
+    assert.equal(format_error({ message: '   ', cause: '' }), format_error({ message: '   ' }));
+  });
+
+  it('文中の空白のみ行を落とす', () => {
+    assert.equal(format_error({ message: 'a\n\nb' }), 'a\nb');
+    assert.equal(format_error({ message: 'mark', stack: 'Error: mark\n\n    at place' }), 'mark\nError: mark\n    at place');
   });
 });
