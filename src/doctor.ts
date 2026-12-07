@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -29,8 +28,20 @@ export const surface_check = async (load: () => Promise<unknown>): Promise<Check
   }
 };
 
+export const engines_major = (engines: unknown): number => {
+  if (typeof engines !== 'string') return 0;
+  const found = /[0-9]+/u.exec(engines);
+  return found === null ? 0 : Number(found[0]);
+};
+
+export const exit_code_for = (checks: readonly Check[]): number =>
+  checks.some((check) => !check.ok) ? 1 : 0;
+
+export const render_checks = (checks: readonly Check[]): string =>
+  `${JSON.stringify(checks)}\n`;
+
 export const collect_checks = async (): Promise<readonly Check[]> => {
-  const required = Number(String(manifest['engines']?.['node'] ?? '>=24').replace(/[^0-9]/gu, '')) || 24;
+  const required = engines_major(manifest['engines']?.['node']) || 24;
   return [
     node_check(process.version, required),
     pin_check(manifest['dshVersion']),
@@ -40,8 +51,8 @@ export const collect_checks = async (): Promise<readonly Check[]> => {
 
 const report = async (): Promise<void> => {
   const checks = await collect_checks();
-  process.stdout.write(`${JSON.stringify(checks)}\n`);
-  if (checks.some((check) => !check.ok)) process.exitCode = 1;
+  process.stdout.write(render_checks(checks));
+  if (exit_code_for(checks) !== 0) process.exitCode = 1;
 };
 
 if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) await report();
