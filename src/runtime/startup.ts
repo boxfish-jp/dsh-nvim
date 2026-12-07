@@ -53,7 +53,14 @@ export type BridgeRuntime = {
 };
 
 const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
-  const remote = (runtime.ctx as unknown as { readonly remote: BridgeRemote }).remote;
+  const remote_value: unknown = Reflect.get(runtime.ctx, 'remote');
+  const on_value: unknown = typeof remote_value === 'object' && remote_value !== null
+    ? Reflect.get(remote_value, '$on')
+    : undefined;
+  if (typeof on_value !== 'function') throw new Error('runtime remote is missing $on');
+  const remote: BridgeRemote = {
+    $on: (event, listener) => Reflect.apply(on_value, remote_value, [event, listener]),
+  };
   return {
     sessions: runtime.sessions,
     remote,
