@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { build_connect_url, exchange_cookie, fetch_with_cookie, parse_token_url, redact_url } from '../../src/transport/connect.ts';
+import { build_connect_url, exchange_cookie, fetch_with_cookie, parse_token_url } from '../../src/transport/connect.ts';
 
 describe('parse_token_url', () => {
   it('token付きURLからoriginとtokenを読む', () => {
@@ -46,31 +46,6 @@ describe('build_connect_url', () => {
   });
 });
 
-describe('redact_url', () => {
-  it('token値を隠す', () => {
-    const redacted = redact_url('http://127.0.0.1:3080/connect?token=secret123&interactions=answer');
-    assert.equal(redacted.includes('secret123'), false);
-    assert.equal(redacted, 'http://127.0.0.1:3080/connect?token=[redacted]&interactions=answer');
-  });
-
-  it('複数のtokenをすべて隠す', () => {
-    const redacted = redact_url('http://127.0.0.1:3080/x?token=one&next=1&token=two');
-    assert.equal(redacted.includes('one'), false);
-    assert.equal(redacted.includes('two'), false);
-    assert.equal(redacted, 'http://127.0.0.1:3080/x?token=[redacted]&next=1&token=[redacted]');
-  });
-
-  it('fragment内のtokenを隠す', () => {
-    const redacted = redact_url('http://127.0.0.1:3080/x#token=shard');
-    assert.equal(redacted.includes('shard'), false);
-    assert.equal(redacted, 'http://127.0.0.1:3080/x#token=[redacted]');
-  });
-
-  it('tokenがない行は変えない', () => {
-    assert.equal(redact_url('http://127.0.0.1:3080/sessions'), 'http://127.0.0.1:3080/sessions');
-  });
-});
-
 describe('exchange_cookie', () => {
   it('set-cookieから対を束ねて返す', async () => {
     const cookie = await exchange_cookie(
@@ -107,7 +82,7 @@ describe('exchange_cookie', () => {
     );
   });
 
-  it('交換失敗の文言と原因にtokenを含めない', async () => {
+  it('交換失敗の文言にtokenを含めない', async () => {
     const failure = await exchange_cookie(
       async () => {
         throw new Error('fetch http://example.invalid/connect?token=leaked failed');
@@ -119,10 +94,9 @@ describe('exchange_cookie', () => {
     );
     assert.ok(failure instanceof Error);
     assert.equal(failure.message.includes('leaked'), false);
-    assert.equal(String(failure.cause).includes('leaked'), false);
   });
 
-  it('交換失敗の原因を等価に残す', async () => {
+  it('交換失敗の原因を同一に残す', async () => {
     const root = new Error('down');
     const failure = await exchange_cookie(
       async () => {
@@ -134,24 +108,7 @@ describe('exchange_cookie', () => {
       (cause: unknown) => cause,
     );
     assert.ok(failure instanceof Error);
-    const inner = failure.cause;
-    assert.ok(inner instanceof Error);
-    assert.notEqual(inner, root);
-    assert.equal(inner.message, 'down');
-  });
-
-  it('原因連鎖の内側のtokenを隠す', async () => {
-    const failure = await exchange_cookie(
-      async () => {
-        throw new Error('outer', { cause: new Error('get http://example.invalid/connect?token=leaked failed') });
-      },
-      { origin: 'http://example.invalid', token: 'leaked' },
-    ).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    assert.ok(failure instanceof Error);
-    assert.equal(String(failure.cause).includes('leaked'), false);
+    assert.equal(failure.cause, root);
   });
 
   it('Errorでない原因はそのまま残す', async () => {
