@@ -24,16 +24,20 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
   const next = [...seen, value];
   const fields = value as Record<string, unknown>;
   let emitted = false;
+  const name = read_text_field(fields, 'name');
+  if (name !== undefined && name !== '') {
+    lines.push(redact_text(name));
+    emitted = true;
+  }
+  const message = read_text_field(fields, 'message');
+  if (message !== undefined) {
+    lines.push(redact_text(message));
+    emitted = true;
+  }
   const stack = read_text_field(fields, 'stack');
   if (stack !== undefined) {
     lines.push(redact_text(stack));
     emitted = true;
-  } else {
-    const message = read_text_field(fields, 'message');
-    if (message !== undefined) {
-      lines.push(redact_text(message));
-      emitted = true;
-    }
   }
   const cause = read_field(fields, 'cause');
   if (cause !== undefined && cause !== null) {

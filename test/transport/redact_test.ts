@@ -61,6 +61,26 @@ describe('format_error', () => {
     assert.equal(text.includes('deep'), false);
   });
 
+  it('messageとstackの両方を出す', () => {
+    const failure = new Error('mark http://example.invalid/?token=one');
+    failure.stack = 'Error: mark\n    at clean (node:internal/place)';
+    const text = format_error(failure);
+    assert.equal(text.includes('one'), false);
+    assert.equal(text.includes('mark'), true);
+    assert.equal(text.includes('at clean'), true);
+  });
+
+  it('name行を出す', () => {
+    const text = format_error({ name: 'CustomMark', message: 'm' });
+    assert.equal(text.includes('CustomMark'), true);
+  });
+
+  it('name内のtokenを隠す', () => {
+    const text = format_error({ name: 'bad?token=n1', message: 'm' });
+    assert.equal(text.includes('n1'), false);
+    assert.equal(text.includes('[redacted]'), true);
+  });
+
   it('循環で打ち切る', () => {
     const failure = new Error('loop');
     failure.cause = failure;
