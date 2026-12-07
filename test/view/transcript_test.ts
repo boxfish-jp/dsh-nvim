@@ -322,6 +322,18 @@ describe('project_entriesのlive行', () => {
       ['e2', 'live:a1', 'e4'],
     );
   });
+
+  it('同値seqは確定行を先にする', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('done')])),
+      live_chunk(3, 'a1', { type: 'text-delta', index: 0, text: 'typing' }),
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ['e3', 'live:a1'],
+    );
+  });
 });
 
 describe('diff_items', () => {
@@ -415,6 +427,23 @@ describe('公式投影との対応', () => {
       assert.ok(markdown.includes(item.text), `markdownに${item.text}が含まれる`);
     }
     assert.ok(markdown.includes('Two files.'));
+  });
+
+  it('失敗文の順序は公式と逆でも両文言が公式Markdownに含まれる', () => {
+    const log: SessionEvent[] = [
+      turn_start(1, 0),
+      user_event(2, 'run it'),
+      tool_call_event(3, 'c1', 'bash', '{}'),
+      tool_result_event(4, 'c1', 'partial', true, undefined, 'nope'),
+      turn_end(5, 0, { kind: 'completed' }),
+    ];
+    const items = project_entries(log.map(durable));
+    const tool = items.find((item) => item.kind === 'tool');
+    assert.ok(tool !== undefined && tool.kind === 'tool');
+    assert.equal(tool.kind === 'tool' && tool.text, 'partial\n\nError: nope');
+    const markdown = formatSessionMarkdown(log);
+    assert.ok(markdown.includes('partial'));
+    assert.ok(markdown.includes('Error: nope'));
   });
 
   it('通知行は公式Markdownに出ない', () => {
