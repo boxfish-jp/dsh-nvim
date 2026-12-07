@@ -299,6 +299,29 @@ describe('question', () => {
     assert.deepEqual(closed, [{ id: 'q1', outcome: 'cancelled' }]);
   });
 
+  it('承認語彙の応答は質問語彙に正規化する', async () => {
+    const { broker, closed } = broker_with();
+    const first = broker.question_listener.call(owner, question_request(), never_next);
+    assert.deepEqual(broker.respond({ id: 'q1', outcome: 'allowed-once' }), { settled: true, id: 'q1' });
+    await assert.rejects(first, /question q1 allowed-once/);
+    assert.deepEqual(closed, [{ id: 'q1', outcome: 'cancelled' }]);
+    const second = broker.question_listener.call(owner, question_request(), never_next);
+    assert.deepEqual(broker.respond({ id: 'q2', outcome: 'rejected' }), { settled: true, id: 'q2' });
+    await assert.rejects(second, /question q2 rejected/);
+    assert.deepEqual(closed, [
+      { id: 'q1', outcome: 'cancelled' },
+      { id: 'q2', outcome: 'cancelled' },
+    ]);
+  });
+
+  it('unavailableは質問側でも保つ', async () => {
+    const { broker, closed } = broker_with();
+    const answered = broker.question_listener.call(owner, question_request(), never_next);
+    assert.deepEqual(broker.respond({ id: 'q1', outcome: 'unavailable' }), { settled: true, id: 'q1' });
+    await assert.rejects(answered, /question q1 unavailable/);
+    assert.deepEqual(closed, [{ id: 'q1', outcome: 'unavailable' }]);
+  });
+
   it('signal中断でsignal理由で落とす', async () => {
     const { broker, closed } = broker_with();
     const controller = new AbortController();
@@ -353,6 +376,61 @@ describe('question', () => {
     for (const marker of ['secret-question', 'secret-option', 'secret-answer', 'secret-custom']) {
       assert.ok(logs.every((line) => !line.includes(marker)), marker);
     }
+  });
+
+  it('二重中断は通告を増やさない', async () => {
+    const { broker, closed } = broker_with();
+    const approval_controller = new AbortController();
+    const approval = broker.approval_listener.call(
+      owner,
+      approval_request({ signal: approval_controller.signal }),
+      never_next,
+    );
+    approval_controller.abort();
+    approval_controller.abort();
+    assert.equal(await approval, 'cancelled');
+    const question_controller = new AbortController();
+    const question = broker.question_listener.call(
+      owner,
+      question_request({ signal: question_controller.signal }),
+      never_next,
+    );
+    question_controller.abort();
+    question_controller.abort();
+    await assert.rejects(question);
+    assert.deepEqual(closed, [
+      { id: 'a1', outcome: 'cancelled' },
+      { id: 'q2', outcome: 'cancelled' },
+    ]);
+  });
+
+  it('二重破棄は通告を増やさない', async () => {
+    const { broker, closed } = broker_with();
+    const approval = broker.approval_listener.call(owner, approval_request(), never_next);
+    const question = broker.question_listener.call(owner, question_request(), never_next);
+    broker.dispose();
+    broker.dispose();
+    assert.equal(await approval, 'unavailable');
+    await assert.rejects(question, /interaction channel closed/);
+    assert.deepEqual(closed, [
+      { id: 'a1', outcome: 'unavailable' },
+      { id: 'q2', outcome: 'unavailable' },
+    ]);
+  });
+
+  it('承認と質問の混在を破棄する', async () => {
+    const { broker, closed } = broker_with();
+    const approval = broker.approval_listener.call({ session: 's1' }, approval_request(), never_next);
+    const question = broker.question_listener.call({ session: 's2' }, question_request(), never_next);
+    assert.equal(broker.pending_count(), 2);
+    broker.dispose();
+    assert.equal(await approval, 'unavailable');
+    await assert.rejects(question, /interaction channel closed/);
+    assert.deepEqual(closed, [
+      { id: 'a1', outcome: 'unavailable' },
+      { id: 'q2', outcome: 'unavailable' },
+    ]);
+    assert.equal(broker.pending_count(), 0);
   });
 
   it('承認と質問のid空間を分ける', async () => {

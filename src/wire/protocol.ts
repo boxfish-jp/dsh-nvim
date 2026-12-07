@@ -278,7 +278,7 @@ export type InteractionEventParams = {
 
 export type InteractionClosedParams = {
   readonly id: string;
-  readonly outcome: string;
+  readonly outcome: InteractionOutcome;
 };
 
 export const is_record = (value: unknown): value is Record<string, unknown> =>

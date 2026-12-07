@@ -4,6 +4,7 @@ import {
   is_interaction_respond_params,
   type InteractionClosedParams,
   type InteractionEventParams,
+  type InteractionOutcome,
 } from '../wire/protocol.ts';
 
 export type NotifySink = (params: InteractionEventParams) => void;
@@ -45,11 +46,6 @@ export type QuestionListener = (
   next: () => Promise<AskUserQuestionAnswer>,
 ) => Promise<AskUserQuestionAnswer>;
 
-export type EventSubscriber = {
-  (event: 'approval/request', listener: ApprovalListener): () => void;
-  (event: 'user-questions/request', listener: QuestionListener): () => void;
-};
-
 export type ApprovalSubscriber = (listener: ApprovalListener) => () => void;
 
 export type QuestionSubscriber = (listener: QuestionListener) => () => void;
@@ -61,15 +57,17 @@ export type RespondResult =
 type PendingApproval = {
   readonly kind: 'approval';
   readonly id: string;
-  readonly settle: (outcome: ApprovalOutcome, announced: boolean) => void;
+  announced: boolean;
+  readonly settle: (outcome: ApprovalOutcome) => void;
 };
 
 type PendingQuestion = {
   readonly kind: 'question';
   readonly id: string;
-  readonly questionIds: readonly string[];
-  readonly settle_answer: (answer: AskUserQuestionAnswer, was_announced: boolean) => void;
-  readonly settle_closed: (cause: unknown, was_announced: boolean, outcome: string) => void;
+  readonly question_ids: readonly string[];
+  announced: boolean;
+  readonly settle_answer: (answer: AskUserQuestionAnswer) => void;
+  readonly settle_closed: (cause: unknown, outcome: InteractionOutcome) => void;
 };
 
 type Pending = PendingApproval | PendingQuestion;
@@ -83,6 +81,9 @@ export type InteractionBroker = {
 };
 
 const invalid = (message: string): RespondResult => ({ settled: false, message });
+
+const closed_of_question = (outcome: InteractionOutcome): 'cancelled' | 'unavailable' =>
+  outcome === 'unavailable' ? 'unavailable' : 'cancelled';
 
 const watch_abort = (
   signal: AbortSignal | undefined,
@@ -121,19 +122,22 @@ export const create_interaction_broker = (sinks: BrokerSinks, scope_of: ScopeOf)
       resolve_entry = resolve;
     });
     let stop_watching: () => void = () => {};
-    let announced = false;
-    const settle = (outcome: ApprovalOutcome, was_announced: boolean): void => {
-      stop_watching();
-      pending.delete(id);
-      if (was_announced) sinks.closed({ id, outcome });
-      resolve_entry(outcome);
+    const entry: PendingApproval = {
+      kind: 'approval',
+      id,
+      announced: false,
+      settle: (outcome) => {
+        stop_watching();
+        pending.delete(id);
+        if (entry.announced) sinks.closed({ id, outcome });
+        resolve_entry(outcome);
+      },
     };
-    const entry: PendingApproval = { kind: 'approval', id, settle };
     pending.set(id, entry);
-    const watched = watch_abort(request.signal, () => settle('cancelled', announced));
+    const watched = watch_abort(request.signal, () => entry.settle('cancelled'));
     stop_watching = watched.stop;
     if (!watched.settled_early) {
-      announced = true;
+      entry.announced = true;
       sinks.notify({
         request: {
           kind: 'approval',
@@ -158,25 +162,29 @@ export const create_interaction_broker = (sinks: BrokerSinks, scope_of: ScopeOf)
       reject_entry = reject;
     });
     let stop_watching: () => void = () => {};
-    let announced = false;
-    const settle_answer = (answer: AskUserQuestionAnswer, was_announced: boolean): void => {
-      stop_watching();
-      pending.delete(id);
-      if (was_announced) sinks.closed({ id, outcome: 'answered' });
-      resolve_entry(answer);
+    const entry: PendingQuestion = {
+      kind: 'question',
+      id,
+      question_ids,
+      announced: false,
+      settle_answer: (answer) => {
+        stop_watching();
+        pending.delete(id);
+        if (entry.announced) sinks.closed({ id, outcome: 'answered' });
+        resolve_entry(answer);
+      },
+      settle_closed: (cause, outcome) => {
+        stop_watching();
+        pending.delete(id);
+        if (entry.announced) sinks.closed({ id, outcome });
+        reject_entry(cause);
+      },
     };
-    const settle_closed = (cause: unknown, was_announced: boolean, outcome: string): void => {
-      stop_watching();
-      pending.delete(id);
-      if (was_announced) sinks.closed({ id, outcome });
-      reject_entry(cause);
-    };
-    const entry: PendingQuestion = { kind: 'question', id, questionIds: question_ids, settle_answer, settle_closed };
     pending.set(id, entry);
-    const watched = watch_abort(request.signal, () => settle_closed(request.signal?.reason, announced, 'cancelled'));
+    const watched = watch_abort(request.signal, () => entry.settle_closed(request.signal?.reason, 'cancelled'));
     stop_watching = watched.stop;
     if (!watched.settled_early) {
-      announced = true;
+      entry.announced = true;
       sinks.notify({
         request: {
           kind: 'question',
@@ -189,7 +197,12 @@ export const create_interaction_broker = (sinks: BrokerSinks, scope_of: ScopeOf)
             ...(question.header === undefined ? {} : { header: question.header }),
             ...(question.options === undefined
               ? {}
-              : { options: question.options.map((option) => ({ ...option })) }),
+              : {
+                options: question.options.map((option) => ({
+                  label: option.label,
+                  ...(option.description === undefined ? {} : { description: option.description }),
+                })),
+              }),
             ...(question.multiSelect === undefined ? {} : { multiSelect: question.multiSelect }),
           })),
         },
@@ -207,18 +220,18 @@ export const create_interaction_broker = (sinks: BrokerSinks, scope_of: ScopeOf)
       if (params.outcome === 'answered' || params.answers !== undefined) {
         return invalid('approval takes an outcome without answers');
       }
-      entry.settle(params.outcome, true);
+      entry.settle(params.outcome);
       return { settled: true, id: entry.id };
     }
     if (params.outcome !== 'answered') {
-      entry.settle_closed(new Error(`question ${entry.id} ${params.outcome}`), true, params.outcome);
+      entry.settle_closed(new Error(`question ${entry.id} ${params.outcome}`), closed_of_question(params.outcome));
       return { settled: true, id: entry.id };
     }
     if (params.answers === undefined) return invalid('answered needs answers');
     const seen = new Set(params.answers.map((answer) => answer.questionId));
     if (seen.size !== params.answers.length
-      || seen.size !== entry.questionIds.length
-      || entry.questionIds.some((asked) => !seen.has(asked))) {
+      || seen.size !== entry.question_ids.length
+      || entry.question_ids.some((asked) => !seen.has(asked))) {
       return invalid('answers must cover each question once');
     }
     entry.settle_answer({
@@ -227,15 +240,15 @@ export const create_interaction_broker = (sinks: BrokerSinks, scope_of: ScopeOf)
         selected: [...answer.selected],
         ...(answer.custom === undefined ? {} : { custom: answer.custom }),
       })),
-    }, true);
+    });
     return { settled: true, id: entry.id };
   };
   const dispose = (): void => {
     for (const entry of [...pending.values()]) {
       if (entry.kind === 'approval') {
-        entry.settle('unavailable', true);
+        entry.settle('unavailable');
       } else {
-        entry.settle_closed(new Error('interaction channel closed'), true, 'unavailable');
+        entry.settle_closed(new Error('interaction channel closed'), 'unavailable');
       }
     }
   };
