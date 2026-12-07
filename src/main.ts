@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { format_error } from './transport/redact.ts';
 import { create_framer, encode_line, type FrameResult } from './wire/framing.ts';
 import { parse_message, type WireMessage } from './wire/protocol.ts';
 import { handle_message, type ServerContext } from './wire/server.ts';
@@ -35,7 +36,7 @@ export const create_loop = (write: LineWriter, ctx: ServerContext, log: LineWrit
         if (reply !== undefined) write(encode_line(reply));
         if (is_shutdown_request(parsed.message)) ctx.on_shutdown();
       } catch (cause) {
-        log('message handling failed');
+        log(`message handling failed: ${format_error(cause)}`);
         on_fatal(cause);
         return;
       }
@@ -93,8 +94,8 @@ export const start = (
     loop.on_end();
     shutdown();
   });
-  stdin.on('error', () => {
-    write_log('stdin failed');
+  stdin.on('error', (value) => {
+    write_log(`stdin failed: ${format_error(value)}`);
     fatal();
   });
 };

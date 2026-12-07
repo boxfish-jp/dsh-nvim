@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { build_connect_url, exchange_cookie, fetch_with_cookie, parse_token_url } from '../../src/transport/connect.ts';
+import { format_error } from '../../src/transport/redact.ts';
 
 describe('parse_token_url', () => {
   it('token付きURLからoriginとtokenを読む', () => {
@@ -94,6 +95,21 @@ describe('exchange_cookie', () => {
     );
     assert.ok(failure instanceof Error);
     assert.equal(failure.message.includes('leaked'), false);
+  });
+
+  it('交換失敗を境界に通すとtokenを含めない', async () => {
+    const failure = await exchange_cookie(
+      async () => {
+        throw new Error('fetch http://example.invalid/connect?token=leaked failed');
+      },
+      { origin: 'http://example.invalid', token: 'leaked' },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    const text = format_error(failure);
+    assert.equal(text.includes('leaked'), false);
+    assert.equal(text.includes('[redacted]'), true);
   });
 
   it('交換失敗の原因を同一に残す', async () => {

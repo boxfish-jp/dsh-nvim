@@ -148,7 +148,26 @@ describe('create_loop', () => {
     failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":1}}\n');
     assert.equal(h.out.length, 0);
     assert.equal(h.state.fatal.length, 1);
-    assert.deepEqual(h.logs, ['message handling failed']);
+    assert.equal(h.logs.length, 1);
+    assert.equal((h.logs[0] ?? '').startsWith('message handling failed: '), true);
+    assert.equal((h.logs[0] ?? '').includes('EPIPE'), true);
+  });
+
+  it('書き込み失敗の文言を秘匿して記録する', () => {
+    const h = harness();
+    const failing = create_loop(
+      () => {
+        throw new Error('EPIPE http://example.invalid/?token=leaked');
+      },
+      { ...versions, on_shutdown: () => undefined },
+      (line) => h.logs.push(line),
+      (cause) => h.state.fatal.push(cause),
+    );
+    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":1}}\n');
+    assert.equal(h.state.fatal.length, 1);
+    assert.equal(h.logs.length, 1);
+    assert.equal((h.logs[0] ?? '').includes('leaked'), false);
+    assert.equal((h.logs[0] ?? '').includes('[redacted]'), true);
   });
 
   it('on_endで残余を流す', () => {
@@ -210,7 +229,19 @@ describe('start', () => {
     emit(double.listeners, 'error', new Error('EIO'));
     assert.deepEqual(codes, [1]);
     assert.equal(double.state.destroyed, 1);
-    assert.deepEqual(logs, ['stdin failed']);
+    assert.equal(logs.length, 1);
+    assert.equal((logs[0] ?? '').startsWith('stdin failed: '), true);
+    assert.equal((logs[0] ?? '').includes('EIO'), true);
+  });
+
+  it('stdin異常の文言を秘匿して記録する', () => {
+    const double = fake_stdin();
+    const logs: string[] = [];
+    start(double.stdin, () => undefined, (line) => logs.push(line), () => undefined, versions);
+    emit(double.listeners, 'error', new Error('EIO http://example.invalid/?token=leaked'));
+    assert.equal(logs.length, 1);
+    assert.equal((logs[0] ?? '').includes('leaked'), false);
+    assert.equal((logs[0] ?? '').includes('[redacted]'), true);
   });
 
   it('shutdownでackを書いてから正常終了する', () => {
