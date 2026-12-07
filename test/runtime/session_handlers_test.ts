@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ERROR_CODES } from '../../src/wire/protocol.ts';
+import { ERROR_CODES, type WireResponse } from '../../src/wire/protocol.ts';
 import {
   create_session_handlers,
   type SessionCatalog,
@@ -77,13 +77,13 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
 const result_of = (reply: { readonly kind: string; readonly result?: unknown }) => {
   assert.equal(reply.kind, 'response');
   assert.ok(!('error' in reply));
-  return reply.result as Record<string, unknown>;
+  return reply.result;
 };
 
 const error_of = (reply: { readonly kind: string; readonly error?: { readonly code: number; readonly message: string } }) => {
   assert.equal(reply.kind, 'response');
-  assert.ok('error' in reply);
-  return reply.error as { readonly code: number; readonly message: string };
+  if (!('error' in reply) || reply.error === undefined) throw new Error('missing error in reply');
+  return reply.error;
 };
 
 describe('sessions.list', () => {
@@ -235,7 +235,10 @@ describe('session.open', () => {
     const { reference } = reference_with(binding_with(face));
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.deepEqual((result['state'] as Record<string, unknown>)['status'], 'busy');
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
+    const state: unknown = result.state;
+    assert.ok(typeof state === 'object' && state !== null && 'status' in state);
+    assert.equal(state.status, 'busy');
   });
 
   it('失敗はerrorにする', async () => {
@@ -243,7 +246,10 @@ describe('session.open', () => {
     const { reference } = reference_with(binding_with(face));
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.deepEqual((result['state'] as Record<string, unknown>)['status'], 'error');
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
+    const state: unknown = result.state;
+    assert.ok(typeof state === 'object' && state !== null && 'status' in state);
+    assert.equal(state.status, 'error');
   });
 
   it('sessionId欠如をinvalid_paramsにする', async () => {

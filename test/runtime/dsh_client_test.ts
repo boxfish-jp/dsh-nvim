@@ -67,11 +67,11 @@ const endpoint_of = (origin: string) => ({ origin, token: 'test-token' });
 describe('build_rpc_fetch', () => {
   it('相対経路を基底に解決してcookieを載せる', async () => {
     const seen: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-    const stub = (async (url: URL, init: RequestInit): Promise<Response> => {
-      seen.push({ url: String(url), init });
+    const stub = (async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+      seen.push({ url: typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init });
       return new Response('{}');
     });
-    const rpc = build_rpc_fetch('http://127.0.0.1:3080', 'a=b', stub as typeof fetch);
+    const rpc = build_rpc_fetch('http://127.0.0.1:3080', 'a=b', stub);
     await rpc('api/session/list', { method: 'POST' });
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.url, 'http://127.0.0.1:3080/api/session/list');
@@ -80,7 +80,7 @@ describe('build_rpc_fetch', () => {
 
   it('別originの絶対経路を拒否する', async () => {
     const stub = (async (): Promise<Response> => new Response('{}'));
-    const rpc = build_rpc_fetch('http://127.0.0.1:3080', 'a=b', stub as typeof fetch);
+    const rpc = build_rpc_fetch('http://127.0.0.1:3080', 'a=b', stub);
     await assert.rejects(rpc('http://example.invalid/api/x', {}), TypeError);
   });
 });
@@ -93,7 +93,10 @@ describe('build_socket_factory', () => {
         server.on('listening', () => resolve());
       });
       const address = server.address();
-      const port = typeof address === 'object' && address !== null ? (address as { readonly port: number }).port : 0;
+      if (typeof address !== 'object' || address === null || !('port' in address) || typeof address.port !== 'number') {
+        throw new Error('test server did not listen');
+      }
+      const port = address.port;
       assert.notEqual(port, 0);
       const received = new Promise<{ readonly cookie: string | undefined }>((resolve) => {
         server.on('connection', (socket, request) => {
@@ -105,7 +108,8 @@ describe('build_socket_factory', () => {
       const socket = factory(`ws://127.0.0.1:${String(port)}/api/remote.mux`);
       const text = await new Promise<string>((resolve) => {
         socket.addEventListener('message', (event) => {
-          resolve(event.data as string);
+          assert.ok(typeof event.data === 'string');
+          resolve(event.data);
         });
       });
       assert.equal(text, 'hello');
@@ -130,10 +134,13 @@ describe('boot_runtime', () => {
       assert.equal(runtime.connection.isLoopback, true);
       assert.notEqual(runtime.sessions, undefined);
       assert.equal(runtime.sessions.list.getSnapshot().phase, 'pending');
-      const remote = runtime.ctx.remote as unknown as Record<string, unknown>;
-      assert.notEqual(remote['session'], undefined);
-      assert.notEqual(remote['commands'], undefined);
-      assert.notEqual(remote['subagents'], undefined);
+      const remote: unknown = Reflect.get(runtime.ctx, 'remote');
+      assert.ok(typeof remote === 'object' && remote !== null && 'namespaces' in remote);
+      const namespaces: unknown = remote.namespaces;
+      assert.ok(namespaces instanceof Map);
+      assert.equal(namespaces.has('session'), true);
+      assert.equal(namespaces.has('commands'), true);
+      assert.equal(namespaces.has('subagents'), true);
       await runtime.sessions.refresh();
       assert.equal(runtime.sessions.list.getSnapshot().phase, 'pending');
     } finally {

@@ -11,12 +11,29 @@ import {
 
 const package_of = (name: string): { readonly version: string } => {
   const text = readFileSync(new URL(`../../node_modules/${name}/package.json`, import.meta.url), 'utf8');
-  return JSON.parse(text) as { readonly version: string };
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null || !('version' in parsed) || typeof parsed.version !== 'string') {
+    throw new Error(`unexpected package manifest for ${name}`);
+  }
+  return { version: parsed.version };
 };
 
 const root_dependencies = (): Record<string, string> => {
   const text = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
-  return (JSON.parse(text) as { readonly dependencies: Record<string, string> }).dependencies;
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null || !('dependencies' in parsed)) {
+    throw new Error('unexpected root package.json');
+  }
+  const found: unknown = parsed.dependencies;
+  if (typeof found !== 'object' || found === null) {
+    throw new Error('unexpected root dependencies');
+  }
+  const table: Record<string, string> = {};
+  for (const [key, value] of Object.entries(found)) {
+    if (typeof value !== 'string') throw new Error(`unexpected dependency entry for ${key}`);
+    table[key] = value;
+  }
+  return table;
 };
 
 describe('client_entries', () => {
