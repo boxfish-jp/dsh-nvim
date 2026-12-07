@@ -38,6 +38,7 @@ export type SessionOutcome<T> =
 export type SessionListRow = {  readonly displayTitle?: unknown;
   readonly running?: unknown;
   readonly origin?: unknown;
+  readonly cwd?: unknown;
 };
 
 export type SessionListView = {
@@ -122,6 +123,7 @@ const summary_view = (id: string, row: SessionListRow | undefined): SessionSumma
   id,
   title: typeof row?.displayTitle === 'string' ? row.displayTitle : id,
   status: row?.running === true ? 'busy' : 'idle',
+  ...(typeof row?.cwd === 'string' && row.cwd !== '' ? { cwd: row.cwd } : {}),
 });
 
 const queue_action_of = (action: SessionUpdateQueueAction, text: string | undefined): QueueAction | undefined => {

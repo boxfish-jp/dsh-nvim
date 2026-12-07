@@ -308,6 +308,48 @@ describe('init flow', function()
       check_eq(requests[2].params, { sessionId = 's1' })
     end)
   end)
+  it('一覧に作業場所を添える', function()
+    with_stubs({ 1 }, nil, function()
+      local fresh = fresh_init()
+      local labels = {}
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        for _, item in ipairs(items) do
+          labels[#labels + 1] = options.format_item(item)
+        end
+        raw_select(items, options, callback)
+      end
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
+                  { id = 's2', title = 'U', status = 'idle' },
+                  { id = 's3', title = 'V', status = 'idle', cwd = '' },
+                  { id = 's4', title = 'W', status = 'idle', cwd = 123 },
+                } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_eq(labels, { 'T [idle] (s1) /home/u/proj', 'U [idle] (s2)', 'V [idle] (s3)', 'W [idle] (s4)' })
+    end)
+  end)
   it('他sessionの通知を無視する', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()

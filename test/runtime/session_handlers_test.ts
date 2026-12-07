@@ -158,6 +158,34 @@ describe('sessions.list', () => {
       phase: 'ready',
     });
   });
+
+  it('作業場所を写す', async () => {
+    const { handlers } = create_session_handlers(sessions_with({
+      list: {
+        getSnapshot: () => ({
+          ids: ['s1', 's2', 's3', 's4'],
+          byId: {
+            s1: { displayTitle: 'first', running: false, cwd: '/home/u/proj' },
+            s2: { displayTitle: 'second', running: false },
+            s3: { displayTitle: 'third', running: false, cwd: '' },
+            s4: { displayTitle: 'fourth', running: false, cwd: 123 },
+          },
+          phase: 'ready',
+          projectionsBySession: {},
+        }),
+      },
+    }));
+    const result = result_of(await handlers['sessions.list']!('1', undefined));
+    assert.deepEqual(result, {
+      sessions: [
+        { id: 's1', title: 'first', status: 'idle', cwd: '/home/u/proj' },
+        { id: 's2', title: 'second', status: 'idle' },
+        { id: 's3', title: 'third', status: 'idle' },
+        { id: 's4', title: 'fourth', status: 'idle' },
+      ],
+      phase: 'ready',
+    });
+  });
 });
 
 describe('sessions.refresh', () => {

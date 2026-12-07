@@ -112,6 +112,7 @@ export type SessionSummaryView = {
   readonly id: string;
   readonly title: string;
   readonly status: SessionStatus;
+  readonly cwd?: string;
 };
 
 export type SessionsListResult = {
