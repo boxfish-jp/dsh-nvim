@@ -1,146 +1,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { brandNumber } from '@deepseek-ai/dsh-brand';
-import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand';
 import { AttachmentId } from '@deepseek-ai/dsh-attachment';
-import type { SessionEvent, SessionSeq, SurfaceOp } from '@deepseek-ai/dsh-session/types';
-import type {
-  AssistantLiveChunkEvent,
-  SessionEventLikeEntry,
-} from '@deepseek-ai/dsh-api-session-controller/client';
-import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm';
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types';
+import {
+  assistant_event,
+  attempt_event,
+  durable,
+  live_chunk,
+  seq_of,
+  text_block,
+  tool_call_block,
+  tool_call_event,
+  tool_result_event,
+  turn_end,
+  turn_start,
+  user_event,
+} from '../support/events.ts';
 import { diff_items, project_entries } from '../../src/view/transcript.ts';
 import type { TranscriptItem } from '../../src/wire/protocol.ts';
 import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export';
-
-const seq_of = (n: number): SessionSeq => brandNumber<SessionSeq>(n);
-
-const durable = (event: SessionEvent): SessionEventLikeEntry => ({ type: 'event', event });
-
-const live_chunk = (
-  seq: number,
-  attempt: string,
-  chunk: StreamChunk,
-): SessionEventLikeEntry => ({
-  type: 'transient',
-  event: {
-    type: 'assistant/live-chunk',
-    seq,
-    time: seq,
-    data: {
-      attemptId: LlmAttemptId(attempt),
-      turn: 0,
-      step: 0,
-      chunk,
-    },
-  } satisfies AssistantLiveChunkEvent,
-});
-
-const text_block = (text: string): ContentBlock => ({ type: 'text', text });
-
-const replace_op = (pair: readonly [number, number] | undefined): SurfaceOp =>
-  pair === undefined
-    ? 'append'
-    : { op: 'replace', startSeq: seq_of(pair[0]), endSeq: seq_of(pair[1]) };
-
-const user_event = (seq: number, text: string, human = true, replace?: readonly [number, number]): SessionEvent => ({
-  type: 'user/message',
-  seq: seq_of(seq),
-  time: seq,
-  data: {
-    role: 'user',
-    id: MessageId(`m${String(seq)}`),
-    content: [text_block(text)],
-    source: human ? { kind: 'user' } : { kind: 'model', provider: 'p', model: 'm' },
-  },
-  surfaceOp: replace_op(replace),
-});
-
-const tool_call_block = (id: string, name: string, args: string): ContentBlock => ({
-  type: 'tool-call',
-  id: ToolCallId(id),
-  name,
-  arguments: args,
-});
-
-const assistant_event = (seq: number, blocks: readonly ContentBlock[], replace?: readonly [number, number]): SessionEvent => ({
-  type: 'assistant/message',
-  seq: seq_of(seq),
-  time: seq,
-  data: {
-    turn: 0,
-    step: 0,
-    message: {
-      role: 'assistant',
-      id: MessageId(`m${String(seq)}`),
-      content: [...blocks],
-      source: { kind: 'model', provider: 'p', model: 'm' },
-    },
-    stream: [],
-  },
-  surfaceOp: replace_op(replace),
-});
-
-const tool_call_event = (seq: number, call: string, name: string, args: string): SessionEvent => ({
-  type: 'tool/call',
-  seq: seq_of(seq),
-  time: seq,
-  data: { turn: 0, step: 0, callId: ToolCallId(call), name, arguments: args },
-});
-
-const tool_result_event = (
-  seq: number,
-  call: string,
-  text: string,
-  failed = false,
-  replace?: readonly [number, number],
-): SessionEvent => ({
-  type: 'tool/result',
-  seq: seq_of(seq),
-  time: seq,
-  data: {
-    turn: 0,
-    step: 0,
-    message: {
-      role: 'tool',
-      id: MessageId(`r${String(seq)}`),
-      content: [text_block(text)],
-      source: { kind: 'tool', callId: ToolCallId(call) },
-      toolCallId: ToolCallId(call),
-      ...(failed ? { isError: true } : {}),
-    },
-  },
-  surfaceOp: replace_op(replace),
-});
-
-const turn_start = (seq: number, turn: number): SessionEvent => ({
-  type: 'turn/start',
-  seq: seq_of(seq),
-  time: seq,
-  data: { turn },
-});
-
-const turn_end = (
-  seq: number,
-  turn: number,
-  reason:
-    | { kind: 'completed' }
-    | { kind: 'blocked' }
-    | { kind: 'aborted'; reason: { kind: 'user' } }
-    | { kind: 'error'; error: { message: string; code: string } },
-): SessionEvent => ({
-  type: 'turn/end',
-  seq: seq_of(seq),
-  time: seq,
-  data: { turn, reason },
-});
-
-const attempt_event = (seq: number, step: number): SessionEvent => ({
-  type: 'assistant/attempt',
-  seq: seq_of(seq),
-  time: seq,
-  data: { turn: 0, step, stream: [] },
-});
 
 const item_kinds = (items: readonly TranscriptItem[]): readonly string[] =>
   items.map((item) => item.kind);

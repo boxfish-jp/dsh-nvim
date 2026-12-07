@@ -9,6 +9,12 @@ import {
   type WireResponse,
 } from '../wire/protocol.ts'
 import type { SessionHandlers } from '../wire/server.ts'
+import {
+  create_session_feed,
+  type ItemsSink,
+  type SessionEventFeed,
+  type SessionFeed,
+} from './session_feed.ts';
 import type {
   SessionListPhase,
   SessionRetainOptions,
@@ -17,6 +23,7 @@ import type {
 import type { PromptContentPart, QueueAction } from '@deepseek-ai/dsh-api-session-controller/types';
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand';
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types';
+import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import { brandNumber, brandString } from '@deepseek-ai/dsh-brand';
 import { session_source } from './client_entries.ts';
 
@@ -48,6 +55,7 @@ export type SessionListView = {
 export type SessionWindowView = {
   readonly hasMore: boolean;
   readonly revision: number;
+  readonly entries: readonly SessionEventLikeEntry[];
 };
 
 export type SessionView = {
@@ -64,7 +72,7 @@ export type SessionView = {
 export type SessionLink = {
   readonly sessionId: string;
   readonly session: SessionView;
-  readonly eventSource: SnapshotReader<SessionWindowView>;
+  readonly eventSource: SessionEventFeed;
 };
 
 export type SessionRetainer = {
@@ -150,12 +158,18 @@ export type SessionHandlerSet = {
   readonly dispose: () => void;
 };
 
-export const create_session_handlers = (sessions: SessionCatalog): SessionHandlerSet => {
-  const retained = new Map<string, SessionRetainer>();
-  const face_of = (session_id: string) => retained.get(session_id)?.binding.session;
+export const create_session_handlers = (
+  sessions: SessionCatalog,
+  notify?: ItemsSink,
+): SessionHandlerSet => {
+  const retained = new Map<string, { readonly reference: SessionRetainer; readonly feed: SessionFeed }>();
+  const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session;
 
   const dispose = (): void => {
-    for (const reference of retained.values()) reference.release();
+    for (const entry of retained.values()) {
+      entry.feed.dispose();
+      entry.reference.release();
+    }
     retained.clear();
   };
 
@@ -204,7 +218,13 @@ export const create_session_handlers = (sessions: SessionCatalog): SessionHandle
       if (!non_empty(session_id)) return invalid(id, 'open needs a sessionId');
       const existing = retained.get(session_id);
       if (existing !== undefined) {
-        return make_response(id, { sessionId: session_id, state: state_view(existing.binding) });
+        const read = existing.feed.read();
+        return make_response(id, {
+          sessionId: session_id,
+          state: state_view(existing.reference.binding),
+          items: read.items,
+          revision: read.revision,
+        });
       }
       let reference: SessionRetainer | undefined;
       try {
@@ -214,16 +234,26 @@ export const create_session_handlers = (sessions: SessionCatalog): SessionHandle
         reference?.release();
         return host_failure(id, cause);
       }
-      retained.set(session_id, reference);
-      return make_response(id, { sessionId: session_id, state: state_view(reference.binding) });
+      const feed = create_session_feed(session_id, reference.binding.eventSource, (feed_params) => {
+        notify?.(feed_params);
+      });
+      retained.set(session_id, { reference, feed });
+      const read = feed.read();
+      return make_response(id, {
+        sessionId: session_id,
+        state: state_view(reference.binding),
+        items: read.items,
+        revision: read.revision,
+      });
     },
     'session.release': async (id, params) => {
       const session_id = field_of(params, 'sessionId');
       if (!non_empty(session_id)) return invalid(id, 'release needs a sessionId');
-      const reference = retained.get(session_id);
-      if (reference === undefined) return missing_session(id, session_id);
+      const entry = retained.get(session_id);
+      if (entry === undefined) return missing_session(id, session_id);
       retained.delete(session_id);
-      reference.release();
+      entry.feed.dispose();
+      entry.reference.release();
       return make_response(id, { done: true });
     },
     'session.prompt': async (id, params) => {

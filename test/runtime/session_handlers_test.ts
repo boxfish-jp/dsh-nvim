@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ERROR_CODES, type WireResponse } from '../../src/wire/protocol.ts';
+import { ERROR_CODES, type SessionItemsParams, type WireResponse } from '../../src/wire/protocol.ts';
+import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import {
   create_session_handlers,
   type SessionCatalog,
@@ -9,9 +10,20 @@ import {
   type SessionStatusSnapshot,
   type SessionView,
 } from '../../src/runtime/session_handlers.ts';
+import {
+  assistant_event,
+  durable,
+  text_block,
+  turn_start,
+  user_event,
+} from '../support/events.ts';
 
-const window_of = (window?: { readonly hasMore?: boolean; readonly revision?: number }) => ({
-  entries: [],
+const window_of = (window?: {
+  readonly hasMore?: boolean;
+  readonly revision?: number;
+  readonly entries?: readonly SessionEventLikeEntry[];
+}) => ({
+  entries: window?.entries ?? [],
   hasMore: window?.hasMore ?? false,
   revision: window?.revision ?? 1,
   change: { kind: 'append', entries: [] },
@@ -35,10 +47,17 @@ const face_with = (overrides?: Partial<SessionView>): SessionView => ({
   ...overrides,
 });
 
-const binding_with = (face: SessionView, window?: { readonly hasMore?: boolean; readonly revision?: number }): SessionLink => ({
+const binding_with = (face: SessionView, window?: {
+  readonly hasMore?: boolean;
+  readonly revision?: number;
+  readonly entries?: readonly SessionEventLikeEntry[];
+}): SessionLink => ({
   sessionId: 's1',
   session: face,
-  eventSource: { getSnapshot: () => window_of(window) },
+  eventSource: {
+    getSnapshot: () => window_of(window),
+    subscribe: () => () => {},
+  },
 });
 
 const reference_with = (binding: SessionLink, ready?: Promise<SessionLink>) => {
@@ -227,6 +246,8 @@ describe('session.open', () => {
     assert.deepEqual(result, {
       sessionId: 's1',
       state: { sessionId: 's1', status: 'idle', hasMore: true, revision: 7 },
+      items: [],
+      revision: 7,
     });
   });
 
@@ -659,5 +680,89 @@ describe('session.command', () => {
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     await handlers['session.open']!('1', { sessionId: 's1' });
     assert.equal(error_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/x' })).code, ERROR_CODES.host_error);
+  });
+});
+
+describe('session.openの初回窓', () => {
+  it('窓の項目と版を返す', async () => {
+    const entries = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
+    const face = face_with({});
+    const { reference } = reference_with(binding_with(face, { revision: 7, entries }));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+    }));
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.deepEqual(result, {
+      sessionId: 's1',
+      state: { sessionId: 's1', status: 'idle', hasMore: false, revision: 7 },
+      items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
+      revision: 7,
+    });
+  });
+});
+
+describe('窓購読の通知', () => {
+  const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
+    let entries_value = entries;
+    let revision_value = revision;
+    const listeners = new Set<() => void>();
+    return {
+      source: {
+        getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
+      },
+      publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
+        entries_value = next;
+        revision_value = next_revision;
+        for (const listener of [...listeners]) listener();
+      },
+    };
+  };
+
+  it('追記をsession.itemsで送る', async () => {
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
+    const feeder = live_source_with(base, 1);
+    const face = face_with({});
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
+    const { reference } = reference_with(binding);
+    const seen: SessionItemsParams[] = [];
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      (params) => {
+        seen.push(params);
+      },
+    );
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
+    assert.equal(seen.length, 1);
+    const first = seen[0];
+    assert.ok(first !== undefined);
+    assert.equal(first.sessionId, 's1');
+    assert.equal(first.revision, 2);
+    assert.equal(first.change.kind, 'append');
+  });
+
+  it('release後は送らない', async () => {
+    const base = [durable(user_event(2, 'hi'))];
+    const feeder = live_source_with(base, 1);
+    const face = face_with({});
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
+    const { reference } = reference_with(binding);
+    const seen: SessionItemsParams[] = [];
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      (params) => {
+        seen.push(params);
+      },
+    );
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    await handlers['session.release']!('2', { sessionId: 's1' });
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
+    assert.deepEqual(seen, []);
   });
 });
