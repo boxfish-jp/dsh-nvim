@@ -1,0 +1,163 @@
+import { Context } from '@deepseek-ai/cordis';
+import type {} from '@deepseek-ai/dsh-api-remotes/types';
+import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts';
+import { attach_interaction_broker, type ApprovalListener, type QuestionListener } from '../interactions/broker.ts';
+import { create_interaction_handlers } from '../interactions/handlers.ts';
+import { encode_line } from '../wire/framing.ts';
+import { make_notification } from '../wire/protocol.ts';
+import { log_failure, start, type BridgeVersions, type LineWriter, type StdinLike } from '../main.ts';
+import { resolve } from 'node:path';
+import manifest from '../../package.json' with { type: 'json' };
+import {
+  boot_runtime,
+  cookie_fetch,
+  wait_ready,
+  type BootOptions,
+  type DshRuntime,
+  type RuntimeFetch,
+} from './dsh_client.ts';
+import { create_session_handlers, type SessionCatalog } from './session_handlers.ts';
+
+export type StartupArgs =
+  | { readonly ok: true; readonly endpoint: TokenEndpoint }
+  | { readonly ok: false; readonly message: string };
+
+export const resolve_startup = (argv: readonly string[]): StartupArgs => {
+  if (argv.length !== 3) return { ok: false, message: 'usage: dsh-nvim <token-url>' };
+  const raw = argv[2];
+  if (raw === undefined || raw === '') return { ok: false, message: 'usage: dsh-nvim <token-url>' };
+  try {
+    return { ok: true, endpoint: parse_token_url(raw) };
+  } catch {
+    return { ok: false, message: 'usage: dsh-nvim <token-url>' };
+  }
+};
+
+export type BridgeHooks = {
+  readonly exchange: (fetch_impl: RuntimeFetch, endpoint: TokenEndpoint) => Promise<string>;
+  readonly boot: (options: BootOptions) => Promise<BridgeRuntime>;
+};
+
+export type BridgeRemote = {
+  readonly $on: {
+    (event: 'approval/request', listener: ApprovalListener): () => void;
+    (event: 'user-questions/request', listener: QuestionListener): () => void;
+  };
+};
+
+export type BridgeRuntime = {
+  readonly sessions: SessionCatalog;
+  readonly remote: BridgeRemote;
+  readonly close: () => Promise<void>;
+  readonly ready: () => Promise<void>;
+};
+
+const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
+  const remote = (runtime.ctx as unknown as { readonly remote: BridgeRemote }).remote;
+  return {
+    sessions: runtime.sessions,
+    remote,
+    close: () => runtime.close(),
+    ready: () => wait_ready(runtime),
+  };
+};
+
+export const default_hooks = (fetch_impl: RuntimeFetch): BridgeHooks => ({
+  exchange: (impl, endpoint) => exchange_cookie(cookie_fetch(impl), endpoint),
+  boot: async (options) => to_bridge(await boot_runtime(options)),
+});
+
+export type BridgeIO = {
+  readonly stdin: StdinLike;
+  readonly write_stdout: LineWriter;
+  readonly write_log: LineWriter;
+  readonly set_exit: (code: number) => void;
+  readonly versions: BridgeVersions;
+  readonly argv: readonly string[];
+};
+
+export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<void> => {
+  const resolved = resolve_startup(io.argv);
+  if (!resolved.ok) {
+    io.write_log(resolved.message);
+    io.set_exit(2);
+    io.stdin.destroy();
+    return;
+  }
+  let runtime: BridgeRuntime;
+  try {
+    const cookie = await hooks.exchange(fetch, resolved.endpoint);
+    runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie });
+    await runtime.ready();
+  } catch (cause) {
+    log_failure(io.write_log, 'bridge startup failed', cause);
+    io.set_exit(1);
+    io.stdin.destroy();
+    return;
+  }
+  const emit = (method: string, params: unknown): void => {
+    try {
+      io.write_stdout(encode_line(make_notification(method, params)));
+    } catch (cause) {
+      log_failure(io.write_log, 'notify failed', cause);
+    }
+  };
+  const session = create_session_handlers(
+    runtime.sessions,
+    (params) => emit('session.items', params),
+  );
+  const attached = attach_interaction_broker(
+    (listener) => runtime.remote.$on('approval/request', listener),
+    (listener) => runtime.remote.$on('user-questions/request', listener),
+    (owner) => {
+      if (!(owner instanceof Context)) return undefined;
+      return runtime.sessions.scopeOf(owner);
+    },
+    {
+      notify: (params) => emit('interaction', params),
+      closed: (params) => emit('interaction.closed', params),
+      log: io.write_log,
+    },
+  );
+  const interaction = create_interaction_handlers(attached);
+  const handlers = { ...session.handlers, ...interaction };
+  let torn = false;
+  const teardown = (code: number): void => {
+    if (torn) return;
+    torn = true;
+    attached.detach();
+    session.dispose();
+    void runtime.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
+    io.set_exit(code);
+  };
+  start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
+};
+
+const start_real = (): void => {
+  void start_bridge(
+    {
+      stdin: process.stdin,
+      write_stdout: (line) => {
+        process.stdout.write(line);
+      },
+      write_log: (line) => {
+        process.stderr.write(`${line}\n`);
+      },
+      set_exit: (code) => {
+        process.exitCode = code;
+      },
+      versions: {
+        bridge: String(manifest['version'] ?? '0.0.0'),
+        dsh: String(manifest['dshVersion'] ?? 'unknown'),
+      },
+      argv: process.argv,
+    },
+    default_hooks(fetch),
+  );
+  process.stdout.on('error', () => {
+    process.exitCode = 1;
+    process.stdin.destroy();
+  });
+};
+
+if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real();

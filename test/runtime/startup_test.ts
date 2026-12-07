@@ -1,0 +1,228 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { Context } from '@deepseek-ai/cordis';
+import { resolve_startup, start_bridge, type BridgeHooks, type BridgeIO, type BridgeRuntime } from '../../src/runtime/startup.ts';
+import type { SessionCatalog } from '../../src/runtime/session_handlers.ts';
+import type { StdinLike } from '../../src/main.ts';
+import type { ApprovalListener, QuestionListener } from '../../src/interactions/broker.ts';
+const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => ({
+  list: {
+    getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready' }),
+  },
+  retain: (): never => {
+    throw new Error('unused retain');
+  },
+  refresh: async () => {},
+  create: async () => 'created-id',
+  search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
+  scopeOf: () => 's-stub',
+  ...overrides,
+});
+
+const stdin_with = () => {
+  const listeners = new Map<string, (value?: unknown) => void>();
+  let destroyed = 0;
+  const stdin: StdinLike = {
+    setEncoding: () => {},
+    on: (event, listener) => {
+      listeners.set(event, listener);
+    },
+    destroy: () => {
+      destroyed += 1;
+    },
+  };
+  return { stdin, listeners, destroyed: () => destroyed };
+};
+
+const io_with = (argv: readonly string[]) => {
+  const lines: string[] = [];
+  const logs: string[] = [];
+  const exits: number[] = [];
+  const fake = stdin_with();
+  const io: BridgeIO = {
+    stdin: fake.stdin,
+    write_stdout: (line) => {
+      lines.push(line);
+    },
+    write_log: (line) => {
+      logs.push(line);
+    },
+    set_exit: (code) => {
+      exits.push(code);
+    },
+    versions: { bridge: 'test', dsh: 'test' },
+    argv,
+  };
+  return { io, lines, logs, exits, ...fake };
+};
+
+const runtime_with = (overrides?: {
+  sessions?: SessionCatalog;
+  closed?: () => void;
+  readied?: () => void;
+}) => {
+  const calls: Array<{ event: string; listener: ApprovalListener | QuestionListener }> = [];
+  const unsubscribed: string[] = [];
+  let closed = 0;
+  let readied = 0;
+  const runtime: BridgeRuntime = {
+    sessions: overrides?.sessions ?? sessions_with(),
+    remote: {
+      $on: (event: 'approval/request' | 'user-questions/request', listener: ApprovalListener | QuestionListener): (() => void) => {
+        calls.push({ event, listener });
+        return () => {
+          unsubscribed.push(event);
+        };
+      },
+    },
+    close: async (): Promise<void> => {
+      closed += 1;
+      overrides?.closed?.();
+    },
+    ready: async (): Promise<void> => {
+      readied += 1;
+      overrides?.readied?.();
+    },
+  };
+  const approval_listener = (): ApprovalListener | QuestionListener => {
+    const entry = calls.find((call) => call.event === 'approval/request');
+    assert.ok(entry !== undefined);
+    return entry.listener;
+  };
+  return {
+    runtime,
+    approval_listener,
+    unsubscribed,
+    closed: () => closed,
+    readied: () => readied,
+  };
+};
+
+const hooks_with = (parts: ReturnType<typeof runtime_with>, exchanged?: { endpoint?: unknown; cookie?: unknown }) => {
+  const hooks: BridgeHooks = {
+    exchange: async (_fetch_impl, endpoint) => {
+      if (exchanged !== undefined) exchanged.endpoint = endpoint;
+      return 'cookie123';
+    },
+    boot: async (options) => {
+      if (exchanged !== undefined) exchanged.cookie = options.cookie;
+      return parts.runtime;
+    },
+  };
+  return hooks;
+};
+
+const send = (io: BridgeIO, listeners: Map<string, (value?: unknown) => void>, value: unknown): void => {
+  listeners.get('data')?.(`${JSON.stringify(value)}\n`);
+};
+
+const flush = (): Promise<void> => new Promise((resolve) => {
+  setTimeout(resolve, 0);
+});
+
+const replies_of = (lines: string[]) => lines.map((line) => JSON.parse(line) as unknown);
+
+describe('resolve_startup', () => {
+  it('tokenURLを受け付ける', () => {
+    const resolved = resolve_startup(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.ok ? resolved.endpoint.origin : undefined, 'http://127.0.0.1:1');
+  });
+
+  it('引数不足を使い方にする', () => {
+    assert.deepEqual(resolve_startup(['node', 'dsh-nvim']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+    assert.deepEqual(resolve_startup(['node', 'dsh-nvim', 'a', 'b']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+    assert.deepEqual(resolve_startup(['node', 'dsh-nvim', '']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+  });
+
+  it('壊れたURLを使い方にする', () => {
+    assert.deepEqual(resolve_startup(['node', 'dsh-nvim', 'not a url']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+    assert.deepEqual(resolve_startup(['node', 'dsh-nvim', 'http://127.0.0.1:1/']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+  });
+});
+
+describe('start_bridge', () => {
+  it('引数不足で終了する', async () => {
+    const parts = io_with(['node', 'dsh-nvim']);
+    const fakes = runtime_with();
+    await start_bridge(parts.io, hooks_with(fakes));
+    assert.deepEqual(parts.exits, [2]);
+    assert.ok(parts.logs.some((line) => line.includes('usage')));
+    assert.equal(parts.destroyed(), 1);
+    assert.equal(fakes.closed(), 0);
+  });
+
+  it('交換失敗で終了する', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    const hooks: BridgeHooks = {
+      ...hooks_with(fakes),
+      exchange: async () => {
+        throw new Error('down');
+      },
+    };
+    await start_bridge(parts.io, hooks);
+    assert.deepEqual(parts.exits, [1]);
+    assert.ok(parts.logs.some((line) => line.includes('bridge startup failed')));
+    assert.ok(parts.logs.every((line) => !line.includes('abc')));
+    assert.equal(fakes.closed(), 0);
+  });
+
+  it('起動して一覧に応答する', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const exchanged: { endpoint?: unknown; cookie?: unknown } = {};
+    const fakes = runtime_with();
+    await start_bridge(parts.io, hooks_with(fakes, exchanged));
+    assert.equal(fakes.readied(), 1);
+    assert.deepEqual(exchanged.cookie, 'cookie123');
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 1, method: 'sessions.list' });
+    await flush();
+    const replies = replies_of(parts.lines);
+    assert.deepEqual(replies, [{ kind: 'response', id: 1, result: { sessions: [], phase: 'ready' } }]);
+  });
+
+  it('承認を通告して回答を返す', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    await start_bridge(parts.io, hooks_with(fakes));
+    const owner = new Context();
+    const answered = Reflect.apply(fakes.approval_listener(), owner, [{ toolName: 'bash', reason: 'run tests' }, () => {
+      throw new Error('must claim, not delegate');
+    }]);
+    await flush();
+    const notices = replies_of(parts.lines);
+    assert.deepEqual(notices, [{
+      kind: 'notification',
+      method: 'interaction',
+      params: {
+        request: {
+          kind: 'approval', id: 'a1', sessionId: 's-stub', toolName: 'bash', reason: 'run tests',
+        },
+      },
+    }]);
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 7, method: 'interaction.respond', params: { id: 'a1', outcome: 'rejected' } });
+    await flush();
+    assert.equal(await answered, 'rejected');
+    const tails = replies_of(parts.lines.slice(notices.length));
+    assert.deepEqual(tails, [
+      { kind: 'notification', method: 'interaction.closed', params: { id: 'a1', outcome: 'rejected' } },
+      { kind: 'response', id: 7, result: { ok: true } },
+    ]);
+  });
+
+  it('終了で後片付けする', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const fakes = runtime_with();
+    await start_bridge(parts.io, hooks_with(fakes));
+    const answered = Reflect.apply(fakes.approval_listener(), {}, [{ toolName: 'bash' }, () => {
+      throw new Error('must claim, not delegate');
+    }]);
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' });
+    await flush();
+    assert.equal(await answered, 'unavailable');
+    assert.deepEqual(parts.exits, [0]);
+    assert.equal(fakes.closed(), 1);
+    assert.deepEqual(fakes.unsubscribed, ['approval/request', 'user-questions/request']);
+    assert.equal(parts.destroyed(), 1);
+  });
+});
