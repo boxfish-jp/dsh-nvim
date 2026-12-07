@@ -30,12 +30,12 @@ const collect_error = (value: unknown, seen: readonly object[], lines: string[])
     emitted = true;
   }
   const message = read_text_field(fields, 'message');
-  if (message !== undefined) {
+  if (message !== undefined && message !== '') {
     lines.push(redact_text(message));
     emitted = true;
   }
   const stack = read_text_field(fields, 'stack');
-  if (stack !== undefined) {
+  if (stack !== undefined && stack !== '') {
     lines.push(redact_text(stack));
     emitted = true;
   }

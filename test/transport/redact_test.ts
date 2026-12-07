@@ -187,4 +187,12 @@ describe('format_error', () => {
   it('nameだけでも出す', () => {
     assert.equal(format_error({ name: 'OnlyMark' }).includes('OnlyMark'), true);
   });
+
+  it('空のmessageは行を出さない', () => {
+    assert.equal(format_error({ name: 'OnlyMark', message: '' }), 'OnlyMark');
+  });
+
+  it('空だけのobjectは文字形に落ちる', () => {
+    assert.equal(format_error({ message: '', stack: '' }), '[object Object]');
+  });
 });
