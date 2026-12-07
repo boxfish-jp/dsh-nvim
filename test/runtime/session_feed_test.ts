@@ -15,13 +15,14 @@ import {
   user_event,
 } from '../support/events.ts';
 
-const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
+const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1, has_more = false) => {
   let entries_value = entries;
   let revision_value = revision;
+  let has_more_value = has_more;
   const listeners = new Set<() => void>();
   return {
     source: {
-      getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
+      getSnapshot: () => ({ entries: entries_value, hasMore: has_more_value, revision: revision_value }),
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => {
@@ -29,9 +30,10 @@ const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) =>
         };
       },
     },
-    publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
+    publish: (next: readonly SessionEventLikeEntry[], next_revision: number, next_has_more = has_more_value) => {
       entries_value = next;
       revision_value = next_revision;
+      has_more_value = next_has_more;
       for (const listener of [...listeners]) listener();
     },
     count: () => listeners.size,
@@ -275,6 +277,16 @@ describe('window_statusの判定', () => {
     );
   });
 
+  it('中止の終了は待機にする', () => {
+    assert.equal(
+      window_status([
+        durable(turn_start(1, 0)),
+        durable(turn_end(2, 0, { kind: 'aborted', reason: { kind: 'user' } })),
+      ]),
+      'idle',
+    );
+  });
+
   it('知らないturnの終了は無視する', () => {
     assert.equal(window_status([durable(turn_end(2, 9, { kind: 'completed' }))]), 'idle');
   });
@@ -340,6 +352,24 @@ describe('create_session_feedの状態通知', () => {
     feeder.publish([...base], 2);
     assert.equal(seen.items.length, 1);
     assert.deepEqual(seen.states, []);
+    feed.dispose();
+  });
+
+  it('hasMoreのみの変化で送る', () => {
+    const base = [durable(user_event(2, 'hi'))];
+    const feeder = source_with(base, 1);
+    const seen = sinks_with();
+    const feed = create_session_feed('s1', feeder.source, seen.sinks);
+    feed.read();
+    assert.deepEqual(seen.states, []);
+    feeder.publish([...base], 2, true);
+    assert.equal(seen.states.length, 1);
+    assert.deepEqual(seen.states[0], {
+      sessionId: 's1',
+      status: 'idle',
+      hasMore: true,
+      revision: 2,
+    });
     feed.dispose();
   });
 
