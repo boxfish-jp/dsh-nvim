@@ -1,12 +1,23 @@
 local neotree = require('dsh_nvim.neotree')
 
-local saved_init = nil
+local restore_init = nil
 local saved_renderer = nil
 local saved_manager = nil
 local saved_notify = nil
 
 local shown = nil
 local notified = nil
+
+local function set_init(value)
+  local by_name = package.loaded['dsh_nvim']
+  local by_path = package.loaded['dsh_nvim.init']
+  package.loaded['dsh_nvim'] = value
+  package.loaded['dsh_nvim.init'] = value
+  return function()
+    package.loaded['dsh_nvim'] = by_name
+    package.loaded['dsh_nvim.init'] = by_path
+  end
+end
 
 local function stub_renderer()
   saved_renderer = package.loaded['neo-tree.ui.renderer']
@@ -23,15 +34,17 @@ local function unstub_renderer()
 end
 
 local function stub_init(sessions_fn, open_fn)
-  saved_init = package.loaded['dsh_nvim']
-  package.loaded['dsh_nvim'] = {
+  restore_init = set_init({
     sessions = sessions_fn,
     open = open_fn or function() end,
-  }
+  })
 end
 
 local function unstub_init()
-  package.loaded['dsh_nvim'] = saved_init
+  if restore_init ~= nil then
+    restore_init()
+    restore_init = nil
+  end
 end
 
 local function with_stubs(init_stub, fn)
@@ -178,14 +191,24 @@ local saved_source_manager = nil
 local event_def = nil
 local navigations = nil
 local window_state = nil
+local window_open = true
+local connected_watch = nil
+local connected_watch_count = 0
+local connected_unwatch_count = 0
 
 local function stub_refresh_world()
   saved_events = package.loaded['neo-tree.events']
   saved_source_manager = package.loaded['neo-tree.sources.manager']
   saved_renderer = package.loaded['neo-tree.ui.renderer']
-  saved_init = package.loaded['dsh_nvim']
+  package.loaded['dsh_nvim.neotree'] = nil
+  neotree = require('dsh_nvim.neotree')
   event_def = nil
   navigations = {}
+  window_state = nil
+  window_open = true
+  connected_watch = nil
+  connected_watch_count = 0
+  connected_unwatch_count = 0
   package.loaded['neo-tree.events'] = {
     subscribe = function(def)
       event_def = def
@@ -193,6 +216,12 @@ local function stub_refresh_world()
   }
   package.loaded['neo-tree.sources.manager'] = {
     get_state_for_window = function()
+      return window_state
+    end,
+    get_state = function(name)
+      if window_state == nil or window_state.name ~= name then
+        return nil
+      end
       return window_state
     end,
     navigate = function(source, path, path_to_reveal, callback)
@@ -204,20 +233,36 @@ local function stub_refresh_world()
     show_nodes = function(nodes, state)
       shown = { nodes = nodes, state = state }
     end,
+    window_exists = function(state)
+      return state ~= nil and window_open
+    end,
   }
-  package.loaded['dsh_nvim'] = {
+  restore_init = set_init({
     sessions = function(callback)
     end,
     open = function(id)
     end,
-  }
+    on_connected = function(fn)
+      connected_watch_count = connected_watch_count + 1
+      connected_watch = fn
+      return function()
+        connected_unwatch_count = connected_unwatch_count + 1
+        if connected_watch == fn then
+          connected_watch = nil
+        end
+      end
+    end,
+  })
 end
 
 local function unstub_refresh_world()
   package.loaded['neo-tree.events'] = saved_events
   package.loaded['neo-tree.sources.manager'] = saved_source_manager
   package.loaded['neo-tree.ui.renderer'] = saved_renderer
-  package.loaded['dsh_nvim'] = saved_init
+  if restore_init ~= nil then
+    restore_init()
+    restore_init = nil
+  end
 end
 
 local function with_refresh_world(fn)
@@ -284,6 +329,38 @@ describe('neotree refresh', function()
       vim.wait(50)
       check_eq(done, 1)
       check_true(shown == before)
+    end)
+  end)
+  it('接続すると窓がある時だけ取り直す', function()
+    with_refresh_world(function()
+      neotree.setup({}, {})
+      check_true(connected_watch ~= nil)
+      connected_watch()
+      check_eq(#navigations, 0)
+      window_state = { name = 'filesystem' }
+      connected_watch()
+      check_eq(#navigations, 0)
+      window_state = { name = 'dsh_sessions' }
+      connected_watch()
+      check_eq(#navigations, 1)
+    end)
+  end)
+  it('窓が閉じていれば接続でも取り直さない', function()
+    with_refresh_world(function()
+      neotree.setup({}, {})
+      window_state = { name = 'dsh_sessions' }
+      window_open = false
+      connected_watch()
+      check_eq(#navigations, 0)
+    end)
+  end)
+  it('二重設定でも接続購読は一つ', function()
+    with_refresh_world(function()
+      neotree.setup({}, {})
+      neotree.setup({}, {})
+      check_eq(connected_watch_count, 2)
+      check_eq(connected_unwatch_count, 1)
+      check_true(connected_watch ~= nil)
     end)
   end)
   it('二重設定でも購読は一つ', function()

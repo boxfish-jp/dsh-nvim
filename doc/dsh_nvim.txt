@@ -32,7 +32,7 @@
 設定                                                         *dsh-nvim-setup*
 
 >lua
-  require('dsh_nvim.init').setup({
+  require('dsh_nvim').setup({
     node_cmd = nil,        -- 既定は DSH_NVIM_NODE、なければ exepath('node')
     bridge_entry = nil,    -- 既定は DSH_NVIM_BRIDGE、なければ
                            -- <plugin>/src/runtime/startup.ts
@@ -46,10 +46,10 @@
 承認・質問が来ると選択肢が出る。閉じたら許可しない側で答える。
 質問の選択肢を閉じたら cancelled、完了を選んだら answered で送る。
 
-状態表示用に `require('dsh_nvim.init').status()` が `dsh:idle` 等の
+状態表示用に `require('dsh_nvim').status()` が `dsh:idle` 等の
 文字列を返す。winbar や statusline に組み込める。
 一覧の材料だけ要る表示（neo-tree 等）は
-`require('dsh_nvim.init').sessions(function(entries) ... end)` を叩く。
+`require('dsh_nvim').sessions(function(entries) ... end)` を叩く。
 entries は `{id,title,status,cwd}` の行の配列。失敗時は表示したうえで
 entries に nil、第二引数に理由を渡す。
 
@@ -59,6 +59,6 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 一覧をツリーで見る構成は `nix run .#full` で起動する。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
-開きっぱなしの窓へ入り直すと取り直す。
+開きっぱなしの窓へ入り直すと取り直す。ツリーの窓が開いていれば接続した時も取り直す。
 
  vim:tw=78:ts=8:ft=help:norl:

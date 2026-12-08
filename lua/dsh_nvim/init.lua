@@ -9,6 +9,7 @@ local mirror = state.new()
 local buffers = {}
 local handle = nil
 local connecting = false
+local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
 
 local function connected()
@@ -94,6 +95,39 @@ function init.setup(options)
   }
 end
 
+local function notify_connected()
+  local snapshot = {}
+  for i, listener in ipairs(connection_listeners) do
+    snapshot[i] = listener
+  end
+  for _, listener in ipairs(snapshot) do
+    local ok, err = pcall(listener)
+    if not ok then
+      ui.show_error(tostring(err))
+    end
+  end
+end
+
+function init.on_connected(fn)
+  if type(fn) ~= 'function' then
+    error('on_connected expects a function', 2)
+  end
+  connection_listeners[#connection_listeners + 1] = fn
+  local active = true
+  return function()
+    if not active then
+      return
+    end
+    active = false
+    for i, listener in ipairs(connection_listeners) do
+      if listener == fn then
+        table.remove(connection_listeners, i)
+        return
+      end
+    end
+  end
+end
+
 function init.connect(url)
   if config.bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
     init.setup()
@@ -139,6 +173,7 @@ function init.connect(url)
     end
     handle = opened
     ui.show_info('接続しました')
+    notify_connected()
   end)
 end
 
@@ -375,5 +410,9 @@ function init.status()
   end
   return ui.status_string(connected(), nil, pending)
 end
+
+-- Lua の検索規則で require('dsh_nvim') と require('dsh_nvim.init') が同じファイルに解決されるため、両名で同一実体を返す
+package.loaded['dsh_nvim'] = init
+package.loaded['dsh_nvim.init'] = init
 
 return init

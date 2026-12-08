@@ -1,5 +1,11 @@
 package.loaded['dsh_nvim.bridge'] = nil
+package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
+
+local function reset_init()
+  package.loaded['dsh_nvim'] = nil
+  package.loaded['dsh_nvim.init'] = nil
+end
 
 local saved_select
 local saved_input
@@ -65,8 +71,8 @@ local function unstub_ui()
 end
 
 local function fresh_init(config)
-  package.loaded['dsh_nvim.init'] = nil
-  local fresh = require('dsh_nvim.init')
+  reset_init()
+  local fresh = require('dsh_nvim')
   bridge_options = nil
   bridge_responses = {}
   open_count = 0
@@ -108,12 +114,12 @@ end
 local env_names = { 'DSH_NVIM_NODE', 'DSH_NVIM_BRIDGE' }
 
 local function bare_init()
-  package.loaded['dsh_nvim.init'] = nil
+  reset_init()
   bridge_options = nil
   bridge_responses = {}
   open_count = 0
   pending_ready = {}
-  return require('dsh_nvim.init')
+  return require('dsh_nvim')
 end
 
 local function with_stubs(select_answers, text, fn)
@@ -137,12 +143,12 @@ describe('init connect', function()
   it('setupなしのconnectを穏当に落とす', function()
     with_stubs({}, nil, function()
       without_env(env_names, function()
-        package.loaded['dsh_nvim.init'] = nil
+        reset_init()
         bridge_options = nil
         bridge_responses = {}
         open_count = 0
         pending_ready = {}
-        local fresh = require('dsh_nvim.init')
+        local fresh = require('dsh_nvim')
         fresh.connect('http://x/?token=t')
         check_eq(open_count, 0)
         check_eq(bridge_options, nil)
@@ -193,6 +199,99 @@ describe('init connect', function()
       check_eq(open_count, 1)
       check_eq(#notified, 1)
       check_true(notified[1]:find('DshShutdown') ~= nil)
+    end)
+  end)
+end)
+
+describe('init on_connected', function()
+  it('接続で購読者に知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local calls = 0
+      fresh.on_connected(function()
+        calls = calls + 1
+      end)
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      check_eq(calls, 1)
+    end)
+  end)
+  it('失敗では知らせない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local calls = 0
+      fresh.on_connected(function()
+        calls = calls + 1
+      end)
+      bridge_responses = { { err = 'no cookie' } }
+      fresh.connect('http://x/?token=t')
+      check_eq(calls, 0)
+    end)
+  end)
+  it('解除で止まり二重解除も安全', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local calls = 0
+      local unwatch = fresh.on_connected(function()
+        calls = calls + 1
+      end)
+      unwatch()
+      unwatch()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      check_eq(calls, 0)
+    end)
+  end)
+  it('購読者の失敗は隔てる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local calls = 0
+      fresh.on_connected(function()
+        error('boom')
+      end)
+      fresh.on_connected(function()
+        calls = calls + 1
+      end)
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      check_eq(calls, 1)
+      check_true(notified[#notified]:find('boom') ~= nil)
+    end)
+  end)
+  it('関数以外の購読を拒む', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local accepted = pcall(fresh.on_connected, 'listener')
+      check_eq(accepted, false)
+    end)
+  end)
+  it('一覧の取り直しでは知らせない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local calls = 0
+      fresh.on_connected(function()
+        calls = calls + 1
+      end)
+      bridge_responses = { { err = nil, handle = {
+        request = function(method, params, callback)
+          if callback ~= nil then
+            callback(nil, { sessions = {} })
+          end
+        end,
+        close = function()
+        end,
+      } } }
+      fresh.connect('http://x/?token=t')
+      check_eq(calls, 1)
+      fresh.sessions(function()
+      end)
+      check_eq(calls, 1)
     end)
   end)
 end)
@@ -604,6 +703,42 @@ describe('init sessions', function()
         got = entries
       end), true)
       check_eq(got, {})
+    end)
+  end)
+end)
+
+describe('init module identity', function()
+  it('両名で同じ実体を返す', function()
+    reset_init()
+    local by_name = require('dsh_nvim')
+    local by_path = require('dsh_nvim.init')
+    check_true(by_name == by_path)
+  end)
+  it('逆順に読んでも同じ実体を返す', function()
+    reset_init()
+    local by_path = require('dsh_nvim.init')
+    local by_name = require('dsh_nvim')
+    check_true(by_path == by_name)
+  end)
+  it('片方で繋いだ状態をもう片方が見る', function()
+    with_stubs({}, nil, function()
+      reset_init()
+      local connecting = require('dsh_nvim')
+      local reading = require('dsh_nvim.init')
+      connecting.setup({ bridge_entry = 'test/lua/run.lua' })
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function()
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      connecting.connect('http://x/?token=t')
+      check_eq(reading.status(), 'dsh:idle')
     end)
   end)
 end)

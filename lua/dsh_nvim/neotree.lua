@@ -45,7 +45,18 @@ neotree.commands = {
 }
 
 local event_def = nil
+local connect_unwatch = nil
 local refreshing = false
+
+local function own_window_exists()
+  local manager_ok, manager = pcall(require, 'neo-tree.sources.manager')
+  local renderer_ok, renderer = pcall(require, 'neo-tree.ui.renderer')
+  if not manager_ok or not renderer_ok then
+    return false
+  end
+  local state = manager.get_state(neotree.name)
+  return type(state) == 'table' and renderer.window_exists(state)
+end
 
 local function refresh_source()
   if refreshing then
@@ -87,6 +98,14 @@ neotree.setup = function(config, global_config)
   end
   event_def = { event = 'neo_tree_buffer_enter', handler = on_buffer_enter }
   events.subscribe(event_def)
+  if type(connect_unwatch) == 'function' then
+    connect_unwatch()
+  end
+  connect_unwatch = require('dsh_nvim').on_connected(function()
+    if own_window_exists() then
+      refresh_source()
+    end
+  end)
 end
 
 neotree.navigate = function(state, path, path_to_reveal, callback, async)

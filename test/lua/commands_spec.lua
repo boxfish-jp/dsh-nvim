@@ -1,5 +1,6 @@
 package.loaded['dsh_nvim.bridge'] = nil
 package.loaded['dsh_nvim.rpc'] = nil
+package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
 local saved_notify
@@ -35,7 +36,7 @@ describe('plugin commands', function()
   it('引数省略のコマンドが定義不足で落ちない', function()
     stub_ui()
     local ok, err = pcall(function()
-      require('dsh_nvim.init').setup({ bridge_entry = 'test/lua/run.lua' })
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
       vim.g.loaded_dsh_nvim = nil
       dofile('plugin/dsh_nvim.lua')
       vim.cmd('DshConnect')

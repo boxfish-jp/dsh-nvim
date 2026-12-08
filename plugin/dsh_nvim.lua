@@ -4,7 +4,7 @@ end
 vim.g.loaded_dsh_nvim = true
 
 local function init()
-  return require('dsh_nvim.init')
+  return require('dsh_nvim')
 end
 
 vim.api.nvim_create_user_command('DshConnect', function(options)
