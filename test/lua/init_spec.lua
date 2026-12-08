@@ -541,7 +541,7 @@ describe('init sessions', function()
       check_eq(selected, 0)
     end)
   end)
-  it('応答失敗では呼ばない', function()
+  it('応答失敗では理由を渡す', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
       bridge_responses = {
@@ -557,11 +557,13 @@ describe('init sessions', function()
         },
       }
       fresh.connect('http://x/?token=t')
-      local called = false
-      fresh.sessions(function(entries)
-        called = true
+      local seen = nil
+      fresh.sessions(function(entries, err)
+        seen = { entries = entries, err = err }
       end)
-      check_eq(called, false)
+      check_true(seen ~= nil)
+      check_eq(seen.entries, nil)
+      check_eq(seen.err.code, -32002)
       check_eq(#notified, 2)
       check_eq(notified[2], 'dsh-nvim: boom')
     end)
@@ -602,130 +604,6 @@ describe('init sessions', function()
         got = entries
       end), true)
       check_eq(got, {})
-    end)
-  end)
-end)
-
-describe('init on_sessions_changed', function()
-  it('成功で購読者に列を渡す', function()
-    with_stubs({}, nil, function()
-      local fresh = fresh_init()
-      bridge_responses = {
-        {
-          err = nil,
-          handle = {
-            request = function(method, params, callback)
-              if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'T', status = 'idle' },
-                } })
-              end
-            end,
-            close = function()
-            end,
-          },
-        },
-      }
-      fresh.connect('http://x/?token=t')
-      local watched = nil
-      local unsub = fresh.on_sessions_changed(function(entries)
-        watched = entries
-      end)
-      check_true(type(unsub) == 'function')
-      local got = nil
-      fresh.sessions(function(entries)
-        got = entries
-      end)
-      check_eq(watched, { { id = 's1', title = 'T', status = 'idle' } })
-      check_eq(got, watched)
-    end)
-  end)
-  it('失敗では呼ばない', function()
-    with_stubs({}, nil, function()
-      local fresh = fresh_init()
-      bridge_responses = {
-        {
-          err = nil,
-          handle = {
-            request = function(method, params, callback)
-              callback({ code = -32002, message = 'boom' }, nil)
-            end,
-            close = function()
-            end,
-          },
-        },
-      }
-      fresh.connect('http://x/?token=t')
-      local called = false
-      fresh.on_sessions_changed(function(entries)
-        called = true
-      end)
-      fresh.sessions(function(entries)
-      end)
-      check_eq(called, false)
-    end)
-  end)
-  it('購読解除で止まる', function()
-    with_stubs({}, nil, function()
-      local fresh = fresh_init()
-      bridge_responses = {
-        {
-          err = nil,
-          handle = {
-            request = function(method, params, callback)
-              if method == 'sessions.list' then
-                callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
-              end
-            end,
-            close = function()
-            end,
-          },
-        },
-      }
-      fresh.connect('http://x/?token=t')
-      local count = 0
-      local unsub = fresh.on_sessions_changed(function(entries)
-        count = count + 1
-      end)
-      unsub()
-      unsub()
-      fresh.sessions(function(entries)
-      end)
-      check_eq(count, 0)
-    end)
-  end)
-  it('購読者の失敗は隔てて届ける', function()
-    with_stubs({}, nil, function()
-      local fresh = fresh_init()
-      bridge_responses = {
-        {
-          err = nil,
-          handle = {
-            request = function(method, params, callback)
-              if method == 'sessions.list' then
-                callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
-              end
-            end,
-            close = function()
-            end,
-          },
-        },
-      }
-      fresh.connect('http://x/?token=t')
-      fresh.on_sessions_changed(function(entries)
-        error('watcher boom')
-      end)
-      local second = 0
-      fresh.on_sessions_changed(function(entries)
-        second = second + 1
-      end)
-      local got = nil
-      fresh.sessions(function(entries)
-        got = entries
-      end)
-      check_eq(second, 1)
-      check_eq(#got, 1)
-      check_eq(got[1].id, 's1')
     end)
   end)
 end)

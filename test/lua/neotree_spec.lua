@@ -72,15 +72,19 @@ describe('neotree to_nodes', function()
 end)
 
 describe('neotree navigate', function()
-  it('取れた列を描く', function()
+  it('応答前には案内を描かず応答後に列を描く', function()
+    local respond = nil
     with_stubs(function(callback)
-      callback({ { id = 's9', title = '九', status = 'idle' } })
+      respond = callback
+      return true
     end, function()
       local state = {}
       local fired = false
       neotree.navigate(state, nil, nil, function()
         fired = true
       end)
+      check_true(shown == nil)
+      respond({ { id = 's9', title = '九', status = 'idle' } })
       check_true(shown ~= nil)
       check_true(shown.state == state)
       check_eq(shown.nodes[1].children[1].id, 's9')
@@ -90,14 +94,22 @@ describe('neotree navigate', function()
       check_true(fired)
     end)
   end)
-  it('未取得は親切文言を描く', function()
+  it('未接続は親切文言を描いて終える', function()
     with_stubs(function(callback)
+      return false
     end, function()
       local state = {}
-      neotree.navigate(state)
+      local fired = false
+      neotree.navigate(state, nil, nil, function()
+        fired = true
+      end)
       check_true(shown ~= nil)
       check_eq(shown.nodes[1].children[1].type, 'dsh_empty')
       check_true(string.find(shown.nodes[1].children[1].name, 'DshConnect', 1, true) ~= nil)
+      vim.wait(500, function()
+        return fired
+      end)
+      check_true(fired)
     end)
   end)
 end)
@@ -166,9 +178,6 @@ local saved_source_manager = nil
 local event_def = nil
 local navigations = nil
 local window_state = nil
-local window_visible = nil
-local session_watcher = nil
-local hold_navigate = nil
 
 local function stub_refresh_world()
   saved_events = package.loaded['neo-tree.events']
@@ -177,8 +186,6 @@ local function stub_refresh_world()
   saved_init = package.loaded['dsh_nvim']
   event_def = nil
   navigations = {}
-  window_visible = true
-  hold_navigate = false
   package.loaded['neo-tree.events'] = {
     subscribe = function(def)
       event_def = def
@@ -188,33 +195,20 @@ local function stub_refresh_world()
     get_state_for_window = function()
       return window_state
     end,
-    get_state = function(name)
-      return { name = name }
-    end,
     navigate = function(source, path, path_to_reveal, callback)
       navigations[#navigations + 1] = { source = source, callback = callback }
-      if not hold_navigate and type(callback) == 'function' then
-        callback()
-      end
+      neotree.navigate({ name = source }, nil, nil, callback)
     end,
   }
   package.loaded['neo-tree.ui.renderer'] = {
     show_nodes = function(nodes, state)
       shown = { nodes = nodes, state = state }
     end,
-    window_exists = function(state)
-      return window_visible
-    end,
   }
   package.loaded['dsh_nvim'] = {
     sessions = function(callback)
     end,
     open = function(id)
-    end,
-    on_sessions_changed = function(fn)
-      session_watcher = fn
-      return function()
-      end
     end,
   }
 end
@@ -235,22 +229,12 @@ local function with_refresh_world(fn)
   end
 end
 
-local function fire_held()
-  for _, entry in ipairs(navigations) do
-    if type(entry.callback) == 'function' then
-      entry.callback()
-    end
-  end
-end
-
 describe('neotree refresh', function()
   it('窓に入り直すと自源だけ取り直す', function()
     with_refresh_world(function()
-      session_watcher = nil
       neotree.setup({}, {})
       check_true(event_def ~= nil)
       check_eq(event_def.event, 'neo_tree_buffer_enter')
-      check_true(type(session_watcher) == 'function')
       window_state = { name = 'dsh_sessions' }
       event_def.handler()
       check_eq(#navigations, 1)
@@ -261,40 +245,15 @@ describe('neotree refresh', function()
       window_state = nil
       event_def.handler()
       check_eq(#navigations, 1)
-      fire_held()
     end)
   end)
-  it('進行中の取り直しは重ねない', function()
+  it('入り直しの取り直しは一度に収まる', function()
     with_refresh_world(function()
-      hold_navigate = true
-      neotree.setup({}, {})
-      window_state = { name = 'dsh_sessions' }
-      event_def.handler()
-      check_eq(#navigations, 1)
-      event_def.handler()
-      check_eq(#navigations, 1)
-      hold_navigate = false
-      fire_held()
-      event_def.handler()
-      check_eq(#navigations, 2)
-      fire_held()
-    end)
-  end)
-  it('一覧の更新で自窓だけ取り直す', function()
-    with_refresh_world(function()
-      neotree.setup({}, {})
-      window_visible = true
-      session_watcher({ { id = 's1', title = 'T', status = 'idle' } })
-      check_eq(#navigations, 1)
-      fire_held()
-      window_visible = false
-      session_watcher({ { id = 's1', title = 'T', status = 'idle' } })
-      check_eq(#navigations, 1)
-      fire_held()
-    end)
-  end)
-  it('未接続の取り直しは抑止を残さない', function()
-    with_refresh_world(function()
+      local pending = nil
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        pending = callback
+        return true
+      end
       package.loaded['neo-tree.sources.manager'].navigate = function(source, path, path_to_reveal, callback)
         navigations[#navigations + 1] = { source = source }
         neotree.navigate({ name = source }, nil, nil, callback)
@@ -303,9 +262,28 @@ describe('neotree refresh', function()
       window_state = { name = 'dsh_sessions' }
       event_def.handler()
       check_eq(#navigations, 1)
-      check_eq(shown.nodes[1].children[1].type, 'dsh_empty')
+      event_def.handler()
+      check_eq(#navigations, 1)
+      pending({ { id = 's1', title = 'T', status = 'idle' } })
       event_def.handler()
       check_eq(#navigations, 2)
+      pending({})
+    end)
+  end)
+  it('取得失敗でも callback を呼ぶ', function()
+    with_refresh_world(function()
+      local before = shown
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(nil, { code = -32002, message = 'boom' })
+        return true
+      end
+      local done = 0
+      neotree.navigate({ name = 'dsh_sessions' }, nil, nil, function()
+        done = done + 1
+      end)
+      vim.wait(50)
+      check_eq(done, 1)
+      check_true(shown == before)
     end)
   end)
   it('二重設定でも購読は一つ', function()
@@ -314,7 +292,6 @@ describe('neotree refresh', function()
       neotree = require('dsh_nvim.neotree')
       local sub_defs = {}
       local unsubs = {}
-      local watchers = {}
       package.loaded['neo-tree.events'] = {
         subscribe = function(def)
           sub_defs[#sub_defs + 1] = def
@@ -323,25 +300,11 @@ describe('neotree refresh', function()
           unsubs[#unsubs + 1] = def
         end,
       }
-      package.loaded['dsh_nvim'].on_sessions_changed = function(fn)
-        local entry = { fn = fn, live = true }
-        watchers[#watchers + 1] = entry
-        return function()
-          entry.live = false
-        end
-      end
       neotree.setup({}, {})
       neotree.setup({}, {})
       check_eq(#sub_defs, 2)
       check_eq(#unsubs, 1)
       check_true(unsubs[1] == sub_defs[1])
-      window_visible = true
-      for _, watcher in ipairs(watchers) do
-        if watcher.live then
-          watcher.fn({})
-        end
-      end
-      check_eq(#navigations, 1)
     end)
   end)
 end)

@@ -10,7 +10,6 @@ local buffers = {}
 local handle = nil
 local connecting = false
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
-local session_watchers = {}
 
 local function connected()
   return handle ~= nil
@@ -151,6 +150,7 @@ function init.sessions(callback)
   rpc_handle.request('sessions.list', nil, function(err, result)
     if err ~= nil then
       ui.show_error(err.message)
+      callback(nil, err)
       return
     end
     state.set_sessions(mirror, result.sessions or {})
@@ -159,32 +159,15 @@ function init.sessions(callback)
       entries[#entries + 1] = mirror.sessions[session_id]
     end
     callback(entries)
-    for _, watcher in ipairs(session_watchers) do
-      pcall(watcher, entries)
-    end
   end)
   return true
 end
 
-function init.on_sessions_changed(fn)
-  session_watchers[#session_watchers + 1] = fn
-  local active = true
-  return function()
-    if not active then
+function init.list()
+  init.sessions(function(entries, err)
+    if err ~= nil then
       return
     end
-    active = false
-    for i, watcher in ipairs(session_watchers) do
-      if watcher == fn then
-        table.remove(session_watchers, i)
-        return
-      end
-    end
-  end
-end
-
-function init.list()
-  init.sessions(function(entries)
     ui.show_sessions(entries, function(choice)
       if choice ~= nil then
         init.open(choice.id)
