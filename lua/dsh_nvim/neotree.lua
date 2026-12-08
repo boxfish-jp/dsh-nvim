@@ -13,12 +13,32 @@ neotree.default_config = {
     dsh_more = { { 'indent' }, { 'name' } },
     dsh_empty = { { 'indent' }, { 'name' } },
   },
+  window = {
+    mappings = {
+      ['<cr>'] = 'open_session',
+      ['<space>'] = 'toggle_dir',
+      ['C'] = 'close_dir',
+      ['z'] = 'close_all_dirs',
+    },
+  },
 }
 
 local DEFAULT_LIMIT = 5
 local LIMIT_STEP = 5
-local MORE_PREFIX = 'more://'
+local NODE_PREFIX = { dir = 'cwd://', more = 'more://' }
 local limits = {}
+
+local function node_id(kind, cwd)
+  return NODE_PREFIX[kind] .. cwd
+end
+
+local function cwd_of(kind, id)
+  local prefix = NODE_PREFIX[kind]
+  if type(id) ~= 'string' or id:sub(1, #prefix) ~= prefix then
+    return nil
+  end
+  return id:sub(#prefix + 1)
+end
 
 local common_ok, common_components = pcall(require, 'neo-tree.sources.common.components')
 neotree.components = common_ok and common_components or {}
@@ -52,7 +72,7 @@ end
 
 local function more_node(cwd, hidden)
   return {
-    id = MORE_PREFIX .. cwd,
+    id = node_id('more', cwd),
     name = string.format('… 他 %d 件', hidden),
     type = 'dsh_more',
   }
@@ -66,7 +86,7 @@ local function to_nodes(entries, empty_name, limits)
     local dir = by_cwd[cwd]
     if dir == nil then
       dir = {
-        id = 'cwd://' .. cwd,
+        id = node_id('dir', cwd),
         cwd = cwd,
         name = cwd ~= '' and cwd or '(作業場所なし)',
         type = 'dsh_dir',
@@ -117,6 +137,76 @@ local function refresh_source()
   end
 end
 
+local function drop_collapsed_limits(state)
+  local dropped = false
+  local function walk(node)
+    if type(node) ~= 'table' then
+      return
+    end
+    if node.type == 'dsh_dir' and not node:is_expanded() then
+      local cwd = cwd_of('dir', node:get_id())
+      if cwd ~= nil and limits[cwd] ~= nil then
+        limits[cwd] = nil
+        dropped = true
+      end
+    end
+    for _, child_id in ipairs(node:get_child_ids()) do
+      walk(state.tree:get_node(child_id))
+    end
+  end
+  for _, root in ipairs(state.tree:get_nodes()) do
+    walk(root)
+  end
+  return dropped
+end
+
+local function run_command(name, state)
+  local commands_ok, commands = pcall(require, 'neo-tree.sources.common.commands')
+  if not commands_ok then
+    ui.show_error('neo-tree の commands がありません')
+    return false
+  end
+  local ok, err = pcall(commands[name], state)
+  if not ok then
+    ui.show_error(tostring(err))
+    return false
+  end
+  return true
+end
+
+local function collapse_limits(state)
+  if drop_collapsed_limits(state) then
+    refresh_source()
+  end
+end
+
+local function toggle_dir(state)
+  if not run_command('toggle_node', state) then
+    return
+  end
+  collapse_limits(state)
+end
+
+local function close_dir(state)
+  if state.tree:get_node() == nil then
+    return
+  end
+  if not run_command('close_node', state) then
+    return
+  end
+  collapse_limits(state)
+end
+
+local function close_all_dirs(state)
+  if not run_command('close_all_nodes', state) then
+    return
+  end
+  for cwd in pairs(limits) do
+    limits[cwd] = nil
+  end
+  refresh_source()
+end
+
 neotree.commands = {
   open_session = function(state)
     local node = state.tree:get_node()
@@ -124,28 +214,25 @@ neotree.commands = {
       return
     end
     if node.type == 'dsh_more' then
-      local id = node:get_id()
-      local cwd = type(id) == 'string' and id:sub(#MORE_PREFIX + 1) or ''
+      local cwd = cwd_of('more', node:get_id())
+      if cwd == nil then
+        return
+      end
       limits[cwd] = dir_limit(limits, cwd) + LIMIT_STEP
       refresh_source()
       return
     end
     if node.type == 'dsh_dir' then
-      local commands_ok, commands = pcall(require, 'neo-tree.sources.common.commands')
-      if not commands_ok then
-        ui.show_error('neo-tree の commands がありません')
-        return
-      end
-      local toggled, toggle_err = pcall(commands.toggle_node, state)
-      if not toggled then
-        ui.show_error(tostring(toggle_err))
-      end
+      toggle_dir(state)
       return
     end
     if node.type == 'dsh_session' then
       require('dsh_nvim').open(node:get_id())
     end
   end,
+  toggle_dir = toggle_dir,
+  close_dir = close_dir,
+  close_all_dirs = close_all_dirs,
 }
 
 local event_def = nil

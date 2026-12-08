@@ -28,13 +28,6 @@ wrapNeovimUnstable neovim-unwrapped {
     })
     require('neo-tree').setup({
       sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
-      dsh_sessions = {
-        window = {
-          mappings = {
-            ['<cr>'] = 'open_session',
-          },
-        },
-      },
     })
   '';
 }

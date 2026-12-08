@@ -333,9 +333,22 @@ describe('neotree commands', function()
         package.loaded['dsh_nvim'].open = function(id)
           opened = id
         end
-        local state = { tree = { get_node = function()
-          return { type = 'dsh_dir' }
-        end } }
+        local state = { tree = {
+          get_node = function()
+            return {
+              type = 'dsh_dir',
+              get_id = function()
+                return 'cwd:///home/u'
+              end,
+              is_expanded = function()
+                return false
+              end,
+            }
+          end,
+          get_nodes = function()
+            return {}
+          end,
+        } }
         neotree.commands.open_session(state)
         check_eq(toggled, state)
         check_true(opened == nil)
@@ -362,7 +375,9 @@ describe('neotree commands', function()
       with_stubs(function(callback)
       end, function()
         neotree.commands.open_session({ tree = { get_node = function()
-          return { type = 'dsh_dir' }
+          return { type = 'dsh_dir', is_expanded = function()
+            return false
+          end }
         end } })
       end)
     end)
@@ -391,7 +406,9 @@ describe('neotree commands', function()
       with_stubs(function(callback)
       end, function()
         neotree.commands.open_session({ tree = { get_node = function()
-          return { type = 'dsh_dir' }
+          return { type = 'dsh_dir', is_expanded = function()
+            return false
+          end }
         end } })
       end)
     end)
@@ -442,6 +459,79 @@ describe('neotree commands', function()
       error(err, 0)
     end
   end)
+  it('開いていないまとまりは取り直さない', function()
+    local saved_manager = package.loaded['neo-tree.sources.manager']
+    local saved_commands = package.loaded['neo-tree.sources.common.commands']
+    local navigated = 0
+    local entries = {}
+    for i = 1, 12 do
+      entries[i] = { id = 'a' .. i, title = 'A' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    for i = 1, 3 do
+      entries[#entries + 1] = { id = 'b' .. i, title = 'B' .. i, status = 'idle', cwd = '/home/u/b' }
+    end
+    package.loaded['neo-tree.sources.manager'] = {
+      navigate = function(source, _, _, callback)
+        navigated = navigated + 1
+        neotree.navigate({ name = source }, nil, nil, callback)
+      end,
+    }
+    package.loaded['neo-tree.sources.common.commands'] = {
+      toggle_node = function()
+      end,
+    }
+    local function press(node)
+      neotree.commands.open_session({ tree = {
+        get_node = function()
+          return node
+        end,
+        get_nodes = function()
+          return {}
+        end,
+      } })
+    end
+    local ok, err = pcall(function()
+      with_stubs(function(callback)
+        callback(entries)
+        return true
+      end, function()
+        press({ type = 'dsh_more', get_id = function()
+          return 'more:///home/u/a'
+        end })
+        check_eq(navigated, 1)
+        press({
+          type = 'dsh_dir',
+          get_id = function()
+            return 'cwd:///home/u/b'
+          end,
+          is_expanded = function()
+            return true
+          end,
+        })
+        check_eq(navigated, 1)
+        press({ type = 'dsh_more', get_id = function()
+          return 'more:///home/u/a'
+        end })
+        check_eq(#shown.nodes[1].children[1].children, 12)
+        check_eq(shown.nodes[1].children[1].children[12].type, 'dsh_session')
+        press({
+          type = 'dsh_dir',
+          get_id = function()
+            return 'cwd:///home/u/a'
+          end,
+          is_expanded = function()
+            return false
+          end,
+        })
+        check_eq(navigated, 2)
+      end)
+    end)
+    package.loaded['neo-tree.sources.manager'] = saved_manager
+    package.loaded['neo-tree.sources.common.commands'] = saved_commands
+    if not ok then
+      error(err, 0)
+    end
+  end)
 end)
 
 describe('neotree setup', function()
@@ -473,7 +563,7 @@ end)
 
 local saved_events = nil
 local saved_source_manager = nil
-local event_def = nil
+local subs = nil
 local navigations = nil
 local window_state = nil
 local window_open = true
@@ -487,7 +577,7 @@ local function stub_refresh_world()
   saved_renderer = package.loaded['neo-tree.ui.renderer']
   package.loaded['dsh_nvim.neotree'] = nil
   neotree = require('dsh_nvim.neotree')
-  event_def = nil
+  subs = {}
   navigations = {}
   window_state = nil
   window_open = true
@@ -496,7 +586,7 @@ local function stub_refresh_world()
   connected_unwatch_count = 0
   package.loaded['neo-tree.events'] = {
     subscribe = function(def)
-      event_def = def
+      subs[def.event] = def
     end,
   }
   package.loaded['neo-tree.sources.manager'] = {
@@ -559,21 +649,101 @@ local function with_refresh_world(fn)
   end
 end
 
+local function dir_node(id, expanded)
+  local node = { type = 'dsh_dir', id = id, expanded = expanded }
+  node.get_id = function()
+    return node.id
+  end
+  node.is_expanded = function()
+    return node.expanded
+  end
+  node.get_child_ids = function()
+    return {}
+  end
+  return node
+end
+
+local function collapse_state(dirs, current)
+  local roots = {}
+  local by_id = {}
+  for _, dir in ipairs(dirs) do
+    local id = dir:get_id()
+    by_id[id] = dir
+    roots[#roots + 1] = {
+      get_child_ids = function()
+        return { id }
+      end,
+    }
+  end
+  return {
+    name = 'dsh_sessions',
+    tree = {
+      get_nodes = function()
+        return roots
+      end,
+      get_node = function(_, id)
+        if id == nil then
+          return by_id[current]
+        end
+        return by_id[id]
+      end,
+    },
+  }
+end
+
+local function stub_commands(calls)
+  package.loaded['neo-tree.sources.common.commands'] = {
+    toggle_node = function(state)
+      calls[#calls + 1] = 'toggle'
+      local node = state.tree:get_node()
+      if node ~= nil then
+        node.expanded = not node.expanded
+      end
+    end,
+    close_node = function(state)
+      calls[#calls + 1] = 'close'
+      local node = state.tree:get_node()
+      if node ~= nil then
+        node.expanded = false
+      end
+    end,
+    close_all_nodes = function()
+      calls[#calls + 1] = 'close_all'
+    end,
+  }
+end
+
+local function press_more(id)
+  neotree.commands.open_session({ tree = { get_node = function()
+    return { type = 'dsh_more', get_id = function()
+      return id
+    end }
+  end } })
+end
+
+local function many_entries(prefix, cwd, count)
+  local entries = {}
+  for i = 1, count do
+    entries[i] = { id = prefix .. i, title = prefix .. i, status = 'idle', cwd = cwd }
+  end
+  return entries
+end
+
 describe('neotree refresh', function()
   it('窓に入り直すと自源だけ取り直す', function()
     with_refresh_world(function()
       neotree.setup({}, {})
-      check_true(event_def ~= nil)
-      check_eq(event_def.event, 'neo_tree_buffer_enter')
+      check_true(subs['neo_tree_buffer_enter'] ~= nil)
+      check_eq(subs['neo_tree_buffer_enter'].event, 'neo_tree_buffer_enter')
       window_state = { name = 'dsh_sessions' }
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 1)
       check_eq(navigations[1].source, 'dsh_sessions')
       window_state = { name = 'filesystem' }
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 1)
       window_state = nil
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 1)
     end)
   end)
@@ -590,12 +760,12 @@ describe('neotree refresh', function()
       end
       neotree.setup({}, {})
       window_state = { name = 'dsh_sessions' }
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 1)
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 1)
       pending({ { id = 's1', title = 'T', status = 'idle' } })
-      event_def.handler()
+      subs['neo_tree_buffer_enter'].handler()
       check_eq(#navigations, 2)
       pending({})
     end)
@@ -667,6 +837,114 @@ describe('neotree refresh', function()
       check_eq(#sub_defs, 2)
       check_eq(#unsubs, 1)
       check_true(unsubs[1] == sub_defs[1])
+    end)
+  end)
+  it('畳むと上限を戻して取り直す', function()
+    with_refresh_world(function()
+      local calls = {}
+      stub_commands(calls)
+      local entries = many_entries('c', '/home/u/c', 12)
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(entries)
+        return true
+      end
+      neotree.setup({}, {})
+      press_more('more:///home/u/c')
+      check_eq(#shown.nodes[1].children[1].children, 11)
+      local dir = dir_node('cwd:///home/u/c', true)
+      local count = #navigations
+      neotree.commands.toggle_dir(collapse_state({ dir }, dir:get_id()))
+      check_eq(#calls, 1)
+      check_eq(#navigations, count + 1)
+      check_eq(#shown.nodes[1].children[1].children, 6)
+      check_eq(shown.nodes[1].children[1].children[6].type, 'dsh_more')
+    end)
+  end)
+  it('開く時は上限を戻さない', function()
+    with_refresh_world(function()
+      local calls = {}
+      stub_commands(calls)
+      local entries = many_entries('c', '/home/u/c', 12)
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(entries)
+        return true
+      end
+      neotree.setup({}, {})
+      press_more('more:///home/u/c')
+      local dir = dir_node('cwd:///home/u/c', false)
+      local count = #navigations
+      neotree.commands.toggle_dir(collapse_state({ dir }, dir:get_id()))
+      check_eq(#navigations, count)
+      check_eq(#shown.nodes[1].children[1].children, 11)
+    end)
+  end)
+  it('畳む行だけ上限を戻す', function()
+    with_refresh_world(function()
+      stub_commands({})
+      local entries = many_entries('a', '/home/u/a', 12)
+      for _, entry in ipairs(many_entries('b', '/home/u/b', 12)) do
+        entries[#entries + 1] = entry
+      end
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(entries)
+        return true
+      end
+      neotree.setup({}, {})
+      press_more('more:///home/u/a')
+      press_more('more:///home/u/b')
+      local a = dir_node('cwd:///home/u/a', true)
+      local b = dir_node('cwd:///home/u/b', true)
+      neotree.commands.close_dir(collapse_state({ a, b }, a:get_id()))
+      check_eq(#shown.nodes[1].children[1].children, 6)
+      check_eq(#shown.nodes[1].children[2].children, 11)
+    end)
+  end)
+  it('全部畳むと全部の上限を戻す', function()
+    with_refresh_world(function()
+      stub_commands({})
+      local entries = many_entries('a', '/home/u/a', 12)
+      for _, entry in ipairs(many_entries('b', '/home/u/b', 12)) do
+        entries[#entries + 1] = entry
+      end
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(entries)
+        return true
+      end
+      neotree.setup({})
+      press_more('more:///home/u/a')
+      press_more('more:///home/u/b')
+      neotree.commands.close_all_dirs(collapse_state({}, nil))
+      check_eq(#shown.nodes[1].children[1].children, 6)
+      check_eq(#shown.nodes[1].children[2].children, 6)
+    end)
+  end)
+  it('上限が無ければ取り直さない', function()
+    with_refresh_world(function()
+      stub_commands({})
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(many_entries('c', '/home/u/c', 12))
+        return true
+      end
+      neotree.setup({})
+      local dir = dir_node('cwd:///home/u/c', true)
+      local count = #navigations
+      neotree.commands.toggle_dir(collapse_state({ dir }, dir:get_id()))
+      check_eq(#navigations, count)
+    end)
+  end)
+  it('接頭辞の合わない id では上限を戻さない', function()
+    with_refresh_world(function()
+      stub_commands({})
+      package.loaded['dsh_nvim'].sessions = function(callback)
+        callback(many_entries('c', '/home/u/c', 12))
+        return true
+      end
+      neotree.setup({})
+      press_more('more:///home/u/c')
+      local dir = dir_node('bogus:/home/u/c', true)
+      local count = #navigations
+      neotree.commands.toggle_dir(collapse_state({ dir }, dir:get_id()))
+      check_eq(#navigations, count)
     end)
   end)
 end)
