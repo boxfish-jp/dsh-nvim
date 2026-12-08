@@ -146,6 +146,102 @@ describe('neotree to_nodes', function()
     local label = require('dsh_nvim.ui').session_label({ id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' })
     check_true(string.find(label, '/home/u/a', 1, true) ~= nil)
   end)
+  it('既定では作業場所ごとに5件まで出して残りをまとめる', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    local nodes = neotree.to_nodes(entries)
+    local children = nodes[1].children[1].children
+    check_eq(#children, 6)
+    check_eq(children[1].id, 's1')
+    check_eq(children[5].id, 's5')
+    check_eq(children[6].type, 'dsh_more')
+    check_eq(children[6].id, 'more:///home/u/a')
+  end)
+  it('残りの件数を添える', function()
+    local entries = {}
+    for i = 1, 8 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    local children = neotree.to_nodes(entries)[1].children[1].children
+    check_eq(children[#children].name, '… 他 3 件')
+  end)
+  it('上限を上げるとその分だけ出す', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    local children = neotree.to_nodes(entries, nil, { ['/home/u/a'] = 10 })[1].children[1].children
+    check_eq(#children, 6)
+    check_eq(children[6].id, 's6')
+  end)
+  it('上限が件数以上ならまとめない', function()
+    local entries = {}
+    for i = 1, 5 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    local children = neotree.to_nodes(entries)[1].children[1].children
+    check_eq(#children, 5)
+    check_eq(children[5].id, 's5')
+  end)
+  it('上限は作業場所ごとに独立する', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[#entries + 1] = { id = 'a' .. i, title = 'A' .. i, status = 'idle', cwd = '/home/u/a' }
+      entries[#entries + 1] = { id = 'b' .. i, title = 'B' .. i, status = 'idle', cwd = '/home/u/b' }
+    end
+    local dirs = neotree.to_nodes(entries, nil, { ['/home/u/a'] = 10 })[1].children
+    check_eq(#dirs[1].children, 6)
+    check_eq(dirs[1].children[6].id, 'a6')
+    check_eq(#dirs[2].children, 6)
+    check_eq(dirs[2].children[6].type, 'dsh_more')
+  end)
+  it('上限の異常値は既定に戻す', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    for _, bad in ipairs({ 0, -3, 'x' }) do
+      local children = neotree.to_nodes(entries, nil, { ['/home/u/a'] = bad })[1].children[1].children
+      check_eq(#children, 6)
+      check_eq(children[6].type, 'dsh_more')
+    end
+  end)
+  it('上限の表を書き換えない', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    local limits = { ['/home/u/a'] = 10 }
+    neotree.to_nodes(entries, nil, limits)
+    check_eq(limits['/home/u/a'], 10)
+    check_eq(limits['/home/u/b'], nil)
+  end)
+  it('作業場所が空でもまとめの行に印を付ける', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle' }
+    end
+    local dirs = neotree.to_nodes(entries)[1].children
+    check_eq(dirs[1].name, '(作業場所なし)')
+    check_eq(dirs[1].children[6].id, 'more://')
+  end)
+  it('根のまとめの行は根の印を持つ', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/' }
+    end
+    local dirs = neotree.to_nodes(entries)[1].children
+    check_eq(dirs[1].children[6].id, 'more:///')
+  end)
+  it('残りが1件でも件数を添える', function()
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 's' .. i, title = 'T' .. i, status = 'idle', cwd = '/home/u/a' }
+    end
+    check_eq(neotree.to_nodes(entries)[1].children[1].children[6].name, '… 他 1 件')
+  end)
 end)
 
 describe('neotree navigate', function()
@@ -306,6 +402,45 @@ describe('neotree commands', function()
     end
     check_true(notified ~= nil)
     check_true(string.find(notified, '壊れた', 1, true) ~= nil)
+  end)
+  it('残りの行で上限を増やして取り直す', function()
+    local saved_manager = package.loaded['neo-tree.sources.manager']
+    local navigated = 0
+    local entries = {}
+    for i = 1, 6 do
+      entries[i] = { id = 'm' .. i, title = 'M' .. i, status = 'idle', cwd = '/home/u/many' }
+    end
+    package.loaded['neo-tree.sources.manager'] = {
+      navigate = function(source, _, _, callback)
+        navigated = navigated + 1
+        neotree.navigate({ name = source }, nil, nil, callback)
+      end,
+    }
+    local opened = nil
+    local ok, err = pcall(function()
+      with_stubs(function(callback)
+        callback(entries)
+        return true
+      end, function()
+        package.loaded['dsh_nvim'].open = function(id)
+          opened = id
+        end
+        neotree.commands.open_session({ tree = { get_node = function()
+          return { type = 'dsh_more', get_id = function()
+            return 'more:///home/u/many'
+          end }
+        end } })
+        check_eq(navigated, 1)
+        check_true(opened == nil)
+        check_eq(#shown.nodes[1].children[1].children, 6)
+        check_eq(shown.nodes[1].children[1].children[6].type, 'dsh_session')
+        check_eq(shown.nodes[1].children[1].children[6].id, 'm6')
+      end)
+    end)
+    package.loaded['neo-tree.sources.manager'] = saved_manager
+    if not ok then
+      error(err, 0)
+    end
   end)
 end)
 

@@ -10,9 +10,15 @@ neotree.default_config = {
     dsh_root = { { 'indent' }, { 'name' } },
     dsh_dir = { { 'indent' }, { 'name' } },
     dsh_session = { { 'indent' }, { 'name' } },
+    dsh_more = { { 'indent' }, { 'name' } },
     dsh_empty = { { 'indent' }, { 'name' } },
   },
 }
+
+local DEFAULT_LIMIT = 5
+local LIMIT_STEP = 5
+local MORE_PREFIX = 'more://'
+local limits = {}
 
 local common_ok, common_components = pcall(require, 'neo-tree.sources.common.components')
 neotree.components = common_ok and common_components or {}
@@ -36,7 +42,23 @@ local function cwd_key(entry)
   return cwd
 end
 
-local function to_nodes(entries, empty_name)
+local function dir_limit(limits, cwd)
+  local value = limits and limits[cwd]
+  if type(value) == 'number' and value > 0 then
+    return value
+  end
+  return DEFAULT_LIMIT
+end
+
+local function more_node(cwd, hidden)
+  return {
+    id = MORE_PREFIX .. cwd,
+    name = string.format('… 他 %d 件', hidden),
+    type = 'dsh_more',
+  }
+end
+
+local function to_nodes(entries, empty_name, limits)
   local by_cwd = {}
   local dirs = {}
   for _, entry in ipairs(entries) do
@@ -45,6 +67,7 @@ local function to_nodes(entries, empty_name)
     if dir == nil then
       dir = {
         id = 'cwd://' .. cwd,
+        cwd = cwd,
         name = cwd ~= '' and cwd or '(作業場所なし)',
         type = 'dsh_dir',
         loaded = true,
@@ -54,6 +77,18 @@ local function to_nodes(entries, empty_name)
       dirs[#dirs + 1] = dir
     end
     dir.children[#dir.children + 1] = session_node(entry)
+  end
+  for _, dir in ipairs(dirs) do
+    local limit = dir_limit(limits, dir.cwd)
+    local total = #dir.children
+    if total > limit then
+      local kept = {}
+      for i = 1, limit do
+        kept[i] = dir.children[i]
+      end
+      kept[#kept + 1] = more_node(dir.cwd, total - limit)
+      dir.children = kept
+    end
   end
   if #dirs == 0 then
     dirs[1] = { id = 'dsh_sessions_empty', name = empty_name or '(セッションなし)', type = 'dsh_empty' }
@@ -65,10 +100,34 @@ end
 
 neotree.to_nodes = to_nodes
 
+local refreshing = false
+
+local function refresh_source()
+  if refreshing then
+    return
+  end
+  local manager_ok, manager = pcall(require, 'neo-tree.sources.manager')
+  if not manager_ok then
+    return
+  end
+  refreshing = true
+  local ok = pcall(manager.navigate, 'dsh_sessions', nil, nil, nil)
+  if not ok then
+    refreshing = false
+  end
+end
+
 neotree.commands = {
   open_session = function(state)
     local node = state.tree:get_node()
     if type(node) ~= 'table' then
+      return
+    end
+    if node.type == 'dsh_more' then
+      local id = node:get_id()
+      local cwd = type(id) == 'string' and id:sub(#MORE_PREFIX + 1) or ''
+      limits[cwd] = dir_limit(limits, cwd) + LIMIT_STEP
+      refresh_source()
       return
     end
     if node.type == 'dsh_dir' then
@@ -91,7 +150,6 @@ neotree.commands = {
 
 local event_def = nil
 local connect_unwatch = nil
-local refreshing = false
 
 local function own_window_exists()
   local manager_ok, manager = pcall(require, 'neo-tree.sources.manager')
@@ -101,21 +159,6 @@ local function own_window_exists()
   end
   local state = manager.get_state(neotree.name)
   return type(state) == 'table' and renderer.window_exists(state)
-end
-
-local function refresh_source()
-  if refreshing then
-    return
-  end
-  local manager_ok, manager = pcall(require, 'neo-tree.sources.manager')
-  if not manager_ok then
-    return
-  end
-  refreshing = true
-  local ok = pcall(manager.navigate, 'dsh_sessions', nil, nil, nil)
-  if not ok then
-    refreshing = false
-  end
 end
 
 local function on_buffer_enter()
@@ -163,13 +206,13 @@ neotree.navigate = function(state, path, path_to_reveal, callback, async)
   local dispatched = require('dsh_nvim').sessions(function(entries, err)
     refreshing = false
     if err == nil then
-      renderer.show_nodes(to_nodes(entries), state)
+      renderer.show_nodes(to_nodes(entries, nil, limits), state)
     end
     done()
   end)
   if not dispatched then
     refreshing = false
-    renderer.show_nodes(to_nodes({}, '未接続です。:DshConnect <url> で接続してください'), state)
+    renderer.show_nodes(to_nodes({}, '未接続です。:DshConnect <url> で接続してください', limits), state)
     done()
   end
 end
