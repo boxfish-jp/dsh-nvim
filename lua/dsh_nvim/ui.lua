@@ -95,12 +95,12 @@ function ui.forget_buffer(buffers, session_id)
   buffers[session_id] = nil
 end
 
-function ui.session_label(session)
+function ui.session_label(session, show_cwd)
   local id = session.id or session.sessionId or '?'
   local title = session.title or session.snippet or id
   local status = session.status or '?'
   local label = title .. ' [' .. status .. '] (' .. id:sub(1, 8) .. ')'
-  if type(session.cwd) == 'string' and session.cwd ~= '' then
+  if show_cwd ~= false and type(session.cwd) == 'string' and session.cwd ~= '' then
     return label .. ' ' .. session.cwd
   end
   return label

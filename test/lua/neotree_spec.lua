@@ -62,25 +62,89 @@ describe('neotree to_nodes', function()
   it('部品表を持つ', function()
     check_true(type(neotree.components) == 'table')
     check_true(type(neotree.default_config) == 'table')
-  end)  it('列を根と子に写す', function()
+  end)
+  it('作業場所ごとにまとめる', function()
     local nodes = neotree.to_nodes({
-      { id = 's1', title = '一つ目', status = 'idle' },
-      { id = 's2', title = '二つ目', status = 'busy', cwd = '/home/u/proj' },
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' },
+      { id = 's2', title = '二つ目', status = 'busy', cwd = '/home/u/b' },
+      { id = 's3', title = '三つ目', status = 'idle', cwd = '/home/u/a' },
     })
     check_eq(#nodes, 1)
     check_eq(nodes[1].id, 'dsh://sessions')
     check_eq(nodes[1].type, 'dsh_root')
-    check_eq(#nodes[1].children, 2)
-    check_eq(nodes[1].children[1].id, 's1')
-    check_eq(nodes[1].children[1].type, 'dsh_session')
-    check_eq(nodes[1].children[2].id, 's2')
-    check_true(string.find(nodes[1].children[2].name, '/home/u/proj', 1, true) ~= nil)
+    local dirs = nodes[1].children
+    check_eq(#dirs, 2)
+    check_eq(dirs[1].id, 'cwd:///home/u/a')
+    check_eq(dirs[1].name, '/home/u/a')
+    check_eq(dirs[1].type, 'dsh_dir')
+    check_true(dirs[1].loaded)
+    check_eq(#dirs[1].children, 2)
+    check_eq(dirs[1].children[1].id, 's1')
+    check_eq(dirs[1].children[1].type, 'dsh_session')
+    check_eq(dirs[1].children[2].id, 's3')
+    check_eq(dirs[2].id, 'cwd:///home/u/b')
+    check_eq(#dirs[2].children, 1)
+    check_eq(dirs[2].children[1].id, 's2')
+  end)
+  it('作業場所の無い行をまとめる', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle' },
+      { id = 's2', title = '二つ目', status = 'idle', cwd = '' },
+      { id = 's3', title = '三つ目', status = 'idle', cwd = '/home/u/a' },
+    })
+    local dirs = nodes[1].children
+    check_eq(#dirs, 2)
+    check_eq(dirs[1].id, 'cwd://')
+    check_eq(dirs[1].name, '(作業場所なし)')
+    check_eq(#dirs[1].children, 2)
+    check_eq(dirs[2].id, 'cwd:///home/u/a')
+  end)
+  it('行に作業場所を繰り返さない', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' },
+    })
+    local row = nodes[1].children[1].children[1]
+    check_true(string.find(row.name, '/home/u/a', 1, true) == nil)
+  end)
+  it('文字列でない作業場所は無い扱いにする', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = 123 },
+    })
+    local dirs = nodes[1].children
+    check_eq(#dirs, 1)
+    check_eq(dirs[1].name, '(作業場所なし)')
+    check_eq(#dirs[1].children, 1)
+  end)
+  it('末尾の区切りを無視して同じ場所にまとめる', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' },
+      { id = 's2', title = '二つ目', status = 'idle', cwd = '/home/u/a/' },
+    })
+    local dirs = nodes[1].children
+    check_eq(#dirs, 1)
+    check_eq(dirs[1].name, '/home/u/a')
+    check_eq(#dirs[1].children, 2)
+  end)
+  it('根だけは区切りを残す', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/' },
+    })
+    check_eq(nodes[1].children[1].name, '/')
   end)
   it('空は見出し語を添える', function()
     local nodes = neotree.to_nodes({}, 'ないよ')
     check_eq(#nodes[1].children, 1)
     check_eq(nodes[1].children[1].type, 'dsh_empty')
     check_eq(nodes[1].children[1].name, 'ないよ')
+  end)
+  it('空の見出し語が無くても名前を持つ', function()
+    local nodes = neotree.to_nodes({})
+    check_eq(nodes[1].children[1].type, 'dsh_empty')
+    check_eq(nodes[1].children[1].name, '(セッションなし)')
+  end)
+  it('一覧の見出しは既定で作業場所を添える', function()
+    local label = require('dsh_nvim.ui').session_label({ id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' })
+    check_true(string.find(label, '/home/u/a', 1, true) ~= nil)
   end)
 end)
 
@@ -100,7 +164,8 @@ describe('neotree navigate', function()
       respond({ { id = 's9', title = '九', status = 'idle' } })
       check_true(shown ~= nil)
       check_true(shown.state == state)
-      check_eq(shown.nodes[1].children[1].id, 's9')
+      check_eq(shown.nodes[1].children[1].type, 'dsh_dir')
+      check_eq(shown.nodes[1].children[1].children[1].id, 's9')
       vim.wait(500, function()
         return fired
       end)
@@ -156,6 +221,91 @@ describe('neotree commands', function()
       end } })
       check_true(opened == nil)
     end)
+  end)
+  it('作業場所の行は畳む', function()
+    local saved = package.loaded['neo-tree.sources.common.commands']
+    local toggled = nil
+    package.loaded['neo-tree.sources.common.commands'] = {
+      toggle_node = function(state)
+        toggled = state
+      end,
+    }
+    local ok, err = pcall(function()
+      local opened = nil
+      with_stubs(function(callback)
+      end, function()
+        package.loaded['dsh_nvim'].open = function(id)
+          opened = id
+        end
+        local state = { tree = { get_node = function()
+          return { type = 'dsh_dir' }
+        end } }
+        neotree.commands.open_session(state)
+        check_eq(toggled, state)
+        check_true(opened == nil)
+      end)
+    end)
+    package.loaded['neo-tree.sources.common.commands'] = saved
+    if not ok then
+      error(err, 0)
+    end
+  end)
+  it('畳む命令が無ければ知らせる', function()
+    local saved = package.loaded['neo-tree.sources.common.commands']
+    local saved_preload = package.preload['neo-tree.sources.common.commands']
+    package.loaded['neo-tree.sources.common.commands'] = nil
+    package.preload['neo-tree.sources.common.commands'] = function()
+      error('absent')
+    end
+    local saved_notify = vim.notify
+    local notified = nil
+    vim.notify = function(message)
+      notified = message
+    end
+    local ok, err = pcall(function()
+      with_stubs(function(callback)
+      end, function()
+        neotree.commands.open_session({ tree = { get_node = function()
+          return { type = 'dsh_dir' }
+        end } })
+      end)
+    end)
+    vim.notify = saved_notify
+    package.preload['neo-tree.sources.common.commands'] = saved_preload
+    package.loaded['neo-tree.sources.common.commands'] = saved
+    if not ok then
+      error(err, 0)
+    end
+    check_true(notified ~= nil)
+    check_true(string.find(notified, 'commands', 1, true) ~= nil)
+  end)
+  it('畳む命令が失敗したら知らせる', function()
+    local saved = package.loaded['neo-tree.sources.common.commands']
+    package.loaded['neo-tree.sources.common.commands'] = {
+      toggle_node = function()
+        error('壊れた')
+      end,
+    }
+    local saved_notify = vim.notify
+    local notified = nil
+    vim.notify = function(message)
+      notified = message
+    end
+    local ok, err = pcall(function()
+      with_stubs(function(callback)
+      end, function()
+        neotree.commands.open_session({ tree = { get_node = function()
+          return { type = 'dsh_dir' }
+        end } })
+      end)
+    end)
+    vim.notify = saved_notify
+    package.loaded['neo-tree.sources.common.commands'] = saved
+    if not ok then
+      error(err, 0)
+    end
+    check_true(notified ~= nil)
+    check_true(string.find(notified, '壊れた', 1, true) ~= nil)
   end)
 end)
 

@@ -8,6 +8,7 @@ local neotree = {
 neotree.default_config = {
   renderers = {
     dsh_root = { { 'indent' }, { 'name' } },
+    dsh_dir = { { 'indent' }, { 'name' } },
     dsh_session = { { 'indent' }, { 'name' } },
     dsh_empty = { { 'indent' }, { 'name' } },
   },
@@ -16,20 +17,49 @@ neotree.default_config = {
 local common_ok, common_components = pcall(require, 'neo-tree.sources.common.components')
 neotree.components = common_ok and common_components or {}
 
-local function to_nodes(entries, empty_name)
-  local children = {}
-  for _, entry in ipairs(entries) do
-    children[#children + 1] = {
-      id = entry.id or entry.sessionId or '?',
-      name = ui.session_label(entry),
-      type = 'dsh_session',
-    }
+local function session_node(entry)
+  return {
+    id = entry.id or entry.sessionId or '?',
+    name = ui.session_label(entry, false),
+    type = 'dsh_session',
+  }
+end
+
+local function cwd_key(entry)
+  local cwd = entry.cwd
+  if type(cwd) ~= 'string' or cwd == '' then
+    return ''
   end
-  if #children == 0 then
-    children[1] = { id = 'dsh_sessions_empty', name = empty_name, type = 'dsh_empty' }
+  if #cwd > 1 and cwd:sub(-1) == '/' then
+    return cwd:sub(1, -2)
+  end
+  return cwd
+end
+
+local function to_nodes(entries, empty_name)
+  local by_cwd = {}
+  local dirs = {}
+  for _, entry in ipairs(entries) do
+    local cwd = cwd_key(entry)
+    local dir = by_cwd[cwd]
+    if dir == nil then
+      dir = {
+        id = 'cwd://' .. cwd,
+        name = cwd ~= '' and cwd or '(作業場所なし)',
+        type = 'dsh_dir',
+        loaded = true,
+        children = {},
+      }
+      by_cwd[cwd] = dir
+      dirs[#dirs + 1] = dir
+    end
+    dir.children[#dir.children + 1] = session_node(entry)
+  end
+  if #dirs == 0 then
+    dirs[1] = { id = 'dsh_sessions_empty', name = empty_name or '(セッションなし)', type = 'dsh_empty' }
   end
   return {
-    { id = 'dsh://sessions', name = 'Sessions', type = 'dsh_root', children = children, loaded = true },
+    { id = 'dsh://sessions', name = 'Sessions', type = 'dsh_root', children = dirs, loaded = true },
   }
 end
 
@@ -38,7 +68,22 @@ neotree.to_nodes = to_nodes
 neotree.commands = {
   open_session = function(state)
     local node = state.tree:get_node()
-    if type(node) == 'table' and node.type == 'dsh_session' then
+    if type(node) ~= 'table' then
+      return
+    end
+    if node.type == 'dsh_dir' then
+      local commands_ok, commands = pcall(require, 'neo-tree.sources.common.commands')
+      if not commands_ok then
+        ui.show_error('neo-tree の commands がありません')
+        return
+      end
+      local toggled, toggle_err = pcall(commands.toggle_node, state)
+      if not toggled then
+        ui.show_error(tostring(toggle_err))
+      end
+      return
+    end
+    if node.type == 'dsh_session' then
       require('dsh_nvim').open(node:get_id())
     end
   end,
