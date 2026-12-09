@@ -1,33 +1,68 @@
-{ lib, wrapNeovimUnstable, neovim-unwrapped, vimPlugins, nodejs_24, vimPlugin, bridge }:
+{ lib, wrapNeovimUnstable, neovim-unwrapped, vimPlugins, nodejs_24, vimPlugin, bridge, writeShellScriptBin }:
 let
   node = lib.getExe nodejs_24;
   entry = "${bridge}/share/dsh-nvim/src/runtime/startup.ts";
+  wrapped = wrapNeovimUnstable neovim-unwrapped {
+    withNodeJs = true;
+    plugins = [
+      vimPlugin
+      vimPlugins.neo-tree-nvim
+      vimPlugins.plenary-nvim
+      vimPlugins.nui-nvim
+      vimPlugins.nvim-web-devicons
+    ];
+    wrapRc = true;
+    wrapperArgs = [
+      "--set"
+      "DSH_NVIM_NODE"
+      node
+      "--set"
+      "DSH_NVIM_BRIDGE"
+      entry
+    ];
+    luaRcContent = ''
+      require('dsh_nvim').setup({
+        node_cmd = '${node}',
+        bridge_entry = '${entry}',
+      })
+      require('neo-tree').setup({
+        sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
+      })
+      if vim.env.DSH_NVIM_TOKEN_URL ~= nil and vim.env.DSH_NVIM_TOKEN_URL ~= "" then
+        local token_url = vim.env.DSH_NVIM_TOKEN_URL
+        vim.env.DSH_NVIM_TOKEN_URL = nil
+        vim.schedule(function()
+          require('dsh_nvim').connect(token_url)
+        end)
+      end
+    '';
+  };
 in
-wrapNeovimUnstable neovim-unwrapped {
-  withNodeJs = true;
-  plugins = [
-    vimPlugin
-    vimPlugins.neo-tree-nvim
-    vimPlugins.plenary-nvim
-    vimPlugins.nui-nvim
-    vimPlugins.nvim-web-devicons
-  ];
-  wrapRc = true;
-  wrapperArgs = [
-    "--set"
-    "DSH_NVIM_NODE"
-    node
-    "--set"
-    "DSH_NVIM_BRIDGE"
-    entry
-  ];
-  luaRcContent = ''
-    require('dsh_nvim').setup({
-      node_cmd = '${node}',
-      bridge_entry = '${entry}',
-    })
-    require('neo-tree').setup({
-      sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
-    })
-  '';
-}
+(writeShellScriptBin "dsh-nvim-full" ''
+  args=()
+  found=0
+  seen_dashdash=0
+  for arg in "$@"; do
+    if [ "$seen_dashdash" -eq 0 ] && [ "$arg" = "--" ]; then
+      seen_dashdash=1
+      args+=("$arg")
+      continue
+    fi
+    if [ "$found" -eq 0 ] && [ "$seen_dashdash" -eq 0 ]; then
+      case "$arg" in
+        http://*"?token="*|http://*"&token="*|https://*"?token="*|https://*"&token="*)
+          DSH_NVIM_TOKEN_URL="$arg"
+          found=1
+          continue
+          ;;
+      esac
+    fi
+    args+=("$arg")
+  done
+  if [ "$found" -eq 1 ]; then
+    export DSH_NVIM_TOKEN_URL
+  else
+    unset DSH_NVIM_TOKEN_URL
+  fi
+  exec "${wrapped}/bin/nvim" ''${args[@]+"''${args[@]}"}
+'').overrideAttrs (_: { meta.mainProgram = "dsh-nvim-full"; })

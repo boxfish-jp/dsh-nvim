@@ -58,6 +58,7 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 `:DshConnect <url>` で繋がる。`--clean` ではラッパーの setup が
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 一覧をツリーで見る構成は `nix run .#full` で起動する。
+`nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
 ツリーは作業場所ごとにまとまり、作業場所の無い行は (作業場所なし) に入る。
 会話の行は Enter で開き、まとまりの行は Enter か space で畳む。
