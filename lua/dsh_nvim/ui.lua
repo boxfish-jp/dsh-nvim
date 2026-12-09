@@ -98,12 +98,10 @@ end
 function ui.session_label(session, show_cwd)
   local id = session.id or session.sessionId or '?'
   local title = session.title or session.snippet or id
-  local status = session.status or '?'
-  local label = title .. ' [' .. status .. '] (' .. id:sub(1, 8) .. ')'
   if show_cwd ~= false and type(session.cwd) == 'string' and session.cwd ~= '' then
-    return label .. ' ' .. session.cwd
+    return title .. ' ' .. session.cwd
   end
-  return label
+  return title
 end
 
 function ui.show_sessions(sessions, callback)

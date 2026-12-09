@@ -446,7 +446,7 @@ describe('init flow', function()
       }
       fresh.connect('http://x/?token=t')
       fresh.list()
-      check_eq(labels, { 'T [idle] (s1) /home/u/proj', 'U [idle] (s2)', 'V [idle] (s3)', 'W [idle] (s4)' })
+      check_eq(labels, { 'T /home/u/proj', 'U', 'V', 'W' })
     end)
   end)
   it('他sessionの通知を無視する', function()
