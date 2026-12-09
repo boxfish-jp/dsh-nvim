@@ -7,6 +7,30 @@ local function rendered(items)
 end
 
 describe('ui.render', function()
+  it('render後は書換不可になる', function()
+    local bufnr = rendered({
+      { kind = 'user', id = 'e2', seq = 2, text = 'hello' },
+    })
+    check_eq(vim.api.nvim_get_option_value('modifiable', { buf = bufnr }), false)
+  end)
+
+  it('描画に失敗しても書換不可へ戻して例外を出す', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { 'orig' })
+    local saved = vim.api.nvim_buf_set_lines
+    vim.api.nvim_buf_set_lines = function()
+      error('boom')
+    end
+    local ok, err = pcall(ui.render, bufnr, {
+      { kind = 'user', id = 'e2', seq = 2, text = 'hello' },
+    })
+    vim.api.nvim_buf_set_lines = saved
+    check_eq(ok, false)
+    check_true(tostring(err):find('boom', 1, true) ~= nil)
+    check_eq(vim.api.nvim_get_option_value('modifiable', { buf = bufnr }), false)
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { 'orig' })
+  end)
+
   it('thinkingを見出しと本文で描く', function()
     local bufnr = rendered({
       { kind = 'thinking', id = 'e3:thinking', seq = 3, text = 'why\nbecause', streaming = false },

@@ -50,4 +50,18 @@ describe('plugin commands', function()
     end
     check_true(#notified >= 4)
   end)
+
+  it('DshChatコマンドが定義されている', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      check_eq(vim.fn.exists(':DshChat'), 2)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
 end)

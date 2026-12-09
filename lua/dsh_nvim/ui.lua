@@ -93,7 +93,12 @@ function ui.render(bufnr, items)
       push(lines, kinds, item)
     end
   end
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
+  local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, lines)
+  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
+  if not ok then
+    error(err, 2)
+  end
   vim.b[bufnr].dsh_line_kinds = kinds
   kinds_cache[bufnr] = kinds
   return idmap

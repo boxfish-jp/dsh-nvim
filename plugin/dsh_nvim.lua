@@ -39,6 +39,10 @@ vim.api.nvim_create_user_command('DshPrompt', function()
   init().prompt()
 end, { nargs = 0 })
 
+vim.api.nvim_create_user_command('DshChat', function()
+  require('dsh_nvim.chat').toggle()
+end, { nargs = 0 })
+
 vim.api.nvim_create_user_command('DshCancel', function()
   init().cancel()
 end, { nargs = 0 })

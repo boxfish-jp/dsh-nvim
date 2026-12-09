@@ -2,9 +2,22 @@ package.loaded['dsh_nvim.bridge'] = nil
 package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
+local function close_extra_tabs()
+  local tabs = vim.api.nvim_list_tabpages()
+  for i = #tabs, 2, -1 do
+    vim.api.nvim_set_current_tabpage(tabs[i])
+    vim.cmd('tabclose')
+  end
+  if tabs[1] ~= nil then
+    vim.api.nvim_set_current_tabpage(tabs[1])
+  end
+end
+
 local function reset_init()
   package.loaded['dsh_nvim'] = nil
   package.loaded['dsh_nvim.init'] = nil
+  package.loaded['dsh_nvim.chat'] = nil
+  close_extra_tabs()
 end
 
 local saved_select
@@ -400,7 +413,7 @@ describe('init flow', function()
       fresh.connect('http://x/?token=t')
       check_true(bridge_options ~= nil)
       fresh.list()
-      local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
       check_eq(lines, { '> hello' })
       check_eq(requests[1].method, 'sessions.list')
       check_eq(requests[2].method, 'session.open')
@@ -489,9 +502,10 @@ describe('init flow', function()
 
   it('通知で表示中の窓へ折りたたみ設定を当てる', function()
     with_stubs({}, nil, function()
-      connect_and_open_s1()
-      local bufnr = vim.api.nvim_get_current_buf()
-      local winid = vim.api.nvim_get_current_win()
+      local fresh = connect_and_open_s1()
+      local bufnr = fresh.current_transcript_buffer()
+      local winid = vim.fn.win_findbuf(bufnr)[1]
+      check_true(winid ~= nil)
       vim.api.nvim_set_option_value('foldmethod', 'manual', { win = winid })
       vim.api.nvim_set_option_value('foldexpr', '', { win = winid })
       bridge_options.on_notification('session.items', {
@@ -509,7 +523,9 @@ describe('init flow', function()
   it('表示されていないセッションへの通知でも例外を出さない', function()
     with_stubs({}, nil, function()
       local fresh = connect_and_open_s1()
-      local bufnr = vim.api.nvim_get_current_buf()
+      local bufnr = fresh.current_transcript_buffer()
+      local tabs = vim.api.nvim_list_tabpages()
+      vim.api.nvim_set_current_tabpage(tabs[1])
       local scratch = vim.api.nvim_create_buf(false, true)
       vim.api.nvim_set_current_buf(scratch)
       local ok = pcall(bridge_options.on_notification, 'session.items', {
@@ -972,6 +988,177 @@ describe('init module identity', function()
       }
       connecting.connect('http://x/?token=t')
       check_eq(reading.status(), 'dsh:idle')
+    end)
+  end)
+end)
+
+local function connected_open_handle(sent)
+  return {
+    request = function(method, params, callback)
+      sent[#sent + 1] = { method = method, params = params }
+      if method == 'session.open' then
+        callback(nil, {
+          sessionId = 's1',
+          state = { status = 'idle', hasMore = false },
+          items = { { kind = 'user', id = 'e1', seq = 1, text = 'hello' } },
+          revision = 1,
+        })
+      elseif callback ~= nil then
+        callback(nil, { accepted = true })
+      end
+    end,
+    close = function()
+    end,
+  }
+end
+
+describe('init submit', function()
+  it('未接続では送らずfalseを返す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      check_eq(fresh.submit('x'), false)
+      check_true(#notified >= 1)
+    end)
+  end)
+
+  it('開いていればpromptを送ってtrueを返す', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(fresh.submit('やれ'), true)
+      check_eq(sent[#sent].method, 'session.prompt')
+      check_eq(sent[#sent].params, { sessionId = 's1', text = 'やれ' })
+    end)
+  end)
+
+  it('開いていないセッションでは送らない', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      check_eq(fresh.current_transcript_buffer(), nil)
+      check_eq(fresh.submit('x'), false)
+    end)
+  end)
+
+  it('未接続ではコールバックにfalseを返す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local results = {}
+      check_eq(fresh.submit('x', function(ok)
+        results[#results + 1] = ok
+      end), false)
+      check_eq(results, { false })
+    end)
+  end)
+
+  it('非同期の成否をコールバックで返す', function()
+    with_stubs({}, nil, function()
+      local prompt_cb = nil
+      local handle = {
+        request = function(method, params, callback)
+          if method == 'session.open' then
+            callback(nil, {
+              sessionId = 's1',
+              state = { status = 'idle', hasMore = false },
+              items = { { kind = 'user', id = 'e1', seq = 1, text = 'hello' } },
+              revision = 1,
+            })
+          elseif method == 'session.prompt' then
+            prompt_cb = callback
+          elseif callback ~= nil then
+            callback(nil, { accepted = true })
+          end
+        end,
+        close = function()
+        end,
+      }
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = handle } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local results = {}
+      check_eq(fresh.submit('次', function(ok)
+        results[#results + 1] = ok
+      end), true)
+      check_eq(results, {})
+      prompt_cb(nil, { accepted = true })
+      check_eq(results, { true })
+      check_eq(fresh.submit('次2', function(ok)
+        results[#results + 1] = ok
+      end), true)
+      prompt_cb({ message = 'boom' })
+      check_eq(results, { true, false })
+      check_true(notified[#notified]:find('boom', 1, true) ~= nil)
+    end)
+  end)
+end)
+
+describe('init chat open', function()
+  it('開くとチャットタブが開いて入力にフォーカスする', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      local tabs_before = #vim.api.nvim_list_tabpages()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(#vim.api.nvim_list_tabpages(), tabs_before + 1)
+      check_true(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
+      local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
+      check_eq(lines, { '> hello' })
+    end)
+  end)
+
+  it('背景通知ではタブもフォーカスも奪わない', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local tabs = vim.api.nvim_list_tabpages()
+      local editor_tab = tabs[1]
+      vim.api.nvim_set_current_tabpage(editor_tab)
+      local editor_win = vim.api.nvim_tabpage_get_win(editor_tab)
+      vim.api.nvim_set_current_win(editor_win)
+      bridge_options.on_notification('session.items', {
+        sessionId = 's1',
+        revision = 2,
+        change = { kind = 'append', items = { { kind = 'user', id = 'e2', seq = 2, text = 'next' } } },
+      })
+      check_eq(vim.api.nvim_get_current_tabpage(), editor_tab)
+      check_eq(vim.api.nvim_get_current_win(), editor_win)
+      local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
+      check_true(lines[#lines] == '> next')
+    end)
+  end)
+
+  it('解放すると履歴が案内に切り替わる', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.release()
+      check_eq(fresh.current_transcript_buffer(), nil)
+      local tabs = vim.api.nvim_list_tabpages()
+      local chat_tab = tabs[#tabs]
+      local hist_buf = nil
+      for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(chat_tab)) do
+        local buf = vim.api.nvim_win_get_buf(winid)
+        if vim.api.nvim_buf_get_name(buf):sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input' then
+          hist_buf = buf
+        end
+      end
+      check_true(hist_buf ~= nil)
+      local lines = vim.api.nvim_buf_get_lines(hist_buf, 0, -1, false)
+      check_true(lines[1]:find('セッションがありません', 1, true) ~= nil)
     end)
   end)
 end)

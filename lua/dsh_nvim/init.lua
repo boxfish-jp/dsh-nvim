@@ -24,15 +24,28 @@ local function need_handle()
   return handle
 end
 
+local function chat_module()
+  local ok, chat = pcall(require, 'dsh_nvim.chat')
+  if ok then
+    return chat
+  end
+  return nil
+end
+
 local function refresh_current()
   if mirror.open == nil then
     return
   end
   local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
+  ui.render(bufnr, mirror.open.items)
+  local chat = chat_module()
+  if chat ~= nil then
+    chat.open(bufnr)
+    return
+  end
   if vim.api.nvim_get_current_buf() ~= bufnr then
     vim.api.nvim_set_current_buf(bufnr)
   end
-  ui.render(bufnr, mirror.open.items)
   ui.apply_folds(vim.api.nvim_get_current_win())
 end
 
@@ -50,6 +63,10 @@ local function on_notification(method, params)
       ui.render(bufnr, mirror.open.items)
       for _, winid in ipairs(vim.fn.win_findbuf(bufnr)) do
         ui.apply_folds(winid)
+      end
+      local chat = chat_module()
+      if chat ~= nil then
+        chat.on_render(bufnr)
       end
     end
   elseif method == 'session.state' then
@@ -336,29 +353,62 @@ function init.release()
     end
     ui.forget_buffer(buffers, session_id)
     state.release(mirror)
+    local chat = chat_module()
+    if chat ~= nil then
+      chat.show_placeholder()
+    end
     ui.show_info('閉じました')
   end)
 end
 
-function init.prompt()
+function init.current_transcript_buffer()
+  if mirror.open == nil then
+    return nil
+  end
+  return ui.ensure_buffer(buffers, mirror.open.id)
+end
+
+function init.submit(text, on_result)
   local rpc_handle = need_handle()
   if rpc_handle == nil then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  rpc_handle.request('session.prompt', { sessionId = mirror.open.id, text = text }, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+      if on_result ~= nil then
+        on_result(false)
+      end
+    elseif on_result ~= nil then
+      on_result(true)
+    end
+  end)
+  return true
+end
+
+function init.prompt()
+  if need_handle() == nil then
     return
   end
   if mirror.open == nil then
     ui.show_error('開いているセッションがありません')
     return
   end
-  local session_id = mirror.open.id
   ui.prompt_input(function(text)
     if text == nil or text == '' then
       return
     end
-    rpc_handle.request('session.prompt', { sessionId = session_id, text = text }, function(err)
-      if err ~= nil then
-        ui.show_error(err.message)
-      end
-    end)
+    init.submit(text)
   end)
 end
 
