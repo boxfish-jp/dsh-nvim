@@ -244,6 +244,101 @@ describe('neotree to_nodes', function()
   end)
 end)
 
+describe('neotree icon', function()
+  local function fake_node(node_type, expanded, status)
+    return {
+      type = node_type,
+      extra = status ~= nil and { status = status } or nil,
+      is_expanded = function(_self)
+        return expanded == true
+      end,
+    }
+  end
+  it('閉じたまとまりは閉じたフォルダの印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_dir', false), {})
+    check_eq(icon.text, '\239\129\187 ')
+    check_eq(icon.highlight, 'NeoTreeDirectoryIcon')
+  end)
+  it('開いたまとまりは開いたフォルダの印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_dir', true), {})
+    check_eq(icon.text, '\239\129\188 ')
+    check_eq(icon.highlight, 'NeoTreeDirectoryIcon')
+  end)
+  it('実行中のセッションは黒丸の印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'busy'), {})
+    check_eq(icon.text, '● ')
+    check_eq(icon.highlight, 'DiagnosticOk')
+  end)
+  it('待機中のセッションは白丸の印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'idle'), {})
+    check_eq(icon.text, '○ ')
+    check_eq(icon.highlight, 'NeoTreeFileIcon')
+  end)
+  it('知らない状態は待機の印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'queued'), {})
+    check_eq(icon.text, '○ ')
+    check_eq(icon.highlight, 'NeoTreeFileIcon')
+  end)
+  it('表でないノードでは壊れない', function()
+    local icon = neotree.components.dsh_icon({}, nil, {})
+    check_eq(icon.text, '')
+    check_eq(icon.highlight, 'NeoTreeFileIcon')
+    local other = neotree.components.dsh_icon({}, 'ノード', {})
+    check_eq(other.text, '')
+  end)
+  it('展開状態を持たないまとまりは閉じたフォルダの印を出す', function()
+    local icon = neotree.components.dsh_icon({}, { type = 'dsh_dir' }, {})
+    check_eq(icon.text, '\239\129\187 ')
+    check_eq(icon.highlight, 'NeoTreeDirectoryIcon')
+  end)
+  it('状態の無いセッションは待機の印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, nil), {})
+    check_eq(icon.text, '○ ')
+  end)
+  it('知らない型では壊れない', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_root', false), {})
+    check_eq(icon.text, '')
+  end)
+  it('セッション行の状態を運ぶ', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'busy', cwd = '/home/u/a' },
+    })
+    local row = nodes[1].children[1].children[1]
+    check_true(type(row.extra) == 'table')
+    check_eq(row.extra.status, 'busy')
+    check_eq(row.type, 'dsh_session')
+  end)
+  it('行のrendererに印の部品が入る', function()
+    local renderers = neotree.default_config.renderers
+    check_eq(renderers.dsh_dir[2][1], 'dsh_icon')
+    check_eq(renderers.dsh_session[2][1], 'dsh_icon')
+  end)
+  it('部品表は共通の表を書き換えない', function()
+    local sentinel = { sentinel_part = function() return {} end }
+    local previous_preload = package.preload['neo-tree.sources.common.components']
+    local previous_common = package.loaded['neo-tree.sources.common.components']
+    local previous_loaded = package.loaded['dsh_nvim.neotree']
+    package.preload['neo-tree.sources.common.components'] = function()
+      return sentinel
+    end
+    package.loaded['neo-tree.sources.common.components'] = nil
+    package.loaded['dsh_nvim.neotree'] = nil
+    local ok, err = pcall(function()
+      local fresh = require('dsh_nvim.neotree')
+      check_eq(sentinel.dsh_icon, nil)
+      check_eq(fresh.components.sentinel_part, sentinel.sentinel_part)
+      check_true(type(fresh.components.dsh_icon) == 'function')
+      check_true(fresh.components ~= sentinel)
+    end)
+    package.preload['neo-tree.sources.common.components'] = previous_preload
+    package.loaded['neo-tree.sources.common.components'] = previous_common
+    package.loaded['dsh_nvim.neotree'] = previous_loaded
+    if not ok then
+      error(err, 2)
+    end
+  end)
+end)
+
 describe('neotree navigate', function()
   it('応答前には案内を描かず応答後に列を描く', function()
     local respond = nil

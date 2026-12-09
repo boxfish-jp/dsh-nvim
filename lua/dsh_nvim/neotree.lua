@@ -8,8 +8,8 @@ local neotree = {
 neotree.default_config = {
   renderers = {
     dsh_root = { { 'indent' }, { 'name' } },
-    dsh_dir = { { 'indent' }, { 'name' } },
-    dsh_session = { { 'indent' }, { 'name' } },
+    dsh_dir = { { 'indent' }, { 'dsh_icon' }, { 'name' } },
+    dsh_session = { { 'indent' }, { 'dsh_icon' }, { 'name' } },
     dsh_more = { { 'indent' }, { 'name' } },
     dsh_empty = { { 'indent' }, { 'name' } },
   },
@@ -40,14 +40,43 @@ local function cwd_of(kind, id)
   return id:sub(#prefix + 1)
 end
 
+local FOLDER_CLOSED = '\239\129\187'
+local FOLDER_OPEN = '\239\129\188'
+
+local function dsh_icon(_config, node, _state)
+  if type(node) ~= 'table' then
+    return { text = '', highlight = 'NeoTreeFileIcon' }
+  end
+  if node.type == 'dsh_dir' then
+    local expanded = type(node.is_expanded) == 'function' and node:is_expanded() or false
+    return { text = (expanded and FOLDER_OPEN or FOLDER_CLOSED) .. ' ', highlight = 'NeoTreeDirectoryIcon' }
+  end
+  if node.type == 'dsh_session' then
+    local status = type(node.extra) == 'table' and node.extra.status or nil
+    if status == 'busy' then
+      return { text = '● ', highlight = 'DiagnosticOk' }
+    end
+    return { text = '○ ', highlight = 'NeoTreeFileIcon' }
+  end
+  return { text = '', highlight = 'NeoTreeFileIcon' }
+end
+
 local common_ok, common_components = pcall(require, 'neo-tree.sources.common.components')
-neotree.components = common_ok and common_components or {}
+local components = {}
+if common_ok and type(common_components) == 'table' then
+  for name, component in pairs(common_components) do
+    components[name] = component
+  end
+end
+components.dsh_icon = dsh_icon
+neotree.components = components
 
 local function session_node(entry)
   return {
     id = entry.id or entry.sessionId or '?',
     name = ui.session_label(entry, false),
     type = 'dsh_session',
+    extra = { status = entry.status },
   }
 end
 

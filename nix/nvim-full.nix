@@ -21,6 +21,7 @@ let
       entry
     ];
     luaRcContent = ''
+      vim.g.mapleader = ' '
       require('dsh_nvim').setup({
         node_cmd = '${node}',
         bridge_entry = '${entry}',
@@ -28,6 +29,7 @@ let
       require('neo-tree').setup({
         sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
       })
+      vim.keymap.set('n', '<leader>e', '<cmd>Neotree show source=dsh_sessions<cr>', { desc = 'DSH セッション一覧' })
       if vim.env.DSH_NVIM_TOKEN_URL ~= nil and vim.env.DSH_NVIM_TOKEN_URL ~= "" then
         local token_url = vim.env.DSH_NVIM_TOKEN_URL
         vim.env.DSH_NVIM_TOKEN_URL = nil

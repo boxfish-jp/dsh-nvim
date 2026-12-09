@@ -60,6 +60,8 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 一覧をツリーで見る構成は `nix run .#full` で起動する。
 `nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
+`nix run .#full` では `<leader>e`（space+e）でも開く。
+行頭の印はフォルダ（開閉）とセッションの状態（● 実行中・○ 待機中）を表す。
 ツリーは作業場所ごとにまとまり、作業場所の無い行は (作業場所なし) に入る。
 会話の行は Enter で開き、まとまりの行は Enter か space で畳む。
 まとまりの中は 5 件ずつ表示し、末尾の「… 他 N 件」の行で 5 件増える。
