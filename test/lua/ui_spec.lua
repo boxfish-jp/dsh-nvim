@@ -78,6 +78,33 @@ describe('ui.render', function()
     check_true(lines[2]:sub(1, 4) == 'half')
     check_eq(vim.b[bufnr].dsh_line_kinds, { 'fold_head', 'fold_body' })
   end)
+
+  it('toolの見出しにtitleを出す', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = 'list files', text = 'out' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- [tool list files (done)]', '  out' })
+  end)
+
+  it('titleの無いtoolは名前で出す', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', text = 'out' },
+      { kind = 'tool', id = 'tool:c2', seq = 5, name = 'bash', status = 'done', title = '', text = 'out' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
+      '- [tool bash (done)]',
+      '  out',
+      '- [tool bash (done)]',
+      '  out',
+    })
+  end)
+
+  it('空白だけのtitleは名前で出す', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = '  \t ', text = 'out' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- [tool bash (done)]', '  out' })
+  end)
 end)
 
 describe('ui.fold_expr', function()

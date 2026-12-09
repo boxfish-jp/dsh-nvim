@@ -53,7 +53,11 @@ local function push_thinking(lines, kinds, item)
 end
 
 local function push_tool(lines, kinds, item)
-  push_line(lines, kinds, '- [tool ' .. item.name .. ' (' .. item.status .. ')]', 'fold_head')
+  local name = item.name
+  if type(item.title) == 'string' and item.title:find('%S') ~= nil then
+    name = item.title
+  end
+  push_line(lines, kinds, '- [tool ' .. name .. ' (' .. item.status .. ')]', 'fold_head')
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then

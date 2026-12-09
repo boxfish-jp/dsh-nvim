@@ -305,6 +305,11 @@ describe('is_transcript_item', () => {
     assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm', streaming: 'yes' }), false);
   });
 
+  it('toolのtitleは文字列なら通し非文字列を落とす', () => {
+    assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', title: 'lsする' }), true);
+    assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', title: 42 }), false);
+  });
+
   it('kind不正を落とす', () => {
     assert.equal(is_transcript_item({ kind: 'image', id: 'x1', seq: 1, text: 't' }), false);
   });

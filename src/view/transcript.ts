@@ -13,9 +13,11 @@ import type {
   FileAttachmentRef,
   ImageAttachmentRef,
 } from '@deepseek-ai/dsh-attachment';
-import type {
-  ItemsChange,
-  TranscriptItem,
+import {
+  is_record,
+  type ItemsChange,
+  type TranscriptItem,
+  type TranscriptToolItem,
 } from '../wire/protocol.ts';
 
 const image_label = (ref: ImageAttachmentRef): string => {
@@ -57,6 +59,20 @@ type LiveReasoningBlock = {
 
 const error_text = (reason: string | undefined): string =>
   reason === undefined || reason === '' ? '' : `Error: ${reason}`;
+
+const tool_title_of = (args: string): string | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+  if (!is_record(parsed)) return undefined;
+  const description = parsed['description'];
+  if (typeof description !== 'string') return undefined;
+  const title = description.replace(/[\u0000-\u001F\u007F]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  return title === '' ? undefined : title;
+};
 
 type ToolIndex = Map<string, number>;
 
@@ -237,6 +253,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         const at = tools.get(call_id);
         if (at === undefined) {
           tools.set(call_id, items.length);
+          const title = tool_title_of(event.data.arguments);
           items.push({
             kind: 'tool',
             id: `tool:${call_id}`,
@@ -244,11 +261,22 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
             name: event.data.name,
             status: 'running',
             text: event.data.arguments,
+            ...(title === undefined ? {} : { title }),
           });
         } else {
           const row = items[at];
           if (row !== undefined && row.kind === 'tool' && row.status === 'running') {
-            items[at] = { ...row, name: event.data.name, text: event.data.arguments };
+            const title = tool_title_of(event.data.arguments);
+            const updated: TranscriptToolItem = {
+              kind: 'tool',
+              id: row.id,
+              seq: row.seq,
+              name: event.data.name,
+              status: row.status,
+              text: event.data.arguments,
+              ...(title === undefined ? {} : { title }),
+            };
+            items[at] = updated;
           }
         }
         break;
@@ -336,6 +364,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       });
     }
     for (const [call_id, tool] of attempt.tools) {
+      const title = tool_title_of(tool.args);
       live_rows.push({
         kind: 'tool',
         id: `live:${attempt_id}:${call_id}`,
@@ -343,6 +372,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         name: tool.name,
         status: 'running',
         text: tool.args,
+        ...(title === undefined ? {} : { title }),
       });
     }
   }

@@ -326,6 +326,125 @@ describe('project_entriesのtool行', () => {
     ]);
   });
 
+  it('descriptionをtitleにして結果の後も保持する', () => {
+    const args = '{"description":"list files","cmd":"ls"}';
+    const called = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    assert.deepEqual(called, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'list files' },
+    ]);
+    const done = project_entries([
+      durable(tool_call_event(4, 'c1', 'bash', args)),
+      durable(tool_result_event(5, 'c1', 'a.txt')),
+    ]);
+    assert.deepEqual(done, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt', title: 'list files' },
+    ]);
+  });
+
+  it('descriptionの空白を畳んでtitleにする', () => {
+    const args = '{"description":"  run   ls\\n -la\\t "}';
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls -la' },
+    ]);
+  });
+
+  it('descriptionの制御文字を空白にしてtitleにする', () => {
+    const args = '{"description":"run\\u0007ls\\u001b[31m\\u007f done"}';
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls [31m done' },
+    ]);
+    const control_only = '{"description":"\\u0000\\u0007"}';
+    const control_items = project_entries([durable(tool_call_event(4, 'c1', 'bash', control_only))]);
+    assert.deepEqual(control_items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: control_only },
+    ]);
+  });
+
+  it('壊れたJSONの引数にはtitleを付けない', () => {
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{broken'))]);
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{broken' },
+    ]);
+  });
+
+  it('argumentsがrecordでない場合はtitleを付けない', () => {
+    for (const args of ['["description"]', '"text"', 'null']) {
+      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+      assert.deepEqual(items, [
+        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
+      ]);
+    }
+  });
+
+  it('descriptionが文字列でない場合はtitleを付けない', () => {
+    for (const value of ['42', 'null', '{}', '[]', 'true']) {
+      const args = `{"description":${value}}`;
+      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+      assert.deepEqual(items, [
+        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
+      ]);
+    }
+  });
+
+  it('空白だけのdescriptionにはtitleを付けない', () => {
+    const args = '{"description":"  \\n "}';
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
+    ]);
+  });
+
+  it('tool/callの更新でtitleを付け外しする', () => {
+    const with_title = project_entries([
+      durable(tool_call_event(4, 'c1', 'bash', '{}')),
+      durable(tool_call_event(5, 'c1', 'bash', '{"description":"now"}')),
+    ]);
+    assert.deepEqual(with_title, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{"description":"now"}', title: 'now' },
+    ]);
+    const without_title = project_entries([
+      durable(tool_call_event(4, 'c1', 'bash', '{"description":"first"}')),
+      durable(tool_call_event(5, 'c1', 'bash', '{}')),
+    ]);
+    assert.deepEqual(without_title, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{}' },
+    ]);
+  });
+
+  it('壊れた断片の引数にはtitleを付けず揃えば付ける', () => {
+    const partial = project_entries([
+      live_chunk(2.5, 'a1', {
+        type: 'tool-call-delta',
+        index: 0,
+        id: ToolCallId('c1'),
+        name: 'bash',
+        argumentsDelta: '{"desc',
+      }),
+    ]);
+    assert.deepEqual(partial, [
+      { kind: 'tool', id: 'live:a1:c1', seq: 2.5, name: 'bash', status: 'running', text: '{"desc' },
+    ]);
+    const completed = project_entries([
+      live_chunk(2.5, 'a1', {
+        type: 'tool-call-delta',
+        index: 0,
+        id: ToolCallId('c1'),
+        name: 'bash',
+        argumentsDelta: '{"desc',
+      }),
+      live_chunk(2.6, 'a1', {
+        type: 'block-end',
+        index: 0,
+        block: tool_call_block('c1', 'bash', '{"description":"do it"}'),
+      }),
+    ]);
+    assert.deepEqual(completed, [
+      { kind: 'tool', id: 'live:a1:c1', seq: 2.6, name: 'bash', status: 'running', text: '{"description":"do it"}', title: 'do it' },
+    ]);
+  });
+
   it('置換された結果を縮約通知にする', () => {
     const items = project_entries([durable(tool_result_event(5, 'c1', 'out', false, [5, 5]))]);
     assert.deepEqual(item_kinds(items), ['notice']);
