@@ -33,6 +33,7 @@ local function refresh_current()
     vim.api.nvim_set_current_buf(bufnr)
   end
   ui.render(bufnr, mirror.open.items)
+  ui.apply_folds(vim.api.nvim_get_current_win())
 end
 
 local function on_notification(method, params)
@@ -47,6 +48,9 @@ local function on_notification(method, params)
     if ok and mirror.open ~= nil and params.sessionId == mirror.open.id then
       local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
       ui.render(bufnr, mirror.open.items)
+      for _, winid in ipairs(vim.fn.win_findbuf(bufnr)) do
+        ui.apply_folds(winid)
+      end
     end
   elseif method == 'session.state' then
     if type(params.sessionId) ~= 'string' or type(params.status) ~= 'string' then

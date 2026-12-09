@@ -197,6 +197,14 @@ export type TranscriptAssistantItem = {
   readonly streaming: boolean;
 };
 
+export type TranscriptThinkingItem = {
+  readonly kind: 'thinking';
+  readonly id: string;
+  readonly seq: number;
+  readonly text: string;
+  readonly streaming: boolean;
+};
+
 export type TranscriptToolItem = {
   readonly kind: 'tool';
   readonly id: string;
@@ -217,6 +225,7 @@ export type TranscriptNoticeItem = {
 export type TranscriptItem =
   | TranscriptUserItem
   | TranscriptAssistantItem
+  | TranscriptThinkingItem
   | TranscriptToolItem
   | TranscriptNoticeItem;
 
@@ -430,6 +439,8 @@ export const is_transcript_item = (value: unknown): value is TranscriptItem => {
     case 'user':
       return true;
     case 'assistant':
+      return typeof value['streaming'] === 'boolean';
+    case 'thinking':
       return typeof value['streaming'] === 'boolean';
     case 'tool':
       return (

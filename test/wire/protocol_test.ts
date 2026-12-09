@@ -292,11 +292,17 @@ describe('make_error_response', () => {
 });
 
 describe('is_transcript_item', () => {
-  it('4種のitemを通す', () => {
+  it('5種のitemを通す', () => {
     assert.equal(is_transcript_item({ kind: 'user', id: 'u1', seq: 2, text: 'hi' }), true);
     assert.equal(is_transcript_item({ kind: 'assistant', id: 'a1', seq: 3, text: 'yo', streaming: false }), true);
     assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok' }), true);
     assert.equal(is_transcript_item({ kind: 'notice', id: 'n1', seq: 5, level: 'warn', text: 'careful' }), true);
+    assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm', streaming: true }), true);
+  });
+
+  it('thinkingのstreaming不正を落とす', () => {
+    assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm' }), false);
+    assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm', streaming: 'yes' }), false);
   });
 
   it('kind不正を落とす', () => {

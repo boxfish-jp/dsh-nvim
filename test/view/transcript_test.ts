@@ -89,11 +89,13 @@ describe('project_entriesのassistant行', () => {
     ]);
   });
 
-  it('推論だけの応答を落とす', () => {
+  it('推論だけの応答をthinking行にする', () => {
     const items = project_entries([
       durable(assistant_event(3, [{ type: 'reasoning', text: 'hmm' }])),
     ]);
-    assert.deepEqual(items, []);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'hmm', streaming: false },
+    ]);
   });
 
   it('本文のない応答を落とす', () => {
@@ -104,6 +106,157 @@ describe('project_entriesのassistant行', () => {
   it('置換された応答を縮約通知にする', () => {
     const items = project_entries([durable(assistant_event(3, [text_block('hello')], [3, 3]))]);
     assert.deepEqual(item_kinds(items), ['notice']);
+  });
+});
+
+describe('project_entriesのthinking行', () => {
+  it('推論は本文より前にまとめる', () => {
+    const items = project_entries([
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: 'why' },
+        text_block('done'),
+      ])),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'why', streaming: false },
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'done', streaming: false },
+    ]);
+  });
+
+  it('複数の推論ブロックを本文より前にまとめる', () => {
+    const items = project_entries([
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: 'first' },
+        { type: 'reasoning', text: ' \n ' },
+        text_block('mid'),
+        { type: 'reasoning', text: 'second' },
+      ])),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'first', streaming: false },
+      { kind: 'thinking', id: 'e3:thinking:2', seq: 3, text: 'second', streaming: false },
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'mid', streaming: false },
+    ]);
+  });
+
+  it('空白だけの推論を落とす', () => {
+    const items = project_entries([
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: '  \n ' },
+        { type: 'reasoning', text: '' },
+        text_block('done'),
+      ])),
+    ]);
+    assert.deepEqual(item_kinds(items), ['assistant']);
+  });
+
+  it('reasoning-deltaをstreamingなthinking行にする', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'part ' }),
+      live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'whole' }),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'part whole', streaming: true },
+    ]);
+  });
+
+  it('空白だけのreasoning-deltaを落とす', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: '  \n ' }),
+    ]);
+    assert.deepEqual(items, []);
+  });
+
+  it('block-endのreasoningでliveなthinking行を確定する', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'part ' }),
+      live_chunk(2.6, 'a1', {
+        type: 'block-end',
+        index: 0,
+        block: { type: 'reasoning', text: 'final' },
+      }),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'final', streaming: true },
+    ]);
+  });
+
+  it('block-endで閉じたindexへの追随と二重のblock-endを無視する', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', {
+        type: 'block-end',
+        index: 0,
+        block: { type: 'reasoning', text: 'locked' },
+      }),
+      live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'straggler' }),
+      live_chunk(2.7, 'a1', {
+        type: 'block-end',
+        index: 0,
+        block: { type: 'reasoning', text: 'second' },
+      }),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'locked', streaming: true },
+    ]);
+  });
+
+  it('複数のreasoningブロックを初出順に保持する', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 1, text: 'B' }),
+      live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'A' }),
+      live_chunk(2.7, 'a1', {
+        type: 'block-end',
+        index: 1,
+        block: { type: 'reasoning', text: 'Bfinal' },
+      }),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'Bfinal\n\nA', streaming: true },
+    ]);
+  });
+
+  it('確定した推論がある場合はliveなthinking行を出さない', () => {
+    const before = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'thinking' }),
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: 'thinking done' },
+        text_block('answer'),
+      ])),
+    ]);
+    assert.deepEqual(
+      before.map((item) => item.id),
+      ['e3:thinking:0', 'e3'],
+    );
+    const after = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: 'thinking done' },
+        text_block('answer'),
+      ])),
+    ]);
+    assert.deepEqual(item_kinds(after), ['thinking', 'assistant']);
+    assert.deepEqual(diff_items(before, after), { kind: 'append', items: [] });
+  });
+
+  it('別stepの確定した推論はliveなthinking行を消さない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [
+        { type: 'reasoning', text: 'done thinking' },
+        text_block('answer'),
+      ], undefined, 0, 0)),
+      live_chunk(4.5, 'a2', { type: 'reasoning-delta', index: 0, text: 'still thinking' }, 0, 1),
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ['e3:thinking:0', 'e3', 'live-thinking:a2'],
+    );
   });
 });
 
@@ -247,13 +400,14 @@ describe('project_entriesのlive行', () => {
     ]);
   });
 
-  it('推論は文に混ぜない', () => {
+  it('推論をthinking行に分ける', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'think ' }),
       live_chunk(2.6, 'a1', { type: 'text-delta', index: 1, text: 'answer' }),
     ]);
     assert.deepEqual(items, [
+      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'think ', streaming: true },
       {
         kind: 'assistant',
         id: 'live:a1',
@@ -262,6 +416,18 @@ describe('project_entriesのlive行', () => {
         streaming: true,
       },
     ]);
+  });
+
+  it('本文が先に届いた場合はassistant行を先にする', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'text-delta', index: 1, text: 'answer' }),
+      live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'think' }),
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ['live:a1', 'live-thinking:a1'],
+    );
   });
 
   it('tool呼び出しを実行中カードにする', () => {
@@ -456,6 +622,22 @@ describe('公式投影との対応', () => {
     assert.deepEqual(item_kinds(items), ['user', 'notice']);
     const markdown = formatSessionMarkdown(log);
     assert.ok(!markdown.includes('turn interrupted'));
+  });
+
+  it('推論は公式Markdownに出ない', () => {
+    const log: SessionEvent[] = [
+      turn_start(1, 0),
+      user_event(2, 'hi'),
+      assistant_event(3, [
+        { type: 'reasoning', text: 'secret think' },
+        text_block('visible answer'),
+      ]),
+    ];
+    const items = project_entries(log.map(durable));
+    assert.deepEqual(item_kinds(items), ['user', 'thinking', 'assistant']);
+    const markdown = formatSessionMarkdown(log);
+    assert.ok(markdown.includes('visible answer'));
+    assert.ok(!markdown.includes('secret think'));
   });
 
   it('置換は縮約通知になり本文はMarkdownに出ない', () => {

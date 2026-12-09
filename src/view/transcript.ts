@@ -50,6 +50,11 @@ const text_of_blocks = (blocks: readonly ContentBlock[]): string => {
   return parts.join('\n\n');
 };
 
+type LiveReasoningBlock = {
+  text: string;
+  closed: string | undefined;
+};
+
 const error_text = (reason: string | undefined): string =>
   reason === undefined || reason === '' ? '' : `Error: ${reason}`;
 
@@ -63,8 +68,24 @@ type LiveTool = {
 
 type LiveAttempt = {
   seq: number;
+  turn: number;
+  step: number;
   text: string;
+  reasoning: Map<number, LiveReasoningBlock>;
+  reasoningOrder: number[];
+  reasoningSeq: number | undefined;
   tools: Map<string, LiveTool>;
+};
+
+const live_reasoning_text = (attempt: LiveAttempt): string => {
+  const parts: string[] = [];
+  for (const index of attempt.reasoningOrder) {
+    const block = attempt.reasoning.get(index);
+    if (block === undefined) continue;
+    const text = block.closed ?? block.text;
+    if (text.trim() !== '') parts.push(text);
+  }
+  return parts.join('\n\n');
 };
 
 const fold_live_chunk = (
@@ -75,7 +96,16 @@ const fold_live_chunk = (
   const id = String(event.data.attemptId);
   let attempt = live.get(id);
   if (attempt === undefined) {
-    attempt = { seq: event.seq, text: '', tools: new Map() };
+    attempt = {
+      seq: event.seq,
+      turn: event.data.turn,
+      step: event.data.step,
+      text: '',
+      reasoning: new Map(),
+      reasoningOrder: [],
+      reasoningSeq: undefined,
+      tools: new Map(),
+    };
     live.set(id, attempt);
     order.push(id);
   }
@@ -84,8 +114,18 @@ const fold_live_chunk = (
     case 'text-delta':
       attempt.text += chunk.text;
       break;
-    case 'reasoning-delta':
+    case 'reasoning-delta': {
+      const existing = attempt.reasoning.get(chunk.index);
+      if (existing !== undefined && existing.closed !== undefined) break;
+      const block = existing ?? { text: '', closed: undefined };
+      if (existing === undefined) {
+        attempt.reasoning.set(chunk.index, block);
+        attempt.reasoningOrder.push(chunk.index);
+      }
+      block.text += chunk.text;
+      attempt.reasoningSeq = attempt.reasoningSeq ?? event.seq;
       break;
+    }
     case 'tool-call-delta': {
       const key = String(chunk.id);
       const tool = attempt.tools.get(key) ?? { name: '', args: '', seq: event.seq };
@@ -101,6 +141,15 @@ const fold_live_chunk = (
           args: chunk.block.arguments,
           seq: event.seq,
         });
+      } else if (chunk.block.type === 'reasoning') {
+        let block = attempt.reasoning.get(chunk.index);
+        if (block === undefined) {
+          block = { text: '', closed: undefined };
+          attempt.reasoning.set(chunk.index, block);
+          attempt.reasoningOrder.push(chunk.index);
+        }
+        if (block.closed === undefined) block.closed = chunk.block.text;
+        attempt.reasoningSeq = attempt.reasoningSeq ?? event.seq;
       }
       break;
     default:
@@ -119,6 +168,7 @@ const notice_item = (seq: number, level: 'info' | 'warn' | 'error', text: string
 export const project_entries = (entries: readonly SessionEventLikeEntry[]): TranscriptItem[] => {
   const items: TranscriptItem[] = [];
   const tools: ToolIndex = new Map();
+  const durable_thinking_steps = new Set<string>();
   const live = new Map<string, LiveAttempt>();
   const live_order: string[] = [];
   for (const entry of entries) {
@@ -151,14 +201,35 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         const message = deriveEventMessage(event);
         if (message === null || message.role !== 'assistant') break;
         const text = text_of_blocks(message.content);
-        if (text.trim() === '') break;
-        items.push({
-          kind: 'assistant',
-          id: `e${String(event.seq)}`,
-          seq: event.seq,
-          text,
-          streaming: false,
-        });
+        const thinks: TranscriptItem[] = [];
+        let reasoning_ordinal = 0;
+        for (const block of message.content) {
+          if (block.type !== 'reasoning') continue;
+          const ordinal = reasoning_ordinal;
+          reasoning_ordinal += 1;
+          if (block.text.trim() === '') continue;
+          thinks.push({
+            kind: 'thinking',
+            id: `e${String(event.seq)}:thinking:${String(ordinal)}`,
+            seq: event.seq,
+            text: block.text,
+            streaming: false,
+          });
+        }
+        if (text.trim() === '' && thinks.length === 0) break;
+        if (thinks.length > 0) {
+          durable_thinking_steps.add(`${String(event.data.turn)}:${String(event.data.step)}`);
+          items.push(...thinks);
+        }
+        if (text.trim() !== '') {
+          items.push({
+            kind: 'assistant',
+            id: `e${String(event.seq)}`,
+            seq: event.seq,
+            text,
+            streaming: false,
+          });
+        }
         break;
       }
       case 'tool/call': {
@@ -244,6 +315,17 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
   for (const attempt_id of live_order) {
     const attempt = live.get(attempt_id);
     if (attempt === undefined) continue;
+    const reasoning_text = live_reasoning_text(attempt);
+    const step_key = `${String(attempt.turn)}:${String(attempt.step)}`;
+    if (reasoning_text !== '' && !durable_thinking_steps.has(step_key)) {
+      live_rows.push({
+        kind: 'thinking',
+        id: `live-thinking:${attempt_id}`,
+        seq: attempt.reasoningSeq ?? attempt.seq,
+        text: reasoning_text,
+        streaming: true,
+      });
+    }
     if (attempt.text !== '') {
       live_rows.push({
         kind: 'assistant',
@@ -264,6 +346,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       });
     }
   }
+  live_rows.sort((left, right) => left.seq - right.seq);
   const merged: TranscriptItem[] = [];
   let live_at = 0;
   for (const item of items) {

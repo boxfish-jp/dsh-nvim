@@ -460,6 +460,69 @@ describe('init flow', function()
       check_eq(fresh.status(), 'dsh:idle')
     end)
   end)
+
+  local function connect_and_open_s1()
+    local fresh = fresh_init()
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if method == 'session.open' then
+              callback(nil, {
+                sessionId = 's1',
+                state = { status = 'idle', hasMore = false },
+                items = { { kind = 'user', id = 'e2', seq = 2, text = 'hello' } },
+                revision = 1,
+              })
+            end
+          end,
+          close = function()
+          end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    fresh.open('s1')
+    return fresh
+  end
+
+  it('通知で表示中の窓へ折りたたみ設定を当てる', function()
+    with_stubs({}, nil, function()
+      connect_and_open_s1()
+      local bufnr = vim.api.nvim_get_current_buf()
+      local winid = vim.api.nvim_get_current_win()
+      vim.api.nvim_set_option_value('foldmethod', 'manual', { win = winid })
+      vim.api.nvim_set_option_value('foldexpr', '', { win = winid })
+      bridge_options.on_notification('session.items', {
+        sessionId = 's1',
+        revision = 2,
+        change = { kind = 'append', items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } } },
+      })
+      check_eq(vim.api.nvim_get_option_value('foldmethod', { win = winid }), 'expr')
+      check_true(vim.api.nvim_get_option_value('foldexpr', { win = winid }):find('dsh_nvim_fold_expr', 1, true) ~= nil)
+      check_eq(vim.api.nvim_get_option_value('foldlevel', { win = winid }), 0)
+      check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '> hello', 'world' })
+    end)
+  end)
+
+  it('表示されていないセッションへの通知でも例外を出さない', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_and_open_s1()
+      local bufnr = vim.api.nvim_get_current_buf()
+      local scratch = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_set_current_buf(scratch)
+      local ok = pcall(bridge_options.on_notification, 'session.items', {
+        sessionId = 's1',
+        revision = 2,
+        change = { kind = 'append', items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } } },
+      })
+      check_true(ok)
+      check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '> hello', 'world' })
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+
   it('承認を聞いて答える', function()
     with_stubs({ 1 }, nil, function()
       local sent = {}

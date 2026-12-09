@@ -1,5 +1,7 @@
 local ui = {}
 
+local kinds_cache = {}
+
 ui.tool_text_lines = 30
 
 local function split_text(text)
@@ -10,18 +12,23 @@ local function split_text(text)
   return lines
 end
 
-local function push_user(lines, item)
+local function push_line(lines, kinds, text, kind)
+  lines[#lines + 1] = text
+  kinds[#kinds + 1] = kind
+end
+
+local function push_user(lines, kinds, item)
   local body = split_text(item.text)
   if #body == 0 then
-    lines[#lines + 1] = '>'
+    push_line(lines, kinds, '>', 'other')
     return
   end
   for _, line in ipairs(body) do
-    lines[#lines + 1] = '> ' .. line
+    push_line(lines, kinds, '> ' .. line, 'other')
   end
 end
 
-local function push_assistant(lines, item)
+local function push_assistant(lines, kinds, item)
   local body = split_text(item.text)
   if #body == 0 then
     body = { '' }
@@ -30,12 +37,23 @@ local function push_assistant(lines, item)
     body[#body] = body[#body] .. ' …'
   end
   for _, line in ipairs(body) do
-    lines[#lines + 1] = line
+    push_line(lines, kinds, line, 'other')
   end
 end
 
-local function push_tool(lines, item)
-  lines[#lines + 1] = '- [tool ' .. item.name .. ' (' .. item.status .. ')]'
+local function push_thinking(lines, kinds, item)
+  push_line(lines, kinds, item.streaming and 'thinking …' or 'thinking', 'fold_head')
+  local body = split_text(item.text)
+  if item.streaming then
+    body[#body] = body[#body] .. ' …'
+  end
+  for _, line in ipairs(body) do
+    push_line(lines, kinds, line, 'fold_body')
+  end
+end
+
+local function push_tool(lines, kinds, item)
+  push_line(lines, kinds, '- [tool ' .. item.name .. ' (' .. item.status .. ')]', 'fold_head')
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then
@@ -46,35 +64,71 @@ local function push_tool(lines, item)
     shown[#shown + 1] = '… (+' .. (#body - ui.tool_text_lines) .. ' lines)'
   end
   for _, line in ipairs(shown) do
-    lines[#lines + 1] = '  ' .. line
+    push_line(lines, kinds, '  ' .. line, 'fold_body')
   end
 end
 
-local function push_notice(lines, item)
+local function push_notice(lines, kinds, item)
   for _, line in ipairs(split_text(item.text)) do
-    lines[#lines + 1] = '! [' .. item.level .. '] ' .. line
+    push_line(lines, kinds, '! [' .. item.level .. '] ' .. line, 'other')
   end
 end
 
 local pushers = {
   user = push_user,
   assistant = push_assistant,
+  thinking = push_thinking,
   tool = push_tool,
   notice = push_notice,
 }
 
 function ui.render(bufnr, items)
   local lines = {}
+  local kinds = {}
   local idmap = {}
   for _, item in ipairs(items) do
     local push = pushers[item.kind]
     if push ~= nil then
       idmap[item.id] = #lines + 1
-      push(lines, item)
+      push(lines, kinds, item)
     end
   end
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  vim.b[bufnr].dsh_line_kinds = kinds
+  kinds_cache[bufnr] = kinds
   return idmap
+end
+
+function ui.fold_expr(lnum)
+  local bufnr = vim.api.nvim_get_current_buf()
+  local kinds = kinds_cache[bufnr] or vim.b[bufnr].dsh_line_kinds
+  if type(kinds) ~= 'table' then
+    return '0'
+  end
+  local kind = kinds[lnum]
+  if kind == 'fold_head' then
+    return '>1'
+  end
+  if kind == 'fold_body' then
+    return '1'
+  end
+  return '0'
+end
+
+_G.dsh_nvim_fold_expr = ui.fold_expr
+
+local FOLDEXPR = 'v:lua.dsh_nvim_fold_expr(v:lnum)'
+
+function ui.apply_folds(winid)
+  if type(winid) ~= 'number' or not vim.api.nvim_win_is_valid(winid) then
+    return
+  end
+  if vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR then
+    return
+  end
+  vim.api.nvim_set_option_value('foldmethod', 'expr', { win = winid })
+  vim.api.nvim_set_option_value('foldexpr', FOLDEXPR, { win = winid })
+  vim.api.nvim_set_option_value('foldlevel', 0, { win = winid })
 end
 
 function ui.ensure_buffer(buffers, session_id)
@@ -92,6 +146,10 @@ function ui.ensure_buffer(buffers, session_id)
 end
 
 function ui.forget_buffer(buffers, session_id)
+  local bufnr = buffers[session_id]
+  if bufnr ~= nil then
+    kinds_cache[bufnr] = nil
+  end
   buffers[session_id] = nil
 end
 

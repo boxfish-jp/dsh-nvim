@@ -15,6 +15,8 @@ export const live_chunk = (
   seq: number,
   attempt: string,
   chunk: StreamChunk,
+  turn = 0,
+  step = 0,
 ): SessionEventLikeEntry => ({
   type: 'transient',
   event: {
@@ -23,8 +25,8 @@ export const live_chunk = (
     time: seq,
     data: {
       attemptId: LlmAttemptId(attempt),
-      turn: 0,
-      step: 0,
+      turn,
+      step,
       chunk,
     },
   } satisfies AssistantLiveChunkEvent,
@@ -65,13 +67,15 @@ export const assistant_event = (
   seq: number,
   blocks: readonly ContentBlock[],
   replace?: readonly [number, number],
+  turn = 0,
+  step = 0,
 ): SessionEvent => ({
   type: 'assistant/message',
   seq: seq_of(seq),
   time: seq,
   data: {
-    turn: 0,
-    step: 0,
+    turn,
+    step,
     message: {
       role: 'assistant',
       id: MessageId(`m${String(seq)}`),
