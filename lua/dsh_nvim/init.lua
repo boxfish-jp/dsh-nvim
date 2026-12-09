@@ -177,6 +177,25 @@ function init.connect(url)
   end)
 end
 
+local function mark_busy_ancestors()
+  for _, session_id in ipairs(mirror.order) do
+    local session = mirror.sessions[session_id]
+    if session ~= nil and session.origin == 'subagent' and session.status == 'busy' then
+      local seen = {}
+      local parent_id = session.parentId
+      while type(parent_id) == 'string' and parent_id ~= '' and not seen[parent_id] do
+        seen[parent_id] = true
+        local parent = mirror.sessions[parent_id]
+        if parent == nil then
+          break
+        end
+        parent.status = 'busy'
+        parent_id = parent.parentId
+      end
+    end
+  end
+end
+
 function init.sessions(callback)
   local rpc_handle = need_handle()
   if rpc_handle == nil then
@@ -189,6 +208,7 @@ function init.sessions(callback)
       return
     end
     state.set_sessions(mirror, result.sessions or {})
+    mark_busy_ancestors()
     local entries = {}
     for _, session_id in ipairs(mirror.order) do
       entries[#entries + 1] = mirror.sessions[session_id]
@@ -203,7 +223,13 @@ function init.list()
     if err ~= nil then
       return
     end
-    ui.show_sessions(entries, function(choice)
+    local visible = {}
+    for _, entry in ipairs(entries) do
+      if entry.origin ~= 'subagent' then
+        visible[#visible + 1] = entry
+      end
+    end
+    ui.show_sessions(visible, function(choice)
       if choice ~= nil then
         init.open(choice.id)
       end

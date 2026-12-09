@@ -115,6 +115,23 @@ describe('neotree to_nodes', function()
     check_eq(dirs[1].name, '(作業場所なし)')
     check_eq(#dirs[1].children, 1)
   end)
+  it('subagent行をツリーに出さない', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'busy', cwd = '/home/u/a' },
+      { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1', cwd = '/home/u/a' },
+    })
+    local dirs = nodes[1].children
+    check_eq(#dirs, 1)
+    check_eq(#dirs[1].children, 1)
+    check_eq(dirs[1].children[1].id, 's1')
+  end)
+  it('全行がsubagentなら空表示にする', function()
+    local nodes = neotree.to_nodes({
+      { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1', cwd = '/home/u/a' },
+    })
+    check_eq(#nodes[1].children, 1)
+    check_eq(nodes[1].children[1].type, 'dsh_empty')
+  end)
   it('末尾の区切りを無視して同じ場所にまとめる', function()
     local nodes = neotree.to_nodes({
       { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a' },

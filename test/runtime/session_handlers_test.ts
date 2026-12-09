@@ -134,15 +134,17 @@ describe('sessions.list', () => {
     assert.deepEqual(result, { sessions: [{ id: 's9', title: 's9', status: 'idle' }], phase: 'ready' });
   });
 
-  it('subagent行を落とす', async () => {
+  it('subagent行も親子情報付きで返す', async () => {
     const { handlers } = create_session_handlers(sessions_with({
       list: {
         getSnapshot: () => ({
-          ids: ['s1', 's2', 's3'],
+          ids: ['s1', 's2', 's3', 's4', 's5'],
           byId: {
             s1: { displayTitle: 'first', running: false },
-            s2: { displayTitle: 'worker', running: true, origin: 'subagent' },
+            s2: { displayTitle: 'worker', running: true, origin: 'subagent', parentId: 's1' },
             s3: { displayTitle: 'third', running: false, parentId: 's1' },
+            s4: { displayTitle: 'fourth', running: false, origin: 'team', parentId: '' },
+            s5: { displayTitle: 'fifth', running: false, parentId: 123 },
           },
           phase: 'ready',
           projectionsBySession: {},
@@ -153,7 +155,10 @@ describe('sessions.list', () => {
     assert.deepEqual(result, {
       sessions: [
         { id: 's1', title: 'first', status: 'idle' },
-        { id: 's3', title: 'third', status: 'idle' },
+        { id: 's2', title: 'worker', status: 'busy', parentId: 's1', origin: 'subagent' },
+        { id: 's3', title: 'third', status: 'idle', parentId: 's1' },
+        { id: 's4', title: 'fourth', status: 'idle' },
+        { id: 's5', title: 'fifth', status: 'idle' },
       ],
       phase: 'ready',
     });

@@ -39,6 +39,7 @@ export type SessionListRow = {  readonly displayTitle?: unknown;
   readonly running?: unknown;
   readonly origin?: unknown;
   readonly cwd?: unknown;
+  readonly parentId?: unknown;
 };
 
 export type SessionListView = {
@@ -124,6 +125,8 @@ const summary_view = (id: string, row: SessionListRow | undefined): SessionSumma
   title: typeof row?.displayTitle === 'string' ? row.displayTitle : id,
   status: row?.running === true ? 'busy' : 'idle',
   ...(typeof row?.cwd === 'string' && row.cwd !== '' ? { cwd: row.cwd } : {}),
+  ...(typeof row?.parentId === 'string' && row.parentId !== '' ? { parentId: row.parentId } : {}),
+  ...(row?.origin === 'subagent' ? { origin: 'subagent' as const } : {}),
 });
 
 const queue_action_of = (action: SessionUpdateQueueAction, text: string | undefined): QueueAction | undefined => {
@@ -157,9 +160,7 @@ export const create_session_handlers = (
     'sessions.list': async (id) => {
       const snapshot = sessions.list.getSnapshot();
       return make_response(id, {
-        sessions: snapshot.ids
-          .filter((session_id) => snapshot.byId[session_id]?.origin !== 'subagent')
-          .map((session_id) => summary_view(session_id, snapshot.byId[session_id])),
+        sessions: snapshot.ids.map((session_id) => summary_view(session_id, snapshot.byId[session_id])),
         phase: snapshot.phase,
       });
     },

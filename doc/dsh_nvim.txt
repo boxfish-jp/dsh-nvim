@@ -50,8 +50,10 @@
 文字列を返す。winbar や statusline に組み込める。
 一覧の材料だけ要る表示（neo-tree 等）は
 `require('dsh_nvim').sessions(function(entries) ... end)` を叩く。
-entries は `{id,title,status,cwd}` の行の配列。失敗時は表示したうえで
-entries に nil、第二引数に理由を渡す。
+entries は `{id,title,status,cwd,parentId,origin}` の行の配列で、
+subagent の行も含む全行が返る。status は subagent が実行中の祖先セッションが
+busy になった状態で返る。subagent を表示から外す絞り込みは消費側で行う。
+失敗時は表示したうえで entries に nil、第二引数に理由を渡す。
 
 nix で使う場合は `nix run` で起動する。node と橋の場所は
 環境変数でも組み込むため、VIMINIT を上書きしても

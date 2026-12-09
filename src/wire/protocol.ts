@@ -113,6 +113,8 @@ export type SessionSummaryView = {
   readonly title: string;
   readonly status: SessionStatus;
   readonly cwd?: string;
+  readonly parentId?: string;
+  readonly origin?: 'subagent';
 };
 
 export type SessionsListResult = {

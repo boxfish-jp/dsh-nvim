@@ -137,21 +137,23 @@ local function to_nodes(entries, empty_name, limits)
   local by_cwd = {}
   local dirs = {}
   for _, entry in ipairs(entries) do
-    local cwd = cwd_key(entry)
-    local dir = by_cwd[cwd]
-    if dir == nil then
-      dir = {
-        id = node_id('dir', cwd),
-        cwd = cwd,
-        name = cwd ~= '' and cwd or '(作業場所なし)',
-        type = 'dsh_dir',
-        loaded = true,
-        children = {},
-      }
-      by_cwd[cwd] = dir
-      dirs[#dirs + 1] = dir
+    if entry.origin ~= 'subagent' then
+      local cwd = cwd_key(entry)
+      local dir = by_cwd[cwd]
+      if dir == nil then
+        dir = {
+          id = node_id('dir', cwd),
+          cwd = cwd,
+          name = cwd ~= '' and cwd or '(作業場所なし)',
+          type = 'dsh_dir',
+          loaded = true,
+          children = {},
+        }
+        by_cwd[cwd] = dir
+        dirs[#dirs + 1] = dir
+      end
+      dir.children[#dir.children + 1] = session_node(entry)
     end
-    dir.children[#dir.children + 1] = session_node(entry)
   end
   for _, dir in ipairs(dirs) do
     local limit = dir_limit(limits, dir.cwd)

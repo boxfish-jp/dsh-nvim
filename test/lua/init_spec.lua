@@ -705,6 +705,176 @@ describe('init sessions', function()
       check_eq(got, {})
     end)
   end)
+  it('実行中のsubagentの祖先をbusyにする', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = '親', status = 'idle' },
+                  { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(#got, 2)
+      check_eq(got[1].status, 'busy')
+      check_eq(got[2].status, 'busy')
+      check_eq(got[2].origin, 'subagent')
+    end)
+  end)
+  it('多段の祖先もbusyにする', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = '根', status = 'idle' },
+                  { id = 's2', title = '中', status = 'idle', origin = 'subagent', parentId = 's1' },
+                  { id = 's3', title = '葉', status = 'busy', origin = 'subagent', parentId = 's2' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(#got, 3)
+      check_eq(got[1].status, 'busy')
+      check_eq(got[2].status, 'busy')
+      check_eq(got[3].status, 'busy')
+    end)
+  end)
+  it('busyでない子とsubagentでない子は親をbusyにしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = '親', status = 'idle' },
+                  { id = 's2', title = '子', status = 'busy', parentId = 's1' },
+                  { id = 's3', title = '孫', status = 'idle', origin = 'subagent', parentId = 's1' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(#got, 3)
+      check_eq(got[1].status, 'idle')
+      check_eq(got[2].status, 'busy')
+      check_eq(got[3].status, 'idle')
+    end)
+  end)
+  it('親不在や循環でも落ちない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'A', status = 'idle', parentId = 'missing' },
+                  { id = 's2', title = 'B', status = 'busy', origin = 'subagent', parentId = 's3' },
+                  { id = 's3', title = 'C', status = 'idle', origin = 'subagent', parentId = 's2' },
+                  { id = 's4', title = 'D', status = 'busy', origin = 'subagent', parentId = 's4' },
+                  { id = 's5', title = 'E', status = 'busy', origin = 'subagent', parentId = 'missing' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(#got, 5)
+      check_eq(got[1].status, 'idle')
+      check_eq(got[3].status, 'busy')
+      check_eq(got[4].status, 'busy')
+      check_eq(got[5].status, 'busy')
+    end)
+  end)
+  it('一覧ではsubagentを出さない', function()
+    with_stubs({ 1 }, nil, function()
+      local fresh = fresh_init()
+      local shown = nil
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        shown = items
+        raw_select(items, options, callback)
+      end
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = '親', status = 'idle' },
+                  { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
+                } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_true(shown ~= nil)
+      check_eq(#shown, 1)
+      check_eq(shown[1].id, 's1')
+    end)
+  end)
 end)
 
 describe('init module identity', function()
