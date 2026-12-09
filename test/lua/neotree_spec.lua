@@ -832,6 +832,80 @@ local function many_entries(prefix, cwd, count)
   return entries
 end
 
+describe('neotree mappings', function()
+  local disabled_keys = {
+    '<C-s>', '<Tab>', '<C-S-i>', '<C-;>', '<2-LeftMouse>',
+    'P', '<C-f>', '<C-b>', 'l', 'S', 's', 't', 'w',
+    'a', 'A', 'd', 'T', 'u', 'U', 'r', 'y', 'x', 'p', '<C-r>', 'c', 'm',
+  }
+  it('存在しないコマンドのキーは無効化する', function()
+    local mappings = neotree.default_config.window.mappings
+    for _, key in ipairs(disabled_keys) do
+      check_eq(mappings[key], 'none')
+    end
+  end)
+  it('共通コマンドを取り込んで残したキーは実在する', function()
+    local saved_preload = package.preload['neo-tree.sources.common.commands']
+    local saved_cc = package.loaded['neo-tree.sources.common.commands']
+    local saved_self = package.loaded['dsh_nvim.neotree']
+    local keeper = function() end
+    local fake = {
+      close_window = keeper,
+      cancel = keeper,
+      show_help = keeper,
+      prev_source = keeper,
+      next_source = keeper,
+      toggle_auto_expand_width = keeper,
+      delete = keeper,
+      open = keeper,
+      open_tabnew = keeper,
+      cut_to_clipboard = keeper,
+    }
+    fake._add_common_commands = function(to, pattern)
+      for name, fn in pairs(fake) do
+        if type(name) == 'string' and not to[name] and (not pattern or name:find(pattern)) and not name:find('^_') then
+          to[name] = fn
+        end
+      end
+    end
+    package.preload['neo-tree.sources.common.commands'] = function()
+      return fake
+    end
+    package.loaded['neo-tree.sources.common.commands'] = nil
+    package.loaded['dsh_nvim.neotree'] = nil
+    local ok, err = pcall(function()
+      local fresh = require('dsh_nvim.neotree')
+      check_eq(fresh.commands.close_window, keeper)
+      check_eq(fresh.commands.cancel, keeper)
+      check_eq(fresh.commands.show_help, keeper)
+      check_eq(fresh.commands.prev_source, keeper)
+      check_eq(fresh.commands.next_source, keeper)
+      check_eq(fresh.commands.toggle_auto_expand_width, keeper)
+      check_eq(fresh.commands.delete, nil)
+      check_eq(fresh.commands.open, nil)
+      check_eq(fresh.commands.open_tabnew, nil)
+      check_eq(fresh.commands.cut_to_clipboard, nil)
+      local mappings = fresh.default_config.window.mappings
+      for _, value in pairs(mappings) do
+        if value ~= 'none' then
+          check_true(type(fresh.commands[value]) == 'function')
+        end
+      end
+      check_true(type(fresh.commands.refresh) == 'function')
+      check_eq(mappings['<cr>'], 'open_session')
+      check_eq(mappings['<space>'], 'toggle_dir')
+      check_eq(mappings['C'], 'close_dir')
+      check_eq(mappings['z'], 'close_all_dirs')
+    end)
+    package.preload['neo-tree.sources.common.commands'] = saved_preload
+    package.loaded['neo-tree.sources.common.commands'] = saved_cc
+    package.loaded['dsh_nvim.neotree'] = saved_self
+    if not ok then
+      error(err, 0)
+    end
+  end)
+end)
+
 describe('neotree refresh', function()
   it('窓に入り直すと自源だけ取り直す', function()
     with_refresh_world(function()

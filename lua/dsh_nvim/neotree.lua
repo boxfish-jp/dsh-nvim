@@ -19,6 +19,32 @@ neotree.default_config = {
       ['<space>'] = 'toggle_dir',
       ['C'] = 'close_dir',
       ['z'] = 'close_all_dirs',
+      ['<C-s>'] = 'none',
+      ['<Tab>'] = 'none',
+      ['<C-S-i>'] = 'none',
+      ['<C-;>'] = 'none',
+      ['<2-LeftMouse>'] = 'none',
+      ['P'] = 'none',
+      ['<C-f>'] = 'none',
+      ['<C-b>'] = 'none',
+      ['l'] = 'none',
+      ['S'] = 'none',
+      ['s'] = 'none',
+      ['t'] = 'none',
+      ['w'] = 'none',
+      ['a'] = 'none',
+      ['A'] = 'none',
+      ['d'] = 'none',
+      ['T'] = 'none',
+      ['u'] = 'none',
+      ['U'] = 'none',
+      ['r'] = 'none',
+      ['y'] = 'none',
+      ['x'] = 'none',
+      ['p'] = 'none',
+      ['<C-r>'] = 'none',
+      ['c'] = 'none',
+      ['m'] = 'none',
     },
   },
 }
@@ -262,7 +288,19 @@ neotree.commands = {
   toggle_dir = toggle_dir,
   close_dir = close_dir,
   close_all_dirs = close_all_dirs,
+  refresh = function()
+    refresh_source()
+  end,
 }
+
+local common_commands_ok, common_commands = pcall(require, 'neo-tree.sources.common.commands')
+if common_commands_ok and type(common_commands) == 'table' and type(common_commands._add_common_commands) == 'function' then
+  common_commands._add_common_commands(neotree.commands, '^close_window$')
+  common_commands._add_common_commands(neotree.commands, '^cancel$')
+  common_commands._add_common_commands(neotree.commands, '^show_help$')
+  common_commands._add_common_commands(neotree.commands, 'source$')
+  common_commands._add_common_commands(neotree.commands, '^toggle_auto_expand_width$')
+end
 
 local event_def = nil
 local connect_unwatch = nil
