@@ -78,8 +78,14 @@ local function dsh_icon(_config, node, _state)
     return { text = (expanded and FOLDER_OPEN or FOLDER_CLOSED) .. ' ', highlight = 'NeoTreeDirectoryIcon' }
   end
   if node.type == 'dsh_session' then
-    local status = type(node.extra) == 'table' and node.extra.status or nil
-    if status == 'busy' then
+    local extra = type(node.extra) == 'table' and node.extra or {}
+    if extra.pending_icon == '!' then
+      return { text = '! ', highlight = 'DiagnosticWarn' }
+    end
+    if extra.pending_icon == '?' then
+      return { text = '? ', highlight = 'DiagnosticWarn' }
+    end
+    if extra.status == 'busy' then
       return { text = '● ', highlight = 'DiagnosticOk' }
     end
     return { text = '○ ', highlight = 'NeoTreeFileIcon' }
@@ -102,7 +108,7 @@ local function session_node(entry)
     id = entry.id or entry.sessionId or '?',
     name = ui.session_label(entry, false),
     type = 'dsh_session',
-    extra = { status = entry.status },
+    extra = { status = entry.status, pending_icon = entry.pending_icon },
   }
 end
 
@@ -346,10 +352,14 @@ neotree.setup = function(config, global_config)
     connect_unwatch()
   end
   connect_unwatch = require('dsh_nvim').on_connected(function()
-    if own_window_exists() then
-      refresh_source()
-    end
+    neotree.refresh()
   end)
+end
+
+function neotree.refresh()
+  if own_window_exists() then
+    refresh_source()
+  end
 end
 
 neotree.navigate = function(state, path, path_to_reveal, callback, async)

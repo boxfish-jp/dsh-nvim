@@ -539,13 +539,18 @@ describe('init flow', function()
     end)
   end)
 
-  it('承認を聞いて答える', function()
-    with_stubs({ 1 }, nil, function()
+  it('通知でダイアログを出さず保留にする', function()
+    with_stubs({}, nil, function()
       local sent = {}
       local fake_handle = {
         request = function(method, params, callback)
           sent[#sent + 1] = { method = method, params = params }
-          if callback ~= nil then
+          if method == 'sessions.list' then
+            callback(nil, { sessions = {
+              { id = 's1', title = '親', status = 'idle' },
+              { id = 's2', title = '子', status = 'idle' },
+            } })
+          elseif callback ~= nil then
             callback(nil, {})
           end
         end,
@@ -558,10 +563,120 @@ describe('init flow', function()
       bridge_options.on_notification('interaction', {
         request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
       })
-      check_eq(sent[1].method, 'interaction.respond')
-      check_eq(sent[1].params, { id = 'a1', outcome = 'allowed-once' })
+      check_eq(sent, {})
+      check_eq(fresh.pending_icon('s1'), '!')
+      check_eq(fresh.pending_icon('s2'), nil)
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(got[1].pending_icon, '!')
+      check_eq(got[2].pending_icon, nil)
+      local done = nil
+      check_eq(fresh.respond_interaction({ id = 'a1', outcome = 'allowed-once' }, function(ok)
+        done = ok
+      end), true)
+      check_eq(done, true)
+      check_eq(sent[2], {
+        method = 'interaction.respond',
+        params = { id = 'a1', outcome = 'allowed-once' },
+      })
       bridge_options.on_notification('interaction.closed', { id = 'a1', outcome = 'allowed-once' })
-      check_eq(fresh.status(), 'dsh:idle')
+      check_eq(fresh.pending_icon('s1'), nil)
+    end)
+  end)
+  it('質問の印は承認より弱くする', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'question', id = 'q1', sessionId = 's1', questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } } },
+      })
+      check_eq(fresh.pending_icon('s1'), '?')
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(fresh.pending_icon('s1'), '!')
+    end)
+  end)
+  it('不正な形のリクエストには印を出さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'question', id = 'bad', sessionId = 's1', questions = {} },
+      })
+      check_eq(fresh.pending_icon('s1'), nil)
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'bad2', sessionId = 's1' },
+      })
+      check_eq(fresh.pending_icon('s1'), nil)
+    end)
+  end)
+  it('不正な先頭の後にある有効な保留だけを選ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local sent = {}
+      local fake_handle = {
+        request = function(method, params, callback)
+          sent[#sent + 1] = { method = method, params = params }
+          if method == 'session.open' then
+            callback(nil, {
+              sessionId = 's1',
+              state = { status = 'idle', hasMore = false },
+              items = {},
+              revision = 1,
+            })
+          elseif callback ~= nil then
+            callback(nil, { accepted = true })
+          end
+        end,
+        close = function()
+        end,
+      }
+      bridge_responses = { { err = nil, handle = fake_handle } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'question', id = 'bad', sessionId = 's1', questions = {} },
+      })
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'question', id = 'good', sessionId = 's1', questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } } },
+      })
+      check_eq(fresh.pending_session(), nil)
+      fresh.open('s1')
+      check_eq(fresh.pending_session().id, 'good')
+      check_eq(fresh.pending_icon('s1'), '?')
+    end)
+  end)
+  it('応答失敗は1回だけ理由を伝える', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              callback({ code = -32002, message = 'boom' }, nil)
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local results = {}
+      check_eq(fresh.respond_interaction({ id = 'a1', outcome = 'rejected' }, function(ok)
+        results[#results + 1] = ok
+      end), true)
+      check_eq(results, { false })
+      check_eq(#notified, 2)
+      check_eq(notified[2], 'dsh-nvim: boom')
     end)
   end)
   it('検索結果を選んで開く', function()
@@ -624,8 +739,8 @@ describe('init flow', function()
       check_eq(fresh.status(), 'dsh:idle')
     end)
   end)
-  it('重複通知で二重に聞かない', function()
-    with_stubs({ 1 }, nil, function()
+  it('重複通知で二重に応答要求を出さない', function()
+    with_stubs({}, nil, function()
       local sent = {}
       local fake_handle = {
         request = function(method, params, callback)
@@ -643,7 +758,8 @@ describe('init flow', function()
       local note = { request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' } }
       bridge_options.on_notification('interaction', note)
       bridge_options.on_notification('interaction', note)
-      check_eq(#sent, 1)
+      check_eq(sent, {})
+      check_eq(fresh.pending_icon('s1'), '!')
     end)
   end)
   it('入力して送る', function()
@@ -1159,6 +1275,43 @@ describe('init chat open', function()
       check_true(hist_buf ~= nil)
       local lines = vim.api.nvim_buf_get_lines(hist_buf, 0, -1, false)
       check_true(lines[1]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+end)
+
+describe('init pending と neo-tree 読み直し', function()
+  it('pendingが増えるとneotreeの読み直し口を呼ぶ', function()
+    with_stubs({}, nil, function()
+      local saved_neo_loaded = package.loaded['dsh_nvim.neotree']
+      local refresh_calls = 0
+      package.loaded['dsh_nvim.neotree'] = {
+        refresh = function()
+          refresh_calls = refresh_calls + 1
+        end,
+      }
+      local ok, err = pcall(function()
+        local fresh = fresh_init()
+        bridge_responses = { { err = nil, handle = { request = function()
+        end, close = function()
+        end } } }
+        fresh.connect('http://x/?token=t')
+        bridge_options.on_notification('interaction', {
+          request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
+        })
+        check_eq(refresh_calls, 1)
+        bridge_options.on_notification('interaction', {
+          request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
+        })
+        check_eq(refresh_calls, 1)
+        bridge_options.on_notification('interaction.closed', { id = 'unknown', outcome = 'allowed-once' })
+        check_eq(refresh_calls, 1)
+        bridge_options.on_notification('interaction.closed', { id = 'a1', outcome = 'allowed-once' })
+        check_eq(refresh_calls, 2)
+      end)
+      package.loaded['dsh_nvim.neotree'] = saved_neo_loaded
+      if not ok then
+        error(err, 2)
+      end
     end)
   end)
 end)

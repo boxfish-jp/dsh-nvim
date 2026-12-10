@@ -1142,3 +1142,32 @@ describe('neotree refresh', function()
     end)
   end)
 end)
+
+describe('neotree pending icon', function()
+  local function fake_pending_node(pending_icon, status)
+    return {
+      type = 'dsh_session',
+      extra = { status = status, pending_icon = pending_icon },
+      is_expanded = function()
+        return false
+      end,
+    }
+  end
+  it('承認待ちは実行中より優先して!を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_pending_node('!', 'busy'), {})
+    check_eq(icon.text, '! ')
+    check_eq(icon.highlight, 'DiagnosticWarn')
+  end)
+  it('質問待ちは?を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_pending_node('?', 'idle'), {})
+    check_eq(icon.text, '? ')
+    check_eq(icon.highlight, 'DiagnosticWarn')
+  end)
+  it('pending_iconを行へ運ぶ', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a', pending_icon = '?' },
+    })
+    local row = nodes[1].children[1].children[1]
+    check_eq(row.extra.pending_icon, '?')
+  end)
+end)
