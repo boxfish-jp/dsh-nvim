@@ -140,6 +140,12 @@ function ui.apply_folds(winid)
   vim.api.nvim_set_option_value('foldlevel', 0, { win = winid })
 end
 
+function ui.enable_highlight(bufnr)
+  if not pcall(vim.treesitter.start, bufnr, 'markdown') then
+    vim.api.nvim_set_option_value('syntax', 'markdown', { buf = bufnr })
+  end
+end
+
 function ui.ensure_buffer(buffers, session_id)
   local bufnr = buffers[session_id]
   if bufnr ~= nil and vim.api.nvim_buf_is_valid(bufnr) then
@@ -150,6 +156,7 @@ function ui.ensure_buffer(buffers, session_id)
   vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
   vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = bufnr })
   vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
+  ui.enable_highlight(bufnr)
   buffers[session_id] = bufnr
   return bufnr
 end

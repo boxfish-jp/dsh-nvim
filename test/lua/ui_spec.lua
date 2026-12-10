@@ -107,6 +107,34 @@ describe('ui.render', function()
   end)
 end)
 
+describe('ui.ensure_buffer', function()
+  it('履歴バッファをmarkdownで作りTreesitterハイライトを有効にする', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    check_eq(vim.api.nvim_get_option_value('filetype', { buf = bufnr }), 'markdown')
+    check_true(vim.treesitter.highlighter.active[bufnr] ~= nil)
+  end)
+
+  it('Treesitterが使えない場合は組み込みシンタックスへ落とす', function()
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    local saved = vim.treesitter.start
+    vim.treesitter.start = function()
+      error('no parser')
+    end
+    local ok, err = pcall(ui.enable_highlight, bufnr)
+    vim.treesitter.start = saved
+    check_true(ok)
+    check_eq(err, nil)
+    check_eq(vim.api.nvim_get_option_value('syntax', { buf = bufnr }), 'markdown')
+  end)
+
+  it('同じセッションでは同じバッファを返す', function()
+    local buffers = {}
+    local first = ui.ensure_buffer(buffers, 's1')
+    local second = ui.ensure_buffer(buffers, 's1')
+    check_eq(second, first)
+  end)
+end)
+
 describe('ui.fold_expr', function()
   it('行種別で折りたたみレベルを返す', function()
     local bufnr = rendered({
