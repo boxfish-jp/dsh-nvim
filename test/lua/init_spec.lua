@@ -230,7 +230,7 @@ describe('init connect', function()
       local fresh = fresh_init()
       bridge_responses = { { defer = true } }
       fresh.connect('http://127.0.0.1:9/?token=t')
-      bridge_options.on_log('(node:1234) ExperimentalWarning: something is experimental\nUse node --trace-warnings to see stack\n^^^\nconnect to http://127.0.0.1:9/connect failed\nfetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
+      bridge_options.on_log('Error:\nTypeError:\n(node:1234) ExperimentalWarning: something is experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n^^^\nconnect to http://127.0.0.1:9/connect failed\nfetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
       pending_ready[1]('hello に失敗しました: channel closed')
       check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）' })
     end)

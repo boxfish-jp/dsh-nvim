@@ -192,11 +192,13 @@ local function meaningful_log_lines(text)
     local trimmed = trimmed_line(line)
     if trimmed ~= ''
       and trimmed ~= 'Error'
+      and trimmed ~= 'Error:'
+      and trimmed:match('^[A-Z][A-Za-z]+Error:$') == nil
       and trimmed:match('^[A-Z][A-Za-z]*Error$') == nil
       and trimmed:match('^at%s') == nil
       and trimmed:match('^%^+%s*$') == nil
       and trimmed:match('^%(node:%d+%)%s') == nil
-      and trimmed:match('^Use node %-%-trace%-warnings') == nil
+      and trimmed:match('^%(?Use `?node %-%-trace%-warnings') == nil
       and trimmed:find('%($') == nil
       and trimmed:match('^Node%.js v') == nil
       and trimmed:match('^%S+:%d+:%d+') == nil
@@ -216,6 +218,7 @@ local function is_wrapper_line(line)
   return line ~= nil and line:match('^connect to %S+/connect failed$') ~= nil
 end
 
+-- remember_log_line（init.connect）と同じ追随規則のため、片方を変えたらもう片方も合わせる
 local function cause_line_after_wrapper(lines)
   local seen = false
   local fallback = nil
@@ -317,6 +320,7 @@ function init.connect(url)
   connecting = true
   local startup_reason = nil
   local awaiting_cause = false
+  -- cause_line_after_wrapper と同じ追随規則のため、片方を変えたらもう片方も合わせる
   local function remember_log_line(line)
     for _, meaning in ipairs(meaningful_log_lines(line)) do
       if startup_reason == nil then

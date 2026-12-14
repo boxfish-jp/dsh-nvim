@@ -244,7 +244,7 @@ local function notification_text(text, fallback)
     trimmed = trimmed:sub(10):match('^%s*(.-)%s*$') or ''
   end
   trimmed = trimmed:gsub('([Tt][Oo][Kk][Ee][Nn]=)[^%s&]+', '%1[redacted]')
-  trimmed = trimmed:gsub('([Tt][Oo][Kk][Ee][Nn]%%3D)[^%s&]+', '%1[redacted]')
+  trimmed = trimmed:gsub('([Tt][Oo][Kk][Ee][Nn]%%3[Dd])[^%s&]+', '%1[redacted]')
   if trimmed == '' then
     trimmed = fallback
   end

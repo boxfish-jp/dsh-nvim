@@ -316,6 +316,7 @@ describe('ui notification', function()
     local ok, err = pcall(function()
       ui.show_error('failed at http://127.0.0.1:9/?token=secret123&x=1')
       ui.show_error('failed at http://x/?TOKEN%3Dsecret456')
+      ui.show_error('failed at http://x/?token%3dsecret789')
     end)
     vim.notify = saved_notify
     if not ok then
@@ -324,6 +325,7 @@ describe('ui notification', function()
     check_eq(seen, {
       'dsh-nvim: failed at http://127.0.0.1:9/?token=[redacted]&x=1',
       'dsh-nvim: failed at http://x/?TOKEN%3D[redacted]',
+      'dsh-nvim: failed at http://x/?token%3d[redacted]',
     })
   end)
 end)
