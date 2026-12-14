@@ -28,6 +28,7 @@
 :DshOlder                     古い履歴を読み込む
 :DshRename [title]           開いているセッションに名前を付ける（引数省略時は入力）
 :DshShutdown                  切断する
+:checkhealth dsh_nvim         node・bridge・token_url の設定を確認する
 
 ==============================================================================
 設定                                                         *dsh-nvim-setup*

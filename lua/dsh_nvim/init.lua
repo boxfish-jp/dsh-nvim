@@ -139,6 +139,19 @@ function init.setup(options)
   }
 end
 
+function init.config()
+  if config.bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
+    init.setup()
+  end
+  local source = debug.getinfo(1, 'S').source:sub(2)
+  local root = vim.fn.fnamemodify(source, ':h:h:h')
+  return {
+    node_cmd = bridge.resolve_node(config.node_cmd),
+    bridge_entry = config.bridge_entry or (root .. '/src/runtime/startup.ts'),
+    token_url = config.token_url,
+  }
+end
+
 local function notify_connected()
   local snapshot = {}
   for i, listener in ipairs(connection_listeners) do
