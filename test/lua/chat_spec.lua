@@ -8,6 +8,7 @@ local panel_request
 local defer_respond
 local pending_respond_cb
 local chat_notified
+local chat_notified_levels
 
 local function close_extra_tabs()
   local tabs = vim.api.nvim_list_tabpages()
@@ -45,9 +46,11 @@ local function fresh_chat()
   cancel_calls = 0
   transcript_buf = nil
   chat_notified = {}
+  chat_notified_levels = {}
   local saved_notify = package.loaded['dsh_nvim'] and package.loaded['dsh_nvim'].saved_notify or vim.notify
-  vim.notify = function(message)
+  vim.notify = function(message, level)
     chat_notified[#chat_notified + 1] = message
+    chat_notified_levels[#chat_notified_levels + 1] = level
   end
   local fake = {
     submit = function(text, callback)
@@ -1244,5 +1247,34 @@ describe('chat pending panel', function()
     pending_respond_cb(true)
     pending_respond_cb = nil
     defer_respond = false
+  end)
+
+  it('送信中の再送通知はエラーではなく警告にする', function()
+    panel_request = {
+      kind = 'question', id = 'qbusy2', sessionId = 's1',
+      questions = { { id = 'qq', question = '忙しい?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    local before = #chat_notified
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_eq(#chat_notified, before + 1)
+    check_true(chat_notified[#chat_notified]:find('送信中です', 1, true) ~= nil)
+    check_eq(chat_notified_levels[#chat_notified], vim.log.levels.WARN)
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
+    panel_request = nil
   end)
 end)

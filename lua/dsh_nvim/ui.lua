@@ -239,6 +239,10 @@ function ui.show_error(text)
   vim.notify('dsh-nvim: ' .. text, vim.log.levels.ERROR)
 end
 
+function ui.show_warn(text)
+  vim.notify('dsh-nvim: ' .. text, vim.log.levels.WARN)
+end
+
 function ui.show_info(text)
   vim.notify('dsh-nvim: ' .. text, vim.log.levels.INFO)
 end

@@ -159,7 +159,7 @@ local function retain_panel_state(state)
 end
 
 local function notify_sending()
-  ui.show_error('送信中です')
+  ui.show_warn('送信中です')
 end
 
 local function draw_panel_placeholder()

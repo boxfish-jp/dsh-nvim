@@ -26,6 +26,7 @@ local saved_notify
 local select_script
 local input_text
 local notified
+local notified_levels
 
 local bridge_options = nil
 local bridge_responses = {}
@@ -61,6 +62,7 @@ local function stub_ui(select_answers, text)
   select_script = select_answers
   input_text = text
   notified = {}
+  notified_levels = {}
   vim.ui.select = function(items, options, callback)
     local scripted = table.remove(select_script, 1)
     if scripted == nil then
@@ -72,8 +74,9 @@ local function stub_ui(select_answers, text)
   vim.ui.input = function(options, callback)
     callback(input_text)
   end
-  vim.notify = function(message)
+  vim.notify = function(message, level)
     notified[#notified + 1] = message
+    notified_levels[#notified_levels + 1] = level
   end
 end
 
@@ -1312,6 +1315,99 @@ describe('init pending と neo-tree 読み直し', function()
       if not ok then
         error(err, 2)
       end
+    end)
+  end)
+end)
+
+describe('init rename cancel', function()
+  local function failing_handle(sent, failing_method)
+    return {
+      request = function(method, params, callback)
+        sent[#sent + 1] = { method = method, params = params }
+        if method == 'session.open' then
+          callback(nil, {
+            sessionId = 's1',
+            state = { status = 'idle', hasMore = false },
+            items = { { kind = 'user', id = 'e1', seq = 1, text = 'hello' } },
+            revision = 1,
+          })
+        elseif method == failing_method then
+          callback({ message = 'boom' })
+        elseif callback ~= nil then
+          callback(nil, { accepted = true })
+        end
+      end,
+      close = function()
+      end,
+    }
+  end
+
+  it('renameに成功したらタイトルを変更したとINFOで1回知らせる', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('新しい名前')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('タイトルを変更しました', 1, true) ~= nil)
+      check_eq(notified_levels[#notified], vim.log.levels.INFO)
+      check_eq(sent[#sent].method, 'session.rename')
+      check_eq(sent[#sent].params, { sessionId = 's1', title = '新しい名前' })
+    end)
+  end)
+
+  it('renameに失敗したらタイトル変更のINFOを出さずエラーを知らせる', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = failing_handle(sent, 'session.rename') } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('新しい名前')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('boom', 1, true) ~= nil)
+      check_true(notified[#notified]:find('タイトルを変更しました', 1, true) == nil)
+      check_eq(notified_levels[#notified], vim.log.levels.ERROR)
+    end)
+  end)
+
+  it('cancelに成功したら生成を取り消したとINFOで1回知らせる', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.cancel()
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('生成を取り消しました', 1, true) ~= nil)
+      check_eq(notified_levels[#notified], vim.log.levels.INFO)
+      check_eq(sent[#sent].method, 'session.cancel')
+      check_eq(sent[#sent].params, { sessionId = 's1' })
+      fresh.cancel()
+      check_eq(#notified, before + 2)
+      check_eq(notified_levels[#notified], vim.log.levels.INFO)
+    end)
+  end)
+
+  it('cancelに失敗したら生成取消のINFOを出さずエラーを知らせる', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = failing_handle(sent, 'session.cancel') } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.cancel()
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('boom', 1, true) ~= nil)
+      check_true(notified[#notified]:find('生成を取り消しました', 1, true) == nil)
+      check_eq(notified_levels[#notified], vim.log.levels.ERROR)
     end)
   end)
 end)
