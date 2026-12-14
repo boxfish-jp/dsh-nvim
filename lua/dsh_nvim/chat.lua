@@ -81,9 +81,10 @@ local function cancel()
 end
 
 local function fold_toggle()
-  if vim.fn.foldclosed(vim.fn.line('.')) ~= -1 then
+  local lnum = vim.fn.line('.')
+  if vim.fn.foldclosed(lnum) ~= -1 then
     vim.cmd('normal! zv')
-  else
+  elseif vim.fn.foldlevel(lnum) > 0 then
     vim.cmd('normal! zc')
   end
 end
