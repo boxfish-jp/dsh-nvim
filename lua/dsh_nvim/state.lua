@@ -107,6 +107,7 @@ end
 function state.pending_count(mirror)
   return #mirror.pending_order
 end
+-- 数えるのは表示中以外のルートセッションでbusyのもののみ。subagentは一覧非表示のため数えない
 function state.busy_count(mirror)
   local open_id = nil
   if mirror.open ~= nil then
@@ -114,7 +115,7 @@ function state.busy_count(mirror)
   end
   local count = 0
   for id, session in pairs(mirror.sessions) do
-    if id ~= open_id and session.status == 'busy' then
+    if id ~= open_id and session.origin ~= 'subagent' and session.status == 'busy' then
       count = count + 1
     end
   end

@@ -278,7 +278,7 @@ function ui.status_string(connected, open_state, pending_count, busy_count)
   else
     status = status .. 'idle'
   end
-  if pending_count > 0 then
+  if pending_count ~= nil and pending_count > 0 then
     status = status .. ' +' .. pending_count
   end
   if busy_count ~= nil and busy_count > 0 then
