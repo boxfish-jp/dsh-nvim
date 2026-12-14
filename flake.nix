@@ -2,19 +2,21 @@
   description = "Neovim frontend for DSH";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, nixpkgs-unstable }:
     let
       systems = [ "x86_64-linux" ];
       forSystem = system:
         let
           pkgs = import nixpkgs { inherit system; };
+          pkgsUnstable = import nixpkgs-unstable { inherit system; };
           bridge = pkgs.callPackage ./nix/bridge.nix { };
-          dsh = pkgs.callPackage ./nix/dsh.nix { };
-          dshTuiProfile = pkgs.callPackage ./nix/dsh_tui_profile.nix { };
-          dshTui = pkgs.callPackage ./nix/dsh_tui.nix {
+          dsh = pkgsUnstable.callPackage ./nix/dsh.nix { };
+          dshTuiProfile = pkgsUnstable.callPackage ./nix/dsh_tui_profile.nix { };
+          dshTui = pkgsUnstable.callPackage ./nix/dsh_tui.nix {
             inherit dsh dshTuiProfile;
           };
           vimPlugin = pkgs.vimUtils.buildVimPlugin {
@@ -41,9 +43,12 @@
           packages.full = pkgs.callPackage ./nix/nvim-full.nix {
             inherit vimPlugin bridge;
           };
-          apps.dsh-tui = dshTui;
-          devShells.default = pkgs.mkShell {
-            packages = [ pkgs.nodejs_24 dsh ];
+          apps.dsh-tui = {
+            type = "app";
+            program = pkgsUnstable.lib.getExe dshTui;
+          };
+          devShells.default = pkgsUnstable.mkShell {
+            packages = [ pkgsUnstable.nodejs_24 dsh ];
           };
         };
       column = attr: builtins.listToAttrs (map
