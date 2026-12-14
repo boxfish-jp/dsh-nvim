@@ -4,10 +4,10 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 
 ## 動作環境
 
-- Neovim
-- Node.js 24 以上
-- Linux x86_64（このリポジトリの flake パッケージの環境）
-- bridge の依存は利用者が用意します。手元 clone では `npm ci` で入れます。
+- Neovim 0.9 以上（`nvim --version` で確認）
+- Node.js 24 以上（`node --version` で確認）
+- flake パッケージが用意されるのは Linux x86_64 です。lazy.nvim 経路は clone して `npm ci` する形のため、Linux x86_64 以外でも Node.js と Neovim が動く環境であれば導入できます（動作確認は Linux x86_64 のみです）。
+- bridge（Neovim と DSH サーバをつなぐ中継プロセス）の依存は利用者が用意します。手元 clone では `npm ci` で入れます。
 - DSH 側は `dsh web` を別に起動します。
 
 ## 導入
@@ -33,6 +33,8 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 :execute 'helptags ' .. stdpath('data') .. '/lazy/dsh-nvim/doc'
 ```
 
+タグを作成したら `:help dsh_nvim` でヘルプを開けます。
+
 `setup` の主な引数は次のとおりです。
 
 | 引数 | 内容 |
@@ -45,11 +47,11 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 
 - 手元 clone では、`src/runtime/startup.ts` と同じ clone の `node_modules`（`npm ci` 済み）が必要です。
 - nix wrapper（`nix run .#default` / `nix run .#full`）では、Node.js と bridge の場所が自動で渡ります。
-- vimPlugin 単体では `src/runtime/startup.ts` が含まれません。既定の `bridge_entry` では起動できないため、存在する bridge を明示してください。
+- vimPlugin パッケージだけ（`lua` / `plugin` / `doc` のみ）を入れた場合は `src/runtime/startup.ts` が含まれません。既定の `bridge_entry` では起動できないため、存在する bridge の入口を明示してください。
 
 ## 最小の使い方
 
-1. 別のターミナルで `dsh web` を起動し、表示されるトークン付き URL をすべてコピーします。origin だけでは接続できません。
+1. 別のターミナルで `dsh web` を起動し、表示されるトークン付き URL をすべてコピーします。サーバの場所だけの URL では接続できません。
 2. Neovim で接続します。
 
 ```vim
