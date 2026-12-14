@@ -1,0 +1,63 @@
+# dsh-nvim
+
+DSH の Neovim フロントエンドです。セッションを選んで、Neovim の中でチャットできます。DSH 本体と `dsh web` サーバはこのリポジトリでは提供しません。
+
+## 動作環境
+
+- Neovim
+- Node.js 24 以上
+- Linux x86_64（このリポジトリの flake パッケージの環境）
+- bridge の依存は利用者が用意します。手元 clone では `npm ci` で入れます。
+- DSH 側は `dsh web` を別に起動します。
+
+## 導入
+
+### lazy.nvim の例
+
+```lua
+{
+  'boxfish-jp/dsh-nvim',
+  build = 'npm ci',
+  config = function()
+    require('dsh_nvim').setup({
+      node_cmd = 'node',
+      bridge_entry = vim.fn.stdpath('data') .. '/lazy/dsh-nvim/src/runtime/startup.ts',
+    })
+  end,
+}
+```
+
+ヘルプを使う場合は、インストール先の `doc` にタグを作成します。
+
+```vim
+:execute 'helptags ' .. stdpath('data') .. '/lazy/dsh-nvim/doc'
+```
+
+`setup` の主な引数は次のとおりです。
+
+| 引数 | 内容 |
+| --- | --- |
+| `node_cmd` | bridge を動かす Node.js のコマンドまたはパス |
+| `bridge_entry` | bridge の入口（`src/runtime/startup.ts`） |
+| `token_url` | 接続先 URL の事前指定（省略可） |
+
+### bridge_entry の前提
+
+- 手元 clone では、`src/runtime/startup.ts` と同じ clone の `node_modules`（`npm ci` 済み）が必要です。
+- nix wrapper（`nix run .#default` / `nix run .#full`）では、Node.js と bridge の場所が自動で渡ります。
+- vimPlugin 単体では `src/runtime/startup.ts` が含まれません。既定の `bridge_entry` では起動できないため、存在する bridge を明示してください。
+
+## 最小の使い方
+
+1. 別のターミナルで `dsh web` を起動し、表示されるトークン付き URL をすべてコピーします。origin だけでは接続できません。
+2. Neovim で接続します。
+
+```vim
+:DshConnect http://localhost:3080/?token=xxxxxxxx
+```
+
+URL と token は `dsh web` の表示に置き換えます。
+
+3. `:DshList` でセッションを選ぶとチャットが開きます。新しいセッションは `:DshNew` です。
+4. 入力欄に書いて `:w` で送信します。送信できたら入力欄は空になります。
+5. 生成中は `Ctrl+C` で止めます。チャット画面の開閉は `:DshChat`、切断は `:DshShutdown` です。
