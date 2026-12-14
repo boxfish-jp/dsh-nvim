@@ -139,6 +139,7 @@ local function register_escape(now_ms)
   return false
 end
 
+-- 戻り値は「今回のEscで生成を取り消したかどうか」
 local function escape_cancel(now_ms)
   if panel_visible() then
     last_escape_ms = nil
@@ -151,6 +152,7 @@ local function escape_cancel(now_ms)
   return false
 end
 
+-- 戻り値は「今回のEscで生成を取り消したかどうか」
 local function escape_from_insert(now_ms)
   local stop = false
   if panel_visible() then
@@ -1073,6 +1075,7 @@ function chat.toggle()
   chat.open()
 end
 
+-- テスト用シーム。時刻を注入してダブルEsc検知を検証するためのもので、本番コードからは呼ばない
 chat._escape_cancel = escape_cancel
 chat._escape_from_insert = escape_from_insert
 

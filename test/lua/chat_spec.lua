@@ -723,6 +723,29 @@ describe('chat pending panel', function()
     panel_request = nil
   end)
 
+  it('パネル表示中のEscは時刻を残さず閉じた直後の単独Escで止めない', function()
+    panel_request = {
+      kind = 'question', id = 'qescreset', sessionId = 's1',
+      questions = { { id = 'qq', question = '数えない?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_eq(chat._escape_cancel(1000), false)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    check_eq(chat._escape_cancel(1100), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
+    panel_request = nil
+  end)
+
   it('セッションを切り替えると保留に戻り戻ると再表示する', function()
     panel_request = {
       kind = 'question', id = 'q5', sessionId = 's1',
