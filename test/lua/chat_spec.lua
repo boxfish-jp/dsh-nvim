@@ -746,6 +746,30 @@ describe('chat pending panel', function()
     panel_request = nil
   end)
 
+  it('パネルをEscで閉じると直前のEsc記録を消す', function()
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(cancel_calls, 0)
+    panel_request = {
+      kind = 'question', id = 'qescbefore', sessionId = 's1',
+      questions = { { id = 'qq', question = '挟む?', options = { { label = 'A' } } } },
+    }
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    check_eq(chat._escape_cancel(1100), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
+    panel_request = nil
+  end)
+
   it('セッションを切り替えると保留に戻り戻ると再表示する', function()
     panel_request = {
       kind = 'question', id = 'q5', sessionId = 's1',

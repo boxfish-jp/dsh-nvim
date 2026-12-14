@@ -610,6 +610,7 @@ local function retire_panel_state(state)
 end
 
 local function panel_cancel()
+  last_escape_ms = nil
   keep_panel_pending()
   return_to_input()
 end
