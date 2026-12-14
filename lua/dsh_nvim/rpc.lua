@@ -37,7 +37,7 @@ function rpc.start(options)
     node_cmd = vim.fn.exepath('node')
   end
   if node_cmd == nil or node_cmd == '' then
-    return nil, 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください'
+    return nil, 'node が見つかりません。setup({ node_cmd = "..." }) で指定してください'
   end
   local spawn = options.spawn or default_spawn
   local handle = {
@@ -88,7 +88,7 @@ function rpc.start(options)
     end,
   })
   if handle.sender == nil then
-    return nil, 'dsh-nvim: bridge を起動できませんでした'
+    return nil, 'bridge を起動できませんでした'
   end
 
   function handle.request(method, params, callback)

@@ -235,12 +235,26 @@ function ui.status_string(connected, open_state, pending_count)
   return status
 end
 
+local function notification_text(text, fallback)
+  local trimmed = tostring(text or ''):match('^%s*(.-)%s*$') or ''
+  for _ = 1, 3 do
+    if trimmed:sub(1, 9) ~= 'dsh-nvim:' then
+      break
+    end
+    trimmed = trimmed:sub(10):match('^%s*(.-)%s*$') or ''
+  end
+  if trimmed == '' then
+    trimmed = fallback
+  end
+  return 'dsh-nvim: ' .. trimmed
+end
+
 function ui.show_error(text)
-  vim.notify('dsh-nvim: ' .. text, vim.log.levels.ERROR)
+  vim.notify(notification_text(text, 'エラーが発生しました'), vim.log.levels.ERROR)
 end
 
 function ui.show_info(text)
-  vim.notify('dsh-nvim: ' .. text, vim.log.levels.INFO)
+  vim.notify(notification_text(text, '処理が完了しました'), vim.log.levels.INFO)
 end
 
 return ui

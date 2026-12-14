@@ -151,6 +151,80 @@ local function notify_connected()
   end
 end
 
+local log_labels = {
+  'bridge startup failed',
+  'runtime close failed',
+  'notify failed',
+  'session reply failed',
+  'message handling failed',
+  'stdin failed',
+}
+
+local function trimmed_line(line)
+  local trimmed = line:match('^%s*(.-)%s*$') or ''
+  for _ = 1, 3 do
+    if trimmed:sub(1, 9) ~= 'dsh-nvim:' then
+      break
+    end
+    trimmed = trimmed:sub(10):match('^%s*(.-)%s*$') or ''
+  end
+  for _, label in ipairs(log_labels) do
+    local prefix = label .. ':'
+    if trimmed:sub(1, #prefix) == prefix then
+      trimmed = trimmed:sub(#prefix + 1):match('^%s*(.-)%s*$') or ''
+      break
+    end
+  end
+  local class_message = trimmed:match('^[A-Z][A-Za-z]*Error:%s*(.+)$')
+  if class_message ~= nil then
+    trimmed = class_message:match('^%s*(.-)%s*$') or ''
+  end
+  return trimmed
+end
+
+local function meaningful_log_line(text)
+  if text == nil then
+    return nil
+  end
+  for line in tostring(text):gmatch('[^\n]+') do
+    local trimmed = trimmed_line(line)
+    if trimmed ~= ''
+      and trimmed ~= 'Error'
+      and trimmed:match('^[A-Z][A-Za-z]*Error$') == nil
+      and trimmed:match('^at%s') == nil
+      and trimmed:match('^%S+:%d+:%d+') == nil
+      and trimmed:match('^file://[^%s]+:%d+') == nil then
+      return trimmed
+    end
+  end
+  return nil
+end
+
+local function connection_failure_text(err, logs)
+  local candidate = meaningful_log_line(err)
+  local log_line = meaningful_log_line(table.concat(logs, '\n'))
+  if log_line ~= nil and (candidate == nil or candidate:find('channel closed', 1, true) ~= nil or candidate:find('hello に失敗しました', 1, true) ~= nil) then
+    candidate = log_line
+  end
+  if candidate == nil or candidate == '' then
+    return '接続できませんでした（URL・サーバ・tokenを確認してください）'
+  end
+  if candidate:find('node が見つかりません', 1, true) ~= nil
+    or candidate:find('wire version', 1, true) ~= nil
+    or candidate:find('bridge を起動できませんでした', 1, true) ~= nil then
+    return candidate
+  end
+  if candidate:find('usage:', 1, true) ~= nil
+    or candidate:find('token-url', 1, true) ~= nil
+    or candidate:find('token url must carry', 1, true) ~= nil then
+    return '接続できませんでした: 接続URLの形式が違います（?token=...付きのURLを確認してください）'
+  end
+  if candidate:find('接続できませんでした', 1, true) ~= nil then
+    return candidate
+  end
+  return '接続できませんでした: ' .. candidate .. '（URL・サーバ・tokenを確認してください）'
+end
+
 function init.on_connected(fn)
   if type(fn) ~= 'function' then
     error('on_connected expects a function', 2)
@@ -196,13 +270,26 @@ function init.connect(url)
     return
   end
   connecting = true
+  local startup_logs = {}
+  local connection_ready = false
   bridge.open({
     node_cmd = config.node_cmd,
     bridge_entry = config.bridge_entry,
     token_url = token_url,
     on_notification = on_notification,
     on_log = function(line)
-      ui.show_error(line)
+      if not connection_ready then
+        for log_line in tostring(line):gmatch('[^\n]+') do
+          if log_line:find('%S') ~= nil then
+            startup_logs[#startup_logs + 1] = log_line
+          end
+        end
+        return
+      end
+      local reason = meaningful_log_line(line)
+      if reason ~= nil then
+        ui.show_error(reason)
+      end
     end,
     on_exit = function()
       connecting = false
@@ -211,9 +298,10 @@ function init.connect(url)
   }, function(err, opened)
     connecting = false
     if err ~= nil then
-      ui.show_error(err)
+      ui.show_error(connection_failure_text(err, startup_logs))
       return
     end
+    connection_ready = true
     handle = opened
     ui.show_info('接続しました')
     notify_connected()

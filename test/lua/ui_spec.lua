@@ -283,3 +283,27 @@ describe('ui.apply_folds', function()
     check_true(ok)
   end)
 end)
+
+describe('ui notification', function()
+  it('空の通知を文言付きにする', function()
+    local saved_notify = vim.notify
+    local seen = {}
+    vim.notify = function(message)
+      seen[#seen + 1] = message
+    end
+    local ok, err = pcall(function()
+      ui.show_error('')
+      ui.show_error('dsh-nvim: bridge を起動できませんでした')
+      ui.show_info('dsh-nvim: 接続しました')
+    end)
+    vim.notify = saved_notify
+    if not ok then
+      error(err, 2)
+    end
+    check_eq(seen, {
+      'dsh-nvim: エラーが発生しました',
+      'dsh-nvim: bridge を起動できませんでした',
+      'dsh-nvim: 接続しました',
+    })
+  end)
+end)
