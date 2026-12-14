@@ -228,6 +228,9 @@ function init.connect(url)
     token_url = token_url,
     on_notification = on_notification,
     on_log = function(line)
+      if generation ~= connection_generation then
+        return
+      end
       ui.show_error(line)
     end,
     on_exit = function()
@@ -241,6 +244,9 @@ function init.connect(url)
       end
     end,
   }, function(err, opened)
+    if generation ~= connection_generation then
+      return
+    end
     connecting = false
     if err ~= nil then
       ui.show_error(err)

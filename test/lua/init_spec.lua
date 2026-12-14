@@ -1389,6 +1389,54 @@ describe('init disconnect', function()
     end)
   end)
 
+  it('遅延した旧接続完了で再接続を上書きしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local new_requests = {}
+      local old_requests = {}
+      local function recording_handle(store)
+        return {
+          request = function(method, params, callback)
+            store[#store + 1] = method
+            if callback ~= nil then
+              callback(nil, { sessions = {} })
+            end
+          end,
+          close = function()
+          end,
+        }
+      end
+      bridge_responses = {
+        { defer = true },
+        { err = nil, handle = recording_handle(new_requests) },
+      }
+      fresh.connect('http://x/?token=t')
+      check_eq(open_count, 1)
+      local stale_ready = pending_ready[1]
+      check_true(type(stale_ready) == 'function')
+      local first_options = bridge_options
+      bridge_options.on_exit(1)
+      fresh.connect('http://y/?token=t')
+      check_eq(open_count, 2)
+      check_eq(fresh.status(), 'dsh:idle')
+      local before = #notified
+      first_options.on_log('古いbridgeのログ')
+      check_eq(#notified, before)
+      bridge_options.on_log('新しいbridgeのログ')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('新しいbridgeのログ', 1, true) ~= nil)
+      before = #notified
+      stale_ready(nil, recording_handle(old_requests))
+      check_eq(#notified, before)
+      stale_ready('遅れた失敗', nil)
+      check_eq(#notified, before)
+      fresh.sessions(function()
+      end)
+      check_eq(new_requests, { 'sessions.list' })
+      check_eq(old_requests, {})
+    end)
+  end)
+
   it('接続先なしの案内にtoken_urlを含める', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
