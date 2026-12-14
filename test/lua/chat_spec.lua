@@ -1217,13 +1217,14 @@ describe('chat pending panel', function()
     check_eq(#responded, 1)
     check_true(#chat_notified >= 0)
     check_true(press('n', '<CR>'))
-    local found_enter = false
-    for _, message in ipairs(chat_notified) do
+    local enter_index = nil
+    for index, message in ipairs(chat_notified) do
       if message:find('送信中', 1, true) ~= nil then
-        found_enter = true
+        enter_index = index
       end
     end
-    check_true(found_enter)
+    check_true(enter_index ~= nil)
+    check_eq(chat_notified_levels[enter_index], vim.log.levels.WARN)
     local input_buf = nil
     for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
       local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
@@ -1235,13 +1236,14 @@ describe('chat pending panel', function()
     vim.api.nvim_set_current_win(vim.fn.bufwinid(input_buf))
     vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '通常' })
     vim.cmd('write')
-    local found_write = false
-    for _, message in ipairs(chat_notified) do
+    local write_index = nil
+    for index, message in ipairs(chat_notified) do
       if message:find('送信中', 1, true) ~= nil then
-        found_write = true
+        write_index = index
       end
     end
-    check_true(found_write)
+    check_true(write_index ~= nil)
+    check_eq(chat_notified_levels[write_index], vim.log.levels.WARN)
     check_eq(#responded, 1)
     check_true(pending_respond_cb ~= nil)
     pending_respond_cb(true)

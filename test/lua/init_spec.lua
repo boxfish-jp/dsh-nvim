@@ -1375,6 +1375,23 @@ describe('init rename cancel', function()
     end)
   end)
 
+  it('renameを引数なしで入力から呼ぶとタイトルを変更したとINFOで1回知らせる', function()
+    with_stubs({}, '入力した名前', function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('タイトルを変更しました', 1, true) ~= nil)
+      check_eq(notified_levels[#notified], vim.log.levels.INFO)
+      check_eq(sent[#sent].method, 'session.rename')
+      check_eq(sent[#sent].params, { sessionId = 's1', title = '入力した名前' })
+    end)
+  end)
+
   it('idleセッションへのcancelでもキャンセルを受け付けたとINFOで1回知らせる', function()
     with_stubs({}, nil, function()
       local sent = {}
