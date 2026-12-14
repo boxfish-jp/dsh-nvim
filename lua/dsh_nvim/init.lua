@@ -342,6 +342,7 @@ function init.search(query)
   end
   local function run(text)
     if text == nil or text == '' then
+      ui.show_error('検索ワードがありません')
       return
     end
     rpc_handle.request('sessions.search', { query = text }, function(search_err, result)
@@ -571,6 +572,7 @@ function init.rename(title)
   end
   local function run(text)
     if text == nil or text == '' then
+      ui.show_error('タイトルがありません')
       return
     end
     rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
@@ -584,6 +586,10 @@ function init.rename(title)
     return
   end
   ui.title_input(run)
+end
+
+function init.keys(word)
+  return ui.show_keys(word)
 end
 
 function init.shutdown()

@@ -64,4 +64,48 @@ describe('plugin commands', function()
       error(err, 2)
     end
   end)
+
+  it('DshKeysコマンドが定義されている', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      check_eq(vim.fn.exists(':DshKeys'), 2)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('DshKeysが絞り込んだ一覧を開く', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshKeys パネル')
+      local found = nil
+      for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_get_name(bufnr):sub(-#'dsh-nvim-keys') == 'dsh-nvim-keys' then
+          found = bufnr
+        end
+      end
+      check_true(found ~= nil)
+      local lines = vim.api.nvim_buf_get_lines(found, 0, -1, false)
+      check_eq(#lines, 3)
+      for _, line in ipairs(lines) do
+        check_true(line:find('パネル', 1, true) ~= nil)
+      end
+      local winid = vim.fn.bufwinid(found)
+      if winid ~= -1 then
+        vim.api.nvim_win_close(winid, true)
+      end
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
 end)

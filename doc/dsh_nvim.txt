@@ -24,6 +24,7 @@
 :DshRelease                   開いているセッションを閉じる
 :DshPrompt                    入力して送信する
 :DshChat                      チャット画面を開く・戻る（トグル）
+:DshKeys [word]               コマンドとキーの一覧を表示する（wordで絞り込み）
 :DshCancel                    実行中を取り消す
 :DshOlder                     古い履歴を読み込む
 :DshRename [title]           開いているセッションに名前を付ける（引数省略時は入力）

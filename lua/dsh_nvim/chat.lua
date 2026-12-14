@@ -100,6 +100,7 @@ local function ensure_placeholder()
   vim.api.nvim_buf_set_lines(placeholder_buf, 0, -1, false, {
     '開いているセッションがありません',
     'ツリーや :DshList でセッションを選んでください',
+    '送信は入力欄で :w、生成停止は <C-c> かダブルEsc',
   })
   vim.api.nvim_set_option_value('modifiable', false, { buf = placeholder_buf })
   return placeholder_buf

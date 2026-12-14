@@ -1408,6 +1408,78 @@ describe('init disconnect', function()
     end)
   end)
 
+  it('0件の一覧でセッションが無いと知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {} })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_true(notified[#notified]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('subagentだけの一覧でもセッションが無いと知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's2', title = '子', status = 'busy', origin = 'subagent' } } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_true(notified[#notified]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('空の検索ワードで知らせる', function()
+    with_stubs({}, '', function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      fresh.search('')
+      check_true(notified[#notified]:find('検索ワードがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('空のタイトルで知らせる', function()
+    with_stubs({}, '', function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('タイトルがありません', 1, true) ~= nil)
+    end)
+  end)
+
   it('setupなしの案内にnode_cmdとDSH_NVIM_NODEを含める', function()
     with_stubs({}, nil, function()
       without_env(env_names, function()
