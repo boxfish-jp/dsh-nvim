@@ -633,10 +633,11 @@ end
 
 function init.status()
   local pending = state.pending_count(mirror)
+  local busy = state.busy_count(mirror)
   if mirror.open ~= nil then
-    return ui.status_string(connected(), { status = mirror.open.status }, pending)
+    return ui.status_string(connected(), { status = mirror.open.status }, pending, busy)
   end
-  return ui.status_string(connected(), nil, pending)
+  return ui.status_string(connected(), nil, pending, busy)
 end
 
 -- Lua の検索規則で require('dsh_nvim') と require('dsh_nvim.init') が同じファイルに解決されるため、両名で同一実体を返す

@@ -107,5 +107,18 @@ end
 function state.pending_count(mirror)
   return #mirror.pending_order
 end
+function state.busy_count(mirror)
+  local open_id = nil
+  if mirror.open ~= nil then
+    open_id = mirror.open.id
+  end
+  local count = 0
+  for id, session in pairs(mirror.sessions) do
+    if id ~= open_id and session.status == 'busy' then
+      count = count + 1
+    end
+  end
+  return count
+end
 
 return state
