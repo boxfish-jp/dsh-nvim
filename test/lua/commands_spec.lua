@@ -51,6 +51,27 @@ describe('plugin commands', function()
     check_true(#notified >= 4)
   end)
 
+  it('全コマンドにdescが付く', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      local commands = vim.api.nvim_get_commands({})
+      for _, name in ipairs({
+        'DshConnect', 'DshList', 'DshRefresh', 'DshNew', 'DshSearch', 'DshOpen',
+        'DshRelease', 'DshPrompt', 'DshChat', 'DshCancel', 'DshOlder', 'DshRename', 'DshShutdown',
+      }) do
+        check_true(commands[name] ~= nil)
+        check_true(type(commands[name].definition) == 'string' and commands[name].definition ~= '')
+      end
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
   it('DshChatコマンドが定義されている', function()
     stub_ui()
     local ok, err = pcall(function()
