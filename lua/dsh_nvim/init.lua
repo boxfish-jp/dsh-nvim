@@ -192,7 +192,11 @@ local function meaningful_log_line(text)
       and trimmed ~= 'Error'
       and trimmed:match('^[A-Z][A-Za-z]*Error$') == nil
       and trimmed:match('^at%s') == nil
+      and trimmed ~= '^'
+      and trimmed:find('%($') == nil
+      and trimmed:match('^Node%.js v') == nil
       and trimmed:match('^%S+:%d+:%d+') == nil
+      and trimmed:match('^%S+:%d+$') == nil
       and trimmed:match('^file://[^%s]+:%d+') == nil then
       return trimmed
     end

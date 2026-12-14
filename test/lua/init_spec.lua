@@ -219,7 +219,7 @@ describe('init connect', function()
       local fresh = fresh_init()
       bridge_responses = { { defer = true } }
       fresh.connect('http://127.0.0.1:9/?token=t')
-      bridge_options.on_log('bridge startup failed: Error\nconnect to http://127.0.0.1:9/connect failed\n    at fetch (node:internal/deps/undici:1:1)')
+      bridge_options.on_log('node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\nbridge startup failed: Error\nconnect to http://127.0.0.1:9/connect failed\n    at fetch (node:internal/deps/undici:1:1)')
       check_eq(#notified, 0)
       pending_ready[1]('hello に失敗しました: channel closed')
       check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect to http://127.0.0.1:9/connect failed（URL・サーバ・tokenを確認してください）' })
