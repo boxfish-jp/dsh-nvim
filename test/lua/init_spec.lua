@@ -1437,6 +1437,37 @@ describe('init disconnect', function()
     end)
   end)
 
+  it('旧世代の通知は無視し現行通知は効く', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        { defer = true },
+        {
+          err = nil,
+          handle = {
+            request = function()
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local first_options = bridge_options
+      bridge_options.on_exit(1)
+      fresh.connect('http://y/?token=t')
+      check_eq(fresh.pending_icon('s1'), nil)
+      first_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'old1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(fresh.pending_icon('s1'), nil)
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'new1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(fresh.pending_icon('s1'), '!')
+    end)
+  end)
+
   it('接続先なしの案内にtoken_urlを含める', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()

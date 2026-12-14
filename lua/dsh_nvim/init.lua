@@ -226,7 +226,12 @@ function init.connect(url)
     node_cmd = config.node_cmd,
     bridge_entry = config.bridge_entry,
     token_url = token_url,
-    on_notification = on_notification,
+    on_notification = function(method, params)
+      if generation ~= connection_generation then
+        return
+      end
+      on_notification(method, params)
+    end,
     on_log = function(line)
       if generation ~= connection_generation then
         return
