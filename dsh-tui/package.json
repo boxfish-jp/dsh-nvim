@@ -1,0 +1,16 @@
+{
+  "name": "dsh-nvim-profile-dsh-tui",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@deepseek-harness-tui/dsh-tui": "0.21.2"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-harness-tui/dsh-tui"
+      ]
+    }
+  }
+}

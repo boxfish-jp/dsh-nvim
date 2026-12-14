@@ -1,2 +1,7 @@
 node_modules/
 .npm-cache/
+.nix-cache/
+result
+result-*
+.worktrees/
+.dsh-home/
