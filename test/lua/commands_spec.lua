@@ -94,7 +94,7 @@ describe('plugin commands', function()
       end
       check_true(found ~= nil)
       local lines = vim.api.nvim_buf_get_lines(found, 0, -1, false)
-      check_eq(#lines, 3)
+      check_eq(#lines, 4)
       for _, line in ipairs(lines) do
         check_true(line:find('パネル', 1, true) ~= nil)
       end

@@ -308,7 +308,7 @@ describe('ui.key_lines', function()
 
   it('部分一致で絞り込む', function()
     local lines = ui.key_lines('パネル')
-    check_eq(#lines, 3)
+    check_eq(#lines, 4)
     for _, line in ipairs(lines) do
       check_true(line:find('パネル', 1, true) ~= nil)
     end
