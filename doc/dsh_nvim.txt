@@ -82,5 +82,6 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 `nix run .#full` では `<leader>c`（space+c）でも開閉します。
 `nix run .#full` では Ctrl+h/j/k/l で窓を移動します。
 チャット画面では Ctrl+C で生成を止めます。
+ダブルEsc（500ms以内）でも生成を取り消します（パネル表示中を除く）。
 
  vim:tw=78:ts=8:ft=help:norl:
