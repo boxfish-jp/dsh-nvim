@@ -153,6 +153,24 @@ describe('chat window', function()
     check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: 仕事のセッション | :wで送信')
   end)
 
+  it('見出しの更新で名前の変更が反映される', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local session_title = '旧名前'
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return session_title
+    end
+    chat.open()
+    local hist = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 旧名前 | Enterで折りたたみを開閉')
+    session_title = '新名前'
+    chat.update_winbar()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 新名前 | Enterで折りたたみを開閉')
+  end)
+
   it('セッションが無ければ見出しにその旨と送信ヒントを出す', function()
     local chat = fresh_chat()
     chat.open()

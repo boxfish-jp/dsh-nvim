@@ -1414,6 +1414,41 @@ describe('init open_session_title', function()
       check_eq(fresh.open_session_title(), 's1')
     end)
   end)
+
+  it('改名が成功すると名前を更新する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = '旧名前', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              elseif method == 'session.rename' then
+                callback(nil, { title = params.title })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function()
+      end)
+      fresh.open('s1')
+      fresh.rename('新名前')
+      check_eq(fresh.open_session_title(), '新名前')
+    end)
+  end)
 end)
 
 describe('init pending と neo-tree 読み直し', function()

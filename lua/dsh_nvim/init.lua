@@ -708,9 +708,19 @@ function init.rename(title)
     if text == nil or text == '' then
       return
     end
-    rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
+    local target_id = mirror.open.id
+    rpc_handle.request('session.rename', { sessionId = target_id, title = text }, function(err)
       if err ~= nil then
         ui.show_error(err.message)
+        return
+      end
+      local session = mirror.sessions[target_id]
+      if session ~= nil then
+        session.title = text
+      end
+      local chat = chat_module()
+      if chat ~= nil and type(chat.update_winbar) == 'function' then
+        pcall(chat.update_winbar)
       end
     end)
   end

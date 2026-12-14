@@ -1002,6 +1002,10 @@ function chat.on_render(bufnr)
   end
 end
 
+function chat.update_winbar()
+  apply_winbars()
+end
+
 function chat.open(target_bufnr)
   if chat.is_open() then
     if vim.api.nvim_get_current_tabpage() ~= tabpage then
