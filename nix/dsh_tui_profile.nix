@@ -17,13 +17,13 @@ stdenv.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src;
     pnpm = pnpm_10;
     fetcherVersion = 3;
-    hash = "sha256-2R+ojZXQcyy+DQL3LaXGZWv+Wh4uvXo446RMj9lfEyE=";
+    hash = "sha256-iBWAJP8JHSt9h6qiWi/CMwGSY4R7PCNsGnSby665ppk=";
   };
   dontBuild = true;
   installPhase = ''
     runHook preInstall
     mkdir -p $out/share/profile
-    cp package.json cordis.yml cordis.patch.yml pnpm-workspace.yaml $out/share/profile/
+    cp package.json pnpm-lock.yaml cordis.yml cordis.patch.yml pnpm-workspace.yaml $out/share/profile/
     mv node_modules $out/share/profile/node_modules
     runHook postInstall
   '';

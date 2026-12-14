@@ -7,6 +7,7 @@ buildNpmPackage {
     hash = "sha512-phmaf91dmom0fQ7aHhLz37fV8jl6NAbpZYCUd3/g8AJ6ifwRvly5bWRr9nzgoAFPJ/n0SGiGgJG9ksaSLmWPKA==";
   };
   sourceRoot = "package";
+  # 版上げ手順: 新版tarballのdependenciesからpackage-lockを再生成してnix/dsh-package-lock.jsonを置換し、npmDepsHashを取り直す
   postPatch = ''
     cp ${./dsh-package-lock.json} package-lock.json
     ${lib.getExe jq} 'del(.devDependencies)' package.json > package.json.tmp
