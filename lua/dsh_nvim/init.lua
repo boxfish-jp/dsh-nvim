@@ -12,7 +12,6 @@ local connecting = false
 local connection_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
-local setup_called = false
 
 local function connected()
   return handle ~= nil
@@ -137,7 +136,6 @@ end
 
 function init.setup(options)
   local given = options or {}
-  setup_called = true
   config = {
     node_cmd = given.node_cmd or env_value('DSH_NVIM_NODE'),
     bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or default_bridge_entry(),
@@ -148,7 +146,7 @@ end
 local function resolved_config()
   local node_cmd = config.node_cmd or env_value('DSH_NVIM_NODE')
   local bridge_entry = config.bridge_entry or env_value('DSH_NVIM_BRIDGE')
-  if bridge_entry == nil and (setup_called or env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
+  if bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
     bridge_entry = default_bridge_entry()
   end
   return {
