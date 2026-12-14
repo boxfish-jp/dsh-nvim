@@ -52,6 +52,8 @@ j/k で選択し Enter で決定する。Esc で後回しにできる。
 
 状態表示用に `require('dsh_nvim').status()` が `dsh:idle` 等の
 文字列を返す。winbar や statusline に組み込める。
+`busy:N` は subagent でないルートセッションのうち表示中以外で busy の件数。
+配下の subagent 実行中は祖先マークでルートが busy になる。件数は一覧取得時点の状態に基づく。
 一覧の材料だけ要る表示（neo-tree 等）は
 `require('dsh_nvim').sessions(function(entries) ... end)` を叩く。
 entries は `{id,title,status,cwd,parentId,origin}` の行の配列で、
