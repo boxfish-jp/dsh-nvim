@@ -9,6 +9,7 @@ local mirror = state.new()
 local buffers = {}
 local handle = nil
 local connecting = false
+local connection_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
 
@@ -176,7 +177,7 @@ function init.connect(url)
     init.setup()
   end
   if config.bridge_entry == nil then
-    ui.show_error('setup が呼ばれていません。--clean を外して起動してください')
+    ui.show_error('setup が呼ばれていません。setup({ node_cmd = ..., bridge_entry = ... }) か環境変数 DSH_NVIM_NODE / DSH_NVIM_BRIDGE を設定してください（--clean を外すと同梱ラッパーの setup が走ります）')
     return
   end
   if connected() or connecting then
@@ -188,14 +189,16 @@ function init.connect(url)
     token_url = config.token_url
   end
   if token_url == nil or token_url == '' then
-    ui.show_error('接続先がありません。:DshConnect <url> で指定してください')
+    ui.show_error('接続先がありません。:DshConnect <url> で指定するか、setup({ token_url = ... }) を設定してください')
     return
   end
   if vim.fn.filereadable(config.bridge_entry) == 0 then
-    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry)
+    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry .. '（bridge_entry / DSH_NVIM_BRIDGE を確認してください）')
     return
   end
   connecting = true
+  connection_generation = connection_generation + 1
+  local generation = connection_generation
   bridge.open({
     node_cmd = config.node_cmd,
     bridge_entry = config.bridge_entry,
@@ -205,8 +208,14 @@ function init.connect(url)
       ui.show_error(line)
     end,
     on_exit = function()
+      if generation ~= connection_generation then
+        return
+      end
       connecting = false
-      handle = nil
+      if handle ~= nil then
+        handle = nil
+        ui.show_error('切断されました。:DshConnect <url> で再接続してください')
+      end
     end,
   }, function(err, opened)
     connecting = false
@@ -571,6 +580,7 @@ function init.shutdown()
   end
   local rpc_handle = handle
   rpc_handle.request('shutdown', nil, function()
+    connection_generation = connection_generation + 1
     rpc_handle.close()
     handle = nil
     ui.show_info('切断しました')

@@ -1315,3 +1315,114 @@ describe('init pending と neo-tree 読み直し', function()
     end)
   end)
 end)
+
+describe('init disconnect', function()
+  local function plain_handle()
+    return {
+      request = function(method, params, callback)
+        if callback ~= nil then
+          callback(nil, {})
+        end
+      end,
+      close = function()
+      end,
+    }
+  end
+
+  it('切断時に再接続の案内を1回出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = plain_handle() } }
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 1)
+      bridge_options.on_exit(1)
+      check_eq(#notified, 2)
+      check_true(notified[2]:find('切断されました', 1, true) ~= nil)
+      check_true(notified[2]:find(':DshConnect <url>', 1, true) ~= nil)
+      check_eq(fresh.status(), 'dsh:--')
+      bridge_options.on_exit(1)
+      check_eq(#notified, 2)
+    end)
+  end)
+
+  it('shutdown後の切断はエラーにしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = plain_handle() } }
+      fresh.connect('http://x/?token=t')
+      fresh.shutdown()
+      check_eq(#notified, 2)
+      check_true(notified[2]:find('切断しました', 1, true) ~= nil)
+      bridge_options.on_exit(0)
+      check_eq(#notified, 2)
+      check_eq(fresh.status(), 'dsh:--')
+    end)
+  end)
+
+  it('接続が成立する前に切断されても案内を出さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 0)
+      bridge_options.on_exit(1)
+      check_eq(#notified, 0)
+    end)
+  end)
+
+  it('shutdownして再接続した接続を旧切断で壊さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        { err = nil, handle = plain_handle() },
+        { err = nil, handle = plain_handle() },
+      }
+      fresh.connect('http://x/?token=t')
+      local first_options = bridge_options
+      fresh.shutdown()
+      fresh.connect('http://y/?token=t')
+      check_eq(fresh.status(), 'dsh:idle')
+      local before = #notified
+      first_options.on_exit(0)
+      check_eq(#notified, before)
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+
+  it('接続先なしの案内にtoken_urlを含める', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.connect('')
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('token_url', 1, true) ~= nil)
+    end)
+  end)
+
+  it('読めないentryの案内にbridge_entryとDSH_NVIM_BRIDGEを含める', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init({ bridge_entry = 'no/such/file.ts' })
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('bridge_entry', 1, true) ~= nil)
+      check_true(notified[1]:find('DSH_NVIM_BRIDGE', 1, true) ~= nil)
+    end)
+  end)
+
+  it('setupなしの案内にnode_cmdとDSH_NVIM_NODEを含める', function()
+    with_stubs({}, nil, function()
+      without_env(env_names, function()
+        reset_init()
+        bridge_options = nil
+        bridge_responses = {}
+        open_count = 0
+        pending_ready = {}
+        local fresh = require('dsh_nvim')
+        fresh.connect('http://x/?token=t')
+        check_eq(#notified, 1)
+        check_true(notified[1]:find('node_cmd', 1, true) ~= nil)
+        check_true(notified[1]:find('DSH_NVIM_NODE', 1, true) ~= nil)
+        check_true(notified[1]:find('DSH_NVIM_BRIDGE', 1, true) ~= nil)
+      end)
+    end)
+  end)
+end)
