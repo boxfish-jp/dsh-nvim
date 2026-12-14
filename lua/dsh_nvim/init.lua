@@ -194,7 +194,9 @@ local function meaningful_log_lines(text)
       and trimmed ~= 'Error'
       and trimmed:match('^[A-Z][A-Za-z]*Error$') == nil
       and trimmed:match('^at%s') == nil
-      and trimmed ~= '^'
+      and trimmed:match('^%^+%s*$') == nil
+      and trimmed:match('^%(node:%d+%)%s') == nil
+      and trimmed:match('^Use node %-%-trace%-warnings') == nil
       and trimmed:find('%($') == nil
       and trimmed:match('^Node%.js v') == nil
       and trimmed:match('^%S+:%d+:%d+') == nil
@@ -258,7 +260,7 @@ local function connection_failure_text(err, startup_reason)
   if candidate:find('usage:', 1, true) ~= nil
     or candidate:find('token-url', 1, true) ~= nil
     or candidate:find('token url must carry', 1, true) ~= nil then
-    return '接続できませんでした: 接続URLの形式が違います（?token=...付きのURLを確認してください）'
+    return '接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）'
   end
   if candidate:find('接続できませんでした', 1, true) ~= nil then
     return candidate
