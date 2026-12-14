@@ -151,6 +151,7 @@ local function notify_connected()
   end
 end
 
+-- TS側 log_failure のラベル文字列の複製（src/main.ts / src/runtime/startup.ts）
 local log_labels = {
   'bridge startup failed',
   'runtime close failed',
@@ -175,16 +176,17 @@ local function trimmed_line(line)
       break
     end
   end
-  local class_message = trimmed:match('^[A-Z][A-Za-z]*Error:%s*(.+)$')
+  local class_message = trimmed:match('^[A-Z][A-Za-z]*Error:%s*(.+)$') or trimmed:match('^Error:%s*(.+)$')
   if class_message ~= nil then
     trimmed = class_message:match('^%s*(.-)%s*$') or ''
   end
   return trimmed
 end
 
-local function meaningful_log_line(text)
+local function meaningful_log_lines(text)
+  local lines = {}
   if text == nil then
-    return nil
+    return lines
   end
   for line in tostring(text):gmatch('[^\n]+') do
     local trimmed = trimmed_line(line)
@@ -198,17 +200,52 @@ local function meaningful_log_line(text)
       and trimmed:match('^%S+:%d+:%d+') == nil
       and trimmed:match('^%S+:%d+$') == nil
       and trimmed:match('^file://[^%s]+:%d+') == nil then
-      return trimmed
+      lines[#lines + 1] = trimmed
     end
   end
-  return nil
+  return lines
 end
 
-local function connection_failure_text(err, logs)
-  local candidate = meaningful_log_line(err)
-  local log_line = meaningful_log_line(table.concat(logs, '\n'))
-  if log_line ~= nil and (candidate == nil or candidate:find('channel closed', 1, true) ~= nil or candidate:find('hello に失敗しました', 1, true) ~= nil) then
-    candidate = log_line
+local function meaningful_log_line(text)
+  return meaningful_log_lines(text)[1]
+end
+
+local function is_wrapper_line(line)
+  return line ~= nil and line:match('^connect to %S+/connect failed$') ~= nil
+end
+
+local function cause_line_after_wrapper(lines)
+  local seen = false
+  local fallback = nil
+  for _, line in ipairs(lines) do
+    if seen then
+      if fallback == nil then
+        fallback = line
+      end
+      if line ~= 'fetch failed' then
+        return line
+      end
+    elseif is_wrapper_line(line) then
+      seen = true
+    end
+  end
+  return fallback
+end
+
+local function connection_failure_text(err, startup_reason)
+  local err_lines = meaningful_log_lines(err)
+  local candidate = err_lines[1]
+  if startup_reason ~= nil and (candidate == nil or candidate:find('channel closed', 1, true) ~= nil) then
+    candidate = startup_reason
+  elseif is_wrapper_line(candidate) then
+    candidate = cause_line_after_wrapper(err_lines) or candidate
+  end
+  local hello_rest = candidate ~= nil and candidate:match('^hello に失敗しました:%s*(.*)$') or nil
+  if hello_rest ~= nil then
+    if hello_rest == '' or hello_rest == 'channel closed' then
+      return '接続できませんでした（URL・サーバ・tokenを確認してください）'
+    end
+    candidate = hello_rest:match('^%s*(.-)%s*$') or hello_rest
   end
   if candidate == nil or candidate == '' then
     return '接続できませんでした（URL・サーバ・tokenを確認してください）'
@@ -274,7 +311,21 @@ function init.connect(url)
     return
   end
   connecting = true
-  local startup_logs = {}
+  local startup_reason = nil
+  local awaiting_cause = false
+  local function remember_log_line(line)
+    for _, meaning in ipairs(meaningful_log_lines(line)) do
+      if startup_reason == nil then
+        startup_reason = meaning
+        awaiting_cause = is_wrapper_line(meaning)
+      elseif awaiting_cause then
+        startup_reason = meaning
+        if meaning ~= 'fetch failed' then
+          awaiting_cause = false
+        end
+      end
+    end
+  end
   local connection_ready = false
   bridge.open({
     node_cmd = config.node_cmd,
@@ -283,11 +334,7 @@ function init.connect(url)
     on_notification = on_notification,
     on_log = function(line)
       if not connection_ready then
-        for log_line in tostring(line):gmatch('[^\n]+') do
-          if log_line:find('%S') ~= nil then
-            startup_logs[#startup_logs + 1] = log_line
-          end
-        end
+        remember_log_line(line)
         return
       end
       local reason = meaningful_log_line(line)
@@ -302,7 +349,7 @@ function init.connect(url)
   }, function(err, opened)
     connecting = false
     if err ~= nil then
-      ui.show_error(connection_failure_text(err, startup_logs))
+      ui.show_error(connection_failure_text(err, startup_reason))
       return
     end
     connection_ready = true
