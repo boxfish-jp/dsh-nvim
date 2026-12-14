@@ -799,6 +799,58 @@ local function visible_session_id()
   return nil
 end
 
+local function winbar_text(text)
+  return text:gsub('[\r\n]+', ' '):gsub('%%', '%%%%')
+end
+
+local function winbar_label()
+  local session_id = visible_session_id()
+  if session_id == nil then
+    return 'セッションなし'
+  end
+  local appmod = app()
+  if type(appmod.open_session_id) == 'function' and type(appmod.open_session_title) == 'function' then
+    local ok_id, open_id = pcall(appmod.open_session_id)
+    if ok_id and open_id == session_id then
+      local ok_title, title = pcall(appmod.open_session_title)
+      if ok_title and type(title) == 'string' and title ~= '' then
+        return winbar_text(title)
+      end
+    end
+  end
+  return winbar_text(session_id)
+end
+
+local function apply_winbars()
+  local label = winbar_label()
+  if win_valid(hist_win) then
+    pcall(vim.api.nvim_set_option_value, 'winbar', 'dsh-nvim: ' .. label .. ' | Enterで折りたたみを開閉', { win = hist_win })
+  end
+  if win_valid(input_win) then
+    pcall(vim.api.nvim_set_option_value, 'winbar', 'dsh-nvim: ' .. label .. ' | :wで送信', { win = input_win })
+  end
+end
+
+local function discard_empty_buffer(bufnr)
+  if type(bufnr) ~= 'number' or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if vim.api.nvim_buf_get_name(bufnr) ~= '' then
+    return
+  end
+  if vim.api.nvim_get_option_value('modified', { buf = bufnr }) then
+    return
+  end
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  if #lines ~= 1 or lines[1] ~= '' then
+    return
+  end
+  if #vim.fn.win_findbuf(bufnr) > 0 then
+    return
+  end
+  pcall(vim.api.nvim_buf_delete, bufnr, { force = true })
+end
+
 local function request_for_visible()
   local ok, request = pcall(function()
     local session_id = visible_session_id()
@@ -923,6 +975,7 @@ function chat.show(bufnr)
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   ui.apply_folds(hist_win)
+  apply_winbars()
   follow = true
   scroll_bottom()
   if switching then
@@ -961,11 +1014,13 @@ function chat.open(target_bufnr)
       chat.show(target_bufnr)
     end
     sync_panel_with_pending(true)
+    apply_winbars()
     if panel_state == nil then
       vim.api.nvim_set_current_win(input_win)
     end
     return
   end
+  local spare_buf = nil
   if tab_valid() then
     if vim.api.nvim_get_current_tabpage() ~= tabpage then
       prev_tab = vim.api.nvim_get_current_tabpage()
@@ -987,6 +1042,7 @@ function chat.open(target_bufnr)
   else
     prev_tab = vim.api.nvim_get_current_tabpage()
     vim.cmd('tabnew')
+    spare_buf = vim.api.nvim_get_current_buf()
     tabpage = vim.api.nvim_get_current_tabpage()
     hist_win = vim.api.nvim_get_current_win()
     vim.cmd('belowright split')
@@ -998,6 +1054,8 @@ function chat.open(target_bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
   sync_panel_with_pending(true)
+  discard_empty_buffer(spare_buf)
+  apply_winbars()
   if panel_state == nil then
     vim.api.nvim_set_current_win(input_win)
   end

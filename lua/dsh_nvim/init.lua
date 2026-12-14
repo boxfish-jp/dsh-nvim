@@ -491,6 +491,22 @@ function init.open_session_id()
   return mirror.open.id
 end
 
+function init.open_session_title()
+  if mirror.open == nil then
+    return nil
+  end
+  local session = mirror.sessions[mirror.open.id]
+  if session ~= nil then
+    if type(session.title) == 'string' and session.title ~= '' then
+      return session.title
+    end
+    if type(session.snippet) == 'string' and session.snippet ~= '' then
+      return session.snippet
+    end
+  end
+  return mirror.open.id
+end
+
 function init.session_id_for_buffer(bufnr)
   for session_id, buf in pairs(buffers) do
     if buf == bufnr then

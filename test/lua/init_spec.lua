@@ -1320,6 +1320,51 @@ describe('init chat open', function()
   end)
 end)
 
+describe('init open_session_title', function()
+  it('一覧で覚えた名前を返す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = '仕事', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function()
+      end)
+      fresh.open('s1')
+      check_eq(fresh.open_session_title(), '仕事')
+    end)
+  end)
+
+  it('名前が無ければセッションidを返す', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(fresh.open_session_title(), 's1')
+    end)
+  end)
+end)
+
 describe('init pending と neo-tree 読み直し', function()
   it('pendingが増えるとneotreeの読み直し口を呼ぶ', function()
     with_stubs({}, nil, function()

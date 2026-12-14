@@ -98,6 +98,22 @@ local function keymap_of(bufnr, mode, lhs)
   return nil
 end
 
+local function empty_unnamed_loaded_count()
+  local count = 0
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(bufnr)
+      and vim.api.nvim_buf_get_name(bufnr) == ''
+      and vim.api.nvim_buf_is_loaded(bufnr)
+      and not vim.api.nvim_get_option_value('modified', { buf = bufnr }) then
+      local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+      if #lines == 1 and lines[1] == '' then
+        count = count + 1
+      end
+    end
+  end
+  return count
+end
+
 describe('chat window', function()
   it('開くと2窓のタブができて入力にフォーカスする', function()
     local chat = fresh_chat()
@@ -120,6 +136,40 @@ describe('chat window', function()
     local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(hist), 0, -1, false)
     check_true(#lines >= 1)
     check_true(lines[1]:find('セッション') ~= nil)
+  end)
+
+  it('窓の見出しにセッション名と送信ヒントを出す', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return '仕事のセッション'
+    end
+    chat.open()
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 仕事のセッション | Enterで折りたたみを開閉')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: 仕事のセッション | :wで送信')
+  end)
+
+  it('セッションが無ければ見出しにその旨と送信ヒントを出す', function()
+    local chat = fresh_chat()
+    chat.open()
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: セッションなし | Enterで折りたたみを開閉')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: セッションなし | :wで送信')
+  end)
+
+  it('開くたびに空の無名バッファを増やさない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local before = empty_unnamed_loaded_count()
+    chat.open()
+    check_eq(empty_unnamed_loaded_count(), before)
+    vim.cmd('tabclose')
+    chat.open()
+    check_eq(empty_unnamed_loaded_count(), before)
   end)
 
   it('toggleで前のタブに戻り再び開ける', function()
