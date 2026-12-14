@@ -519,7 +519,7 @@ function init.cancel()
     if err ~= nil then
       ui.show_error(err.message)
     else
-      ui.show_info('生成を取り消しました')
+      ui.show_info('キャンセルを受け付けました')
     end
   end)
 end
