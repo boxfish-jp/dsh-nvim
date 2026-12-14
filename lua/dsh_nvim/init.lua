@@ -12,6 +12,7 @@ local connecting = false
 local connection_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
+local setup_called = false
 
 local function connected()
   return handle ~= nil
@@ -128,28 +129,37 @@ local function env_value(name)
   return value
 end
 
-function init.setup(options)
+local function default_bridge_entry()
   local source = debug.getinfo(1, 'S').source:sub(2)
   local root = vim.fn.fnamemodify(source, ':h:h:h')
+  return root .. '/src/runtime/startup.ts'
+end
+
+function init.setup(options)
   local given = options or {}
+  setup_called = true
   config = {
     node_cmd = given.node_cmd or env_value('DSH_NVIM_NODE'),
-    bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or (root .. '/src/runtime/startup.ts'),
+    bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or default_bridge_entry(),
     token_url = given.token_url,
   }
 end
 
-function init.config()
-  if config.bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
-    init.setup()
+local function resolved_config()
+  local node_cmd = config.node_cmd or env_value('DSH_NVIM_NODE')
+  local bridge_entry = config.bridge_entry or env_value('DSH_NVIM_BRIDGE')
+  if bridge_entry == nil and (setup_called or env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
+    bridge_entry = default_bridge_entry()
   end
-  local source = debug.getinfo(1, 'S').source:sub(2)
-  local root = vim.fn.fnamemodify(source, ':h:h:h')
   return {
-    node_cmd = bridge.resolve_node(config.node_cmd),
-    bridge_entry = config.bridge_entry or (root .. '/src/runtime/startup.ts'),
-    token_url = config.token_url,
+    node_cmd = bridge.resolve_node(node_cmd),
+    bridge_entry = bridge_entry,
+    has_token_url = config.token_url ~= nil and config.token_url ~= '',
   }
+end
+
+function init.config()
+  return resolved_config()
 end
 
 local function notify_connected()

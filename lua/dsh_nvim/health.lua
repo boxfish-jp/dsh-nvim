@@ -1,5 +1,6 @@
 local health = {}
 
+-- package.json の engines.node（>=24）と揃える。src/doctor.ts の node_check も同じ要求。
 local REQUIRED_NODE_MAJOR = 24
 
 local function plugin_root()
@@ -34,12 +35,14 @@ function health.check()
       vim.health.error('node の major が足りません: ' .. version .. '（major ' .. REQUIRED_NODE_MAJOR .. ' 以上が必要です）')
     end
   end
-  if vim.fn.filereadable(resolved.bridge_entry) == 1 then
+  if resolved.bridge_entry == nil then
+    vim.health.error('setup が呼ばれていません。setup({ node_cmd = ..., bridge_entry = ... }) か環境変数 DSH_NVIM_NODE / DSH_NVIM_BRIDGE を設定してください（--clean を外すと同梱ラッパーの setup が走ります）')
+  elseif vim.fn.filereadable(resolved.bridge_entry) == 1 then
     vim.health.ok('bridge: ' .. resolved.bridge_entry)
   else
     vim.health.error('bridge が見つかりません: ' .. resolved.bridge_entry .. '（bridge_entry / DSH_NVIM_BRIDGE を確認してください）')
   end
-  if resolved.token_url ~= nil and resolved.token_url ~= '' then
+  if resolved.has_token_url then
     vim.health.ok('token_url が設定されています')
   else
     vim.health.info('token_url 未設定（:DshConnect <url> で指定できます）')
