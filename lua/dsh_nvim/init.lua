@@ -221,11 +221,13 @@ local function cause_line_after_wrapper(lines)
   local fallback = nil
   for _, line in ipairs(lines) do
     if seen then
-      if fallback == nil then
-        fallback = line
-      end
-      if line ~= 'fetch failed' then
-        return line
+      if not is_wrapper_line(line) then
+        if fallback == nil then
+          fallback = line
+        end
+        if line ~= 'fetch failed' then
+          return line
+        end
       end
     elseif is_wrapper_line(line) then
       seen = true
@@ -320,7 +322,7 @@ function init.connect(url)
       if startup_reason == nil then
         startup_reason = meaning
         awaiting_cause = is_wrapper_line(meaning)
-      elseif awaiting_cause then
+      elseif awaiting_cause and not is_wrapper_line(meaning) then
         startup_reason = meaning
         if meaning ~= 'fetch failed' then
           awaiting_cause = false
