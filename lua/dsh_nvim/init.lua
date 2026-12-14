@@ -357,7 +357,10 @@ function init.search(query)
     return
   end
   local function run(text)
-    if text == nil or text == '' then
+    if text == nil then
+      return
+    end
+    if text == '' then
       ui.show_error('検索ワードがありません')
       return
     end
@@ -587,7 +590,10 @@ function init.rename(title)
     return
   end
   local function run(text)
-    if text == nil or text == '' then
+    if text == nil then
+      return
+    end
+    if text == '' then
       ui.show_error('タイトルがありません')
       return
     end

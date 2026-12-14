@@ -1514,6 +1514,19 @@ describe('init disconnect', function()
     end)
   end)
 
+  it('検索入力のキャンセルでは知らせない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      local before = #notified
+      fresh.search('')
+      check_eq(#notified, before)
+    end)
+  end)
+
   it('空のタイトルで知らせる', function()
     with_stubs({}, '', function()
       local sent = {}
@@ -1525,6 +1538,19 @@ describe('init disconnect', function()
       fresh.rename('')
       check_eq(#notified, before + 1)
       check_true(notified[#notified]:find('タイトルがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('タイトル入力のキャンセルでは知らせない', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('')
+      check_eq(#notified, before)
     end)
   end)
 
