@@ -1603,3 +1603,67 @@ describe('init disconnect', function()
     end)
   end)
 end)
+describe('init status', function()
+  it('接続中で別セッションがbusyならbusy:Nを含む', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'A', status = 'idle' },
+                  { id = 's2', title = 'B', status = 'busy' },
+                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function(entries)
+      end)
+      check_eq(fresh.status(), 'dsh:idle busy:1')
+    end)
+  end)
+  it('開いているセッションがあり配下のsubagentがbusyなら祖先側のbusy:Nを含む', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'A', status = 'idle' },
+                  { id = 's2', title = 'B', status = 'idle' },
+                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function(entries)
+      end)
+      fresh.open('s1')
+      check_eq(fresh.status(), 'dsh:idle busy:1')
+    end)
+  end)
+end)
