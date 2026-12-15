@@ -58,3 +58,7 @@ end, { nargs = '?', desc = '開いているセッションに名前を付ける'
 vim.api.nvim_create_user_command('DshShutdown', function()
   init().shutdown()
 end, { nargs = 0, desc = '切断する' })
+
+vim.api.nvim_create_user_command('DshKeys', function(options)
+  init().keys(options.args)
+end, { nargs = '?', desc = 'コマンドとキーマップの一覧を表示する' })

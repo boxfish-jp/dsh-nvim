@@ -101,6 +101,7 @@ local function ensure_placeholder()
   vim.api.nvim_buf_set_lines(placeholder_buf, 0, -1, false, {
     '開いているセッションがありません',
     'ツリーや :DshList でセッションを選んでください',
+    '送信は入力欄で :w、生成停止は <C-c> かダブルEsc',
   })
   vim.api.nvim_set_option_value('modifiable', false, { buf = placeholder_buf })
   return placeholder_buf
@@ -115,6 +116,62 @@ end
 
 local function panel_window_valid()
   return type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)
+end
+
+local ESCAPE_DOUBLE_WINDOW_MS = 500
+
+local last_escape_ms = nil
+
+local function escape_now_ms()
+  return vim.uv.now()
+end
+
+local function panel_visible()
+  return panel_state ~= nil and panel_state.dismissed == false and panel_window_valid()
+end
+
+local function register_escape(now_ms)
+  local previous = last_escape_ms
+  last_escape_ms = now_ms
+  if previous ~= nil and now_ms - previous >= 0 and now_ms - previous <= ESCAPE_DOUBLE_WINDOW_MS then
+    last_escape_ms = nil
+    return true
+  end
+  return false
+end
+
+-- 戻り値は「今回のEscで生成を取り消したかどうか」
+local function escape_cancel(now_ms)
+  if panel_visible() then
+    last_escape_ms = nil
+    return false
+  end
+  if register_escape(now_ms) then
+    cancel()
+    return true
+  end
+  return false
+end
+
+-- 戻り値は「今回のEscで生成を取り消したかどうか」
+local function escape_from_insert(now_ms)
+  local stop = false
+  if panel_visible() then
+    last_escape_ms = nil
+  elseif register_escape(now_ms) then
+    cancel()
+    stop = true
+  end
+  vim.cmd('stopinsert')
+  return stop
+end
+
+local function escape_cancel_key()
+  return escape_cancel(escape_now_ms())
+end
+
+local function escape_from_insert_key()
+  return escape_from_insert(escape_now_ms())
 end
 
 local suppress_panel_close = false
@@ -554,6 +611,7 @@ local function retire_panel_state(state)
 end
 
 local function panel_cancel()
+  last_escape_ms = nil
   keep_panel_pending()
   return_to_input()
 end
@@ -764,6 +822,8 @@ local function ensure_input_buf()
     end,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
+  vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = input_buf, silent = true })
+  vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = input_buf, silent = true })
   return input_buf
 end
 
@@ -974,6 +1034,8 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = hist_win })
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
+  vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = bufnr, silent = true })
   ui.apply_folds(hist_win)
   apply_winbars()
   follow = true
@@ -1076,5 +1138,9 @@ function chat.toggle()
   end
   chat.open()
 end
+
+-- テスト用シーム。時刻を注入してダブルEsc検知を検証するためのもので、本番コードからは呼ばない
+chat._escape_cancel = escape_cancel
+chat._escape_from_insert = escape_from_insert
 
 return chat

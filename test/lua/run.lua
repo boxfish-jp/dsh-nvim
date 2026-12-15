@@ -67,6 +67,7 @@ function check_true(value)
   end
 end
 
+require('health_spec')
 require('codec_spec')
 require('state_spec')
 require('rpc_spec')

@@ -329,3 +329,85 @@ describe('ui notification', function()
     })
   end)
 end)
+
+describe('ui.key_lines', function()
+  local function contains(lines, needle)
+    for _, line in ipairs(lines) do
+      if line:find(needle, 1, true) ~= nil then
+        return true
+      end
+    end
+    return false
+  end
+
+  it('絞り込みなしではコマンドとキーの全行を返す', function()
+    local lines = ui.key_lines(nil)
+    check_true(contains(lines, ':DshConnect'))
+    check_true(contains(lines, ':DshKeys'))
+    check_true(contains(lines, ':w'))
+    check_true(contains(lines, '<C-c>'))
+    check_true(contains(lines, 'ダブルEsc'))
+    check_true(contains(lines, '履歴 <CR>'))
+    check_true(contains(lines, 'パネル <Esc>'))
+    check_eq(ui.key_lines(''), lines)
+  end)
+
+  it('部分一致で絞り込む', function()
+    local lines = ui.key_lines('パネル')
+    check_eq(#lines, 4)
+    for _, line in ipairs(lines) do
+      check_true(line:find('パネル', 1, true) ~= nil)
+    end
+    local commands = ui.key_lines(':Dsh')
+    check_eq(#commands, 14)
+    for _, line in ipairs(commands) do
+      check_true(line:find(':Dsh', 1, true) ~= nil)
+    end
+  end)
+
+  it('一致しなければ空を返す', function()
+    check_eq(ui.key_lines('存在しない語xyz'), {})
+  end)
+end)
+
+describe('ui.show_keys', function()
+  it('絞り込んだ行を書換不可バッファで開く', function()
+    local bufnr = ui.show_keys('パネル')
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    check_eq(lines, ui.key_lines('パネル'))
+    check_eq(vim.api.nvim_get_option_value('buftype', { buf = bufnr }), 'nofile')
+    check_eq(vim.api.nvim_get_option_value('modifiable', { buf = bufnr }), false)
+    check_true(vim.api.nvim_buf_get_name(bufnr):sub(-#'dsh-nvim-keys') == 'dsh-nvim-keys')
+    local winid = vim.fn.bufwinid(bufnr)
+    if winid ~= -1 then
+      vim.api.nvim_win_close(winid, true)
+    end
+  end)
+end)
+
+describe('ui.show_sessions', function()
+  it('0件では知らせてnilを返す', function()
+    local saved_notify = vim.notify
+    local notified = {}
+    vim.notify = function(message)
+      notified[#notified + 1] = message
+    end
+    local got = 'unchanged'
+    ui.show_sessions({}, function(choice)
+      got = choice
+    end)
+    vim.notify = saved_notify
+    check_eq(got, nil)
+    check_eq(#notified, 1)
+    check_true(notified[1]:find('セッションがありません', 1, true) ~= nil)
+  end)
+end)
+describe('ui.status_string', function()
+  it('別セッションがbusyのとき件数をbusy:Nで出す', function()
+    check_eq(ui.status_string(true, { status = 'idle' }, 0, 2), 'dsh:idle busy:2')
+  end)
+  it('busyの別セッションが無ければbusy:Nを出さない', function()
+    check_eq(ui.status_string(true, { status = 'idle' }, 0, 0), 'dsh:idle')
+    check_eq(ui.status_string(true, { status = 'idle' }, 0), 'dsh:idle')
+  end)
+end)

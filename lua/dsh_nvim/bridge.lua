@@ -20,7 +20,7 @@ end
 function bridge.open(options, on_ready)
   local node_cmd = bridge.resolve_node(options.node_cmd)
   if node_cmd == nil then
-    on_ready('node が見つかりません。setup({ node_cmd = "..." }) で指定してください')
+    on_ready('node が見つかりません。setup({ node_cmd = "..." }) か環境変数 DSH_NVIM_NODE を設定してください')
     return
   end
   local cmd = bridge.build_command(node_cmd, options.bridge_entry, options.token_url)
