@@ -173,6 +173,128 @@ local function notify_connected()
   end
 end
 
+-- TS側 log_failure のラベル文字列の複製（src/main.ts / src/runtime/startup.ts）
+local log_labels = {
+  'bridge startup failed',
+  'runtime close failed',
+  'notify failed',
+  'session reply failed',
+  'message handling failed',
+  'stdin failed',
+}
+
+local function trimmed_line(line)
+  local trimmed = line:match('^%s*(.-)%s*$') or ''
+  for _ = 1, 3 do
+    if trimmed:sub(1, 9) ~= 'dsh-nvim:' then
+      break
+    end
+    trimmed = trimmed:sub(10):match('^%s*(.-)%s*$') or ''
+  end
+  for _, label in ipairs(log_labels) do
+    local prefix = label .. ':'
+    if trimmed:sub(1, #prefix) == prefix then
+      trimmed = trimmed:sub(#prefix + 1):match('^%s*(.-)%s*$') or ''
+      break
+    end
+  end
+  local class_message = trimmed:match('^[A-Z][A-Za-z]*Error:%s*(.+)$') or trimmed:match('^Error:%s*(.+)$')
+  if class_message ~= nil then
+    trimmed = class_message:match('^%s*(.-)%s*$') or ''
+  end
+  return trimmed
+end
+
+local function meaningful_log_lines(text)
+  local lines = {}
+  if text == nil then
+    return lines
+  end
+  for line in tostring(text):gmatch('[^\n]+') do
+    local trimmed = trimmed_line(line)
+    if trimmed ~= ''
+      and trimmed ~= 'Error'
+      and trimmed ~= 'Error:'
+      and trimmed:match('^[A-Z][A-Za-z]+Error:$') == nil
+      and trimmed:match('^[A-Z][A-Za-z]*Error$') == nil
+      and trimmed:match('^at%s') == nil
+      and trimmed:match('^%^+%s*$') == nil
+      and trimmed:match('^%(node:%d+%)%s') == nil
+      and trimmed:match('^%(?Use `?node %-%-trace%-warnings') == nil
+      and trimmed:find('%($') == nil
+      and trimmed:match('^Node%.js v') == nil
+      and trimmed:match('^%S+:%d+:%d+') == nil
+      and trimmed:match('^%S+:%d+$') == nil
+      and trimmed:match('^file://[^%s]+:%d+') == nil then
+      lines[#lines + 1] = trimmed
+    end
+  end
+  return lines
+end
+
+local function meaningful_log_line(text)
+  return meaningful_log_lines(text)[1]
+end
+
+local function is_wrapper_line(line)
+  return line ~= nil and line:match('^connect to %S+/connect failed$') ~= nil
+end
+
+-- remember_log_line（init.connect）と同じ追随規則のため、片方を変えたらもう片方も合わせる
+local function cause_line_after_wrapper(lines)
+  local seen = false
+  local fallback = nil
+  for _, line in ipairs(lines) do
+    if seen then
+      if not is_wrapper_line(line) then
+        if fallback == nil then
+          fallback = line
+        end
+        if line ~= 'fetch failed' then
+          return line
+        end
+      end
+    elseif is_wrapper_line(line) then
+      seen = true
+    end
+  end
+  return fallback
+end
+
+local function connection_failure_text(err, startup_reason)
+  local err_lines = meaningful_log_lines(err)
+  local candidate = err_lines[1]
+  if startup_reason ~= nil and (candidate == nil or candidate:find('channel closed', 1, true) ~= nil) then
+    candidate = startup_reason
+  elseif is_wrapper_line(candidate) then
+    candidate = cause_line_after_wrapper(err_lines) or candidate
+  end
+  local hello_rest = candidate ~= nil and candidate:match('^hello に失敗しました:%s*(.*)$') or nil
+  if hello_rest ~= nil then
+    if hello_rest == '' or hello_rest == 'channel closed' then
+      return '接続できませんでした（URL・サーバ・tokenを確認してください）'
+    end
+    candidate = hello_rest:match('^%s*(.-)%s*$') or hello_rest
+  end
+  if candidate == nil or candidate == '' then
+    return '接続できませんでした（URL・サーバ・tokenを確認してください）'
+  end
+  if candidate:find('node が見つかりません', 1, true) ~= nil
+    or candidate:find('wire version', 1, true) ~= nil
+    or candidate:find('bridge を起動できませんでした', 1, true) ~= nil then
+    return candidate
+  end
+  if candidate:find('usage:', 1, true) ~= nil
+    or candidate:find('token-url', 1, true) ~= nil
+    or candidate:find('token url must carry', 1, true) ~= nil then
+    return '接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）'
+  end
+  if candidate:find('接続できませんでした', 1, true) ~= nil then
+    return candidate
+  end
+  return '接続できませんでした: ' .. candidate .. '（URL・サーバ・tokenを確認してください）'
+end
+
 function init.on_connected(fn)
   if type(fn) ~= 'function' then
     error('on_connected expects a function', 2)
@@ -220,6 +342,23 @@ function init.connect(url)
   connecting = true
   connection_generation = connection_generation + 1
   local generation = connection_generation
+  local startup_reason = nil
+  local awaiting_cause = false
+  -- cause_line_after_wrapper と同じ追随規則のため、片方を変えたらもう片方も合わせる
+  local function remember_log_line(line)
+    for _, meaning in ipairs(meaningful_log_lines(line)) do
+      if startup_reason == nil then
+        startup_reason = meaning
+        awaiting_cause = is_wrapper_line(meaning)
+      elseif awaiting_cause and not is_wrapper_line(meaning) then
+        startup_reason = meaning
+        if meaning ~= 'fetch failed' then
+          awaiting_cause = false
+        end
+      end
+    end
+  end
+  local connection_ready = false
   bridge.open({
     node_cmd = config.node_cmd,
     bridge_entry = config.bridge_entry,
@@ -234,7 +373,14 @@ function init.connect(url)
       if generation ~= connection_generation then
         return
       end
-      ui.show_error(line)
+      if not connection_ready then
+        remember_log_line(line)
+        return
+      end
+      local reason = meaningful_log_line(line)
+      if reason ~= nil then
+        ui.show_error(reason)
+      end
     end,
     on_exit = function()
       if generation ~= connection_generation then
@@ -252,9 +398,10 @@ function init.connect(url)
     end
     connecting = false
     if err ~= nil then
-      ui.show_error(err)
+      ui.show_error(connection_failure_text(err, startup_reason))
       return
     end
+    connection_ready = true
     handle = opened
     ui.show_info('接続しました')
     notify_connected()
@@ -448,6 +595,22 @@ function init.open_session_id()
   return mirror.open.id
 end
 
+function init.open_session_title()
+  if mirror.open == nil then
+    return nil
+  end
+  local session = mirror.sessions[mirror.open.id]
+  if session ~= nil then
+    if type(session.title) == 'string' and session.title ~= '' then
+      return session.title
+    end
+    if type(session.snippet) == 'string' and session.snippet ~= '' then
+      return session.snippet
+    end
+  end
+  return mirror.open.id
+end
+
 function init.session_id_for_buffer(bufnr)
   for session_id, buf in pairs(buffers) do
     if buf == bufnr then
@@ -602,12 +765,21 @@ function init.rename(title)
       ui.show_error('タイトルがありません')
       return
     end
-    rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
+    local target_id = mirror.open.id
+    rpc_handle.request('session.rename', { sessionId = target_id, title = text }, function(err)
       if err ~= nil then
         ui.show_error(err.message)
-      else
-        ui.show_info('タイトルを変更しました')
+        return
       end
+      local session = mirror.sessions[target_id]
+      if session ~= nil then
+        session.title = text
+      end
+      local chat = chat_module()
+      if chat ~= nil and type(chat.update_winbar) == 'function' then
+        pcall(chat.update_winbar)
+      end
+      ui.show_info('タイトルを変更しました')
     end)
   end
   if title ~= nil and title ~= '' then

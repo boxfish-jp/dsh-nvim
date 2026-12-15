@@ -284,6 +284,52 @@ describe('ui.apply_folds', function()
   end)
 end)
 
+describe('ui notification', function()
+  it('空の通知を文言付きにする', function()
+    local saved_notify = vim.notify
+    local seen = {}
+    vim.notify = function(message)
+      seen[#seen + 1] = message
+    end
+    local ok, err = pcall(function()
+      ui.show_error('')
+      ui.show_error('dsh-nvim: bridge を起動できませんでした')
+      ui.show_info('dsh-nvim: 接続しました')
+    end)
+    vim.notify = saved_notify
+    if not ok then
+      error(err, 2)
+    end
+    check_eq(seen, {
+      'dsh-nvim: エラーが発生しました',
+      'dsh-nvim: bridge を起動できませんでした',
+      'dsh-nvim: 接続しました',
+    })
+  end)
+
+  it('通知のtokenを伏字にする', function()
+    local saved_notify = vim.notify
+    local seen = {}
+    vim.notify = function(message)
+      seen[#seen + 1] = message
+    end
+    local ok, err = pcall(function()
+      ui.show_error('failed at http://127.0.0.1:9/?token=secret123&x=1')
+      ui.show_error('failed at http://x/?TOKEN%3Dsecret456')
+      ui.show_error('failed at http://x/?token%3dsecret789')
+    end)
+    vim.notify = saved_notify
+    if not ok then
+      error(err, 2)
+    end
+    check_eq(seen, {
+      'dsh-nvim: failed at http://127.0.0.1:9/?token=[redacted]&x=1',
+      'dsh-nvim: failed at http://x/?TOKEN%3D[redacted]',
+      'dsh-nvim: failed at http://x/?token%3d[redacted]',
+    })
+  end)
+end)
+
 describe('ui.key_lines', function()
   local function contains(lines, needle)
     for _, line in ipairs(lines) do

@@ -101,6 +101,22 @@ local function keymap_of(bufnr, mode, lhs)
   return nil
 end
 
+local function empty_unnamed_loaded_count()
+  local count = 0
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(bufnr)
+      and vim.api.nvim_buf_get_name(bufnr) == ''
+      and vim.api.nvim_buf_is_loaded(bufnr)
+      and not vim.api.nvim_get_option_value('modified', { buf = bufnr }) then
+      local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+      if #lines == 1 and lines[1] == '' then
+        count = count + 1
+      end
+    end
+  end
+  return count
+end
+
 describe('chat window', function()
   it('開くと2窓のタブができて入力にフォーカスする', function()
     local chat = fresh_chat()
@@ -123,6 +139,58 @@ describe('chat window', function()
     local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(hist), 0, -1, false)
     check_true(#lines >= 1)
     check_true(lines[1]:find('セッション') ~= nil)
+  end)
+
+  it('窓の見出しにセッション名と送信ヒントを出す', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return '仕事のセッション'
+    end
+    chat.open()
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 仕事のセッション | Enterで折りたたみを開閉')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: 仕事のセッション | :wで送信')
+  end)
+
+  it('見出しの更新で名前の変更が反映される', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local session_title = '旧名前'
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return session_title
+    end
+    chat.open()
+    local hist = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 旧名前 | Enterで折りたたみを開閉')
+    session_title = '新名前'
+    chat.update_winbar()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 新名前 | Enterで折りたたみを開閉')
+  end)
+
+  it('セッションが無ければ見出しにその旨と送信ヒントを出す', function()
+    local chat = fresh_chat()
+    chat.open()
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: セッションなし | Enterで折りたたみを開閉')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: セッションなし | :wで送信')
+  end)
+
+  it('開くたびに空の無名バッファを増やさない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local before = empty_unnamed_loaded_count()
+    chat.open()
+    check_eq(empty_unnamed_loaded_count(), before)
+    vim.cmd('tabclose')
+    chat.open()
+    check_eq(empty_unnamed_loaded_count(), before)
   end)
 
   it('案内に送信と生成停止の案内を出す', function()
@@ -542,6 +610,22 @@ describe('chat window', function()
     check_eq(vim.fn.foldclosed(1), -1)
     map.callback()
     check_true(vim.fn.foldclosed(1) ~= -1)
+  end)
+
+  it('折りたたみの無い行のEnterではエラーを出さない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hello', 'world' })
+    vim.b[transcript_buf].dsh_line_kinds = { 'other', 'other' }
+    chat.open()
+    local hist = chat_wins()
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_cursor(hist, { 1, 0 })
+    local map = keymap_of(transcript_buf, 'n', '<CR>')
+    check_true(map ~= nil and type(map.callback) == 'function')
+    local ok, err = pcall(map.callback)
+    check_eq(ok, true)
+    check_eq(err, nil)
+    check_eq(vim.fn.foldclosed(1), -1)
   end)
 end)
 

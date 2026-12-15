@@ -217,6 +217,98 @@ describe('init connect', function()
       check_true(notified[1]:find('DshShutdown') ~= nil)
     end)
   end)
+  it('接続失敗のスタックトレースを理由1行に要約する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://127.0.0.1:9/?token=t')
+      bridge_options.on_log('node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\nbridge startup failed: Error\nconnect to http://127.0.0.1:9/connect failed\nError: connect to http://127.0.0.1:9/connect failed\n    at fetch (node:internal/deps/undici:1:1)\nTypeError\nfetch failed\nTypeError: fetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
+      check_eq(#notified, 0)
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）' })
+    end)
+  end)
+  it('警告行を理由に選ばない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://127.0.0.1:9/?token=t')
+      bridge_options.on_log('Error:\nTypeError:\n(node:1234) ExperimentalWarning: something is experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n^^^\nconnect to http://127.0.0.1:9/connect failed\nfetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）' })
+    end)
+  end)
+  it('通知にtokenを含めない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_log('bridge startup failed: Error\nfailed at http://127.0.0.1:9/?token=leaked-secret')
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('leaked-secret', 1, true) == nil)
+      check_true(notified[1]:find('token=[redacted]', 1, true) ~= nil)
+    end)
+  end)
+  it('cookieの無い接続失敗も潰さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_log('bridge startup failed: Error\nconnect response carried no cookie')
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect response carried no cookie（URL・サーバ・tokenを確認してください）' })
+    end)
+  end)
+  it('hello失敗の具体的な理由は起動ログで上書きしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_log('some startup log reason')
+      pending_ready[1]('hello に失敗しました: down')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした: down（URL・サーバ・tokenを確認してください）' })
+    end)
+  end)
+  it('ログ無しの沈黙死は理由無しで知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした（URL・サーバ・tokenを確認してください）' })
+    end)
+  end)
+  it('接続URLの形式違いを要約する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/')
+      bridge_options.on_log('usage: dsh-nvim <token-url>')
+      pending_ready[1]('hello に失敗しました: channel closed')
+      check_eq(notified, { 'dsh-nvim: 接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）' })
+    end)
+  end)
+  it('node不足の理由はそのまま伝える', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' } }
+      fresh.connect('http://x/?token=t')
+      check_eq(notified, { 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' })
+    end)
+  end)
+  it('接続後のログも意味のある1行だけ出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_log('Error\nruntime exploded\n    at somewhere (file:1:1)')
+      bridge_options.on_log('   ')
+      check_eq(notified, { 'dsh-nvim: 接続しました', 'dsh-nvim: runtime exploded' })
+    end)
+  end)
 end)
 
 describe('init on_connected', function()
@@ -1278,6 +1370,86 @@ describe('init chat open', function()
       check_true(hist_buf ~= nil)
       local lines = vim.api.nvim_buf_get_lines(hist_buf, 0, -1, false)
       check_true(lines[1]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+end)
+
+describe('init open_session_title', function()
+  it('一覧で覚えた名前を返す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = '仕事', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function()
+      end)
+      fresh.open('s1')
+      check_eq(fresh.open_session_title(), '仕事')
+    end)
+  end)
+
+  it('名前が無ければセッションidを返す', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(fresh.open_session_title(), 's1')
+    end)
+  end)
+
+  it('改名が成功すると名前を更新する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = '旧名前', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              elseif method == 'session.rename' then
+                callback(nil, { title = params.title })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function()
+      end)
+      fresh.open('s1')
+      fresh.rename('新名前')
+      check_eq(fresh.open_session_title(), '新名前')
     end)
   end)
 end)

@@ -20,7 +20,7 @@ end
 function bridge.open(options, on_ready)
   local node_cmd = bridge.resolve_node(options.node_cmd)
   if node_cmd == nil then
-    on_ready('dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) か環境変数 DSH_NVIM_NODE を設定してください')
+    on_ready('node が見つかりません。setup({ node_cmd = "..." }) か環境変数 DSH_NVIM_NODE を設定してください')
     return
   end
   local cmd = bridge.build_command(node_cmd, options.bridge_entry, options.token_url)
@@ -32,18 +32,18 @@ function bridge.open(options, on_ready)
     spawn = options.spawn,
   })
   if handle == nil then
-    on_ready(start_error or 'dsh-nvim: bridge を起動できませんでした')
+    on_ready(start_error or 'bridge を起動できませんでした')
     return
   end
   handle.request('hello', { client = 'dsh-nvim', version = 1 }, function(err, result)
     if err ~= nil then
       handle.close()
-      on_ready('dsh-nvim: hello に失敗しました: ' .. err.message)
+      on_ready('hello に失敗しました: ' .. err.message)
       return
     end
     if type(result) ~= 'table' or result.version ~= 1 then
       handle.close()
-      on_ready('dsh-nvim: wire version が合いません')
+      on_ready('wire version が合いません')
       return
     end
     on_ready(nil, handle)
