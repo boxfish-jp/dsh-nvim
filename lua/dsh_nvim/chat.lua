@@ -1,8 +1,10 @@
 local ui = require('dsh_nvim.ui')
+local interaction = require('dsh_nvim.interaction')
 
 local chat = {}
 
 local INPUT_NAME = 'dsh-nvim-input'
+local PANEL_NAME = 'dsh-nvim-pending'
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
@@ -14,6 +16,12 @@ local prev_tab = nil
 local follow = true
 local wired_bufnr = nil
 local sending = false
+
+local panel_win = nil
+local panel_buf = nil
+local panel_state = nil
+local pending_error = nil
+local pending_error_owner = nil
 
 local function app()
   return require('dsh_nvim')
@@ -97,6 +105,121 @@ local function ensure_placeholder()
   return placeholder_buf
 end
 
+local function close_panel_win()
+  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+    pcall(vim.api.nvim_win_close, panel_win, true)
+  end
+  panel_win = nil
+end
+
+local function panel_window_valid()
+  return type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)
+end
+
+local suppress_panel_close = false
+
+local function hide_panel_window(dismissed)
+  if dismissed and panel_state ~= nil then
+    panel_state.dismissed = true
+  end
+  if panel_window_valid() then
+    suppress_panel_close = true
+    close_panel_win()
+    suppress_panel_close = false
+  else
+    panel_win = nil
+  end
+end
+
+local function clear_pending_error()
+  pending_error = nil
+  pending_error_owner = nil
+end
+
+local retained_panels = {}
+
+local function discard_panel_state(state)
+  if state == nil then
+    return
+  end
+  if state.request ~= nil and type(state.request.id) == 'string' then
+    retained_panels[state.request.id] = nil
+  end
+  if panel_state == state then
+    panel_state = nil
+    clear_pending_error()
+    pending_error_owner = nil
+  end
+end
+
+local function retain_panel_state(state)
+  if state ~= nil and state.request ~= nil and type(state.request.id) == 'string' then
+    retained_panels[state.request.id] = state
+  end
+end
+
+local function notify_sending()
+  ui.show_error('送信中です')
+end
+
+local function draw_panel_placeholder()
+end
+
+local function return_to_input_placeholder()
+end
+
+local draw_panel = draw_panel_placeholder
+local return_to_input = return_to_input_placeholder
+
+local function state_is_dismissed(state)
+  return state ~= nil and state.dismissed == true
+end
+
+local function same_panel_state(state, sent_id, sent_index)
+  return panel_state == state
+    and state ~= nil
+    and state.request ~= nil
+    and state.request.id == sent_id
+    and (sent_index == nil or state.index == sent_index)
+end
+
+local function respond_and_finish(state, params, sent_id, sent_index, on_complete)
+  local finished = false
+  local function finish(ok)
+    if finished then
+      return
+    end
+    finished = true
+    sending = false
+    local matched = same_panel_state(state, sent_id, sent_index)
+    if on_complete ~= nil then
+      on_complete(ok, matched)
+    end
+    if not matched then
+      return
+    end
+    if not ok then
+      pending_error = '応答を送れませんでした'
+      pending_error_owner = state
+      draw_panel()
+      return
+    end
+    discard_panel_state(state)
+    hide_panel_window(false)
+    return_to_input()
+  end
+  local called, dispatched = pcall(app().respond_interaction, params, finish)
+  if not called then
+    if not finished then
+      finish(false)
+    end
+    error(dispatched, 0)
+  end
+  if not dispatched and not finished then
+    finish(false)
+  end
+end
+
 local function clear_input(bufnr)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '' })
   vim.bo[bufnr].modified = false
@@ -110,8 +233,414 @@ local function buf_text(bufnr)
   return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n')
 end
 
+local function panel_lines_for(state)
+  local lines = {}
+  local sel = 1
+  if state ~= nil and type(state.sel_line) == 'number' then
+    sel = state.sel_line
+  elseif state ~= nil and panel_window_valid() then
+    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, panel_win)
+    if ok and type(cursor) == 'table' and type(cursor[1]) == 'number' then
+      sel = cursor[1]
+      state.sel_line = cursor[1]
+    end
+  end
+  if state == nil or state.request == nil then
+    return { '回答待ちの質問はありません' }, 1
+  end
+  local request = state.request
+  if interaction.is_approval(request) then
+    table.insert(lines, '承認: ' .. request.toolName)
+    if type(request.reason) == 'string' and request.reason ~= '' then
+      table.insert(lines, request.reason)
+    end
+    table.insert(lines, '許可（1回だけ）')
+    table.insert(lines, '拒否')
+  elseif interaction.is_question(request) then
+    local question = request.questions[state.index]
+    if question == nil then
+      return { '回答待ちの質問はありません' }, 1
+    end
+    table.insert(lines, question.question)
+    if type(question.detail) == 'string' and question.detail ~= '' then
+      table.insert(lines, question.detail)
+    end
+    for _, option in ipairs(question.options or {}) do
+      local label = option.label
+      if question.multiSelect and state.picks[label] then
+        label = '✓ ' .. label
+      end
+      if type(option.description) == 'string' and option.description ~= '' then
+        label = label .. ' — ' .. option.description
+      end
+      table.insert(lines, label)
+    end
+    if question.multiSelect then
+      table.insert(lines, '完了')
+    end
+    table.insert(lines, '自由入力')
+  else
+    return { '回答待ちの質問はありません' }, 1
+  end
+  if pending_error ~= nil and pending_error_owner == state then
+    table.insert(lines, '! ' .. tostring(pending_error))
+  end
+  local cursor = sel
+  if cursor < 1 then
+    cursor = 1
+  end
+  if cursor > #lines then
+    cursor = #lines
+  end
+  return lines, cursor
+end
+
+local function ensure_panel_buf()
+  if panel_buf ~= nil and vim.api.nvim_buf_is_valid(panel_buf) then
+    return panel_buf
+  end
+  panel_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_option_value('buftype', 'nofile', { buf = panel_buf })
+  vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = panel_buf })
+  vim.api.nvim_set_option_value('swapfile', false, { buf = panel_buf })
+  vim.api.nvim_set_option_value('modifiable', false, { buf = panel_buf })
+  vim.api.nvim_set_option_value('buflisted', false, { buf = panel_buf })
+  pcall(vim.api.nvim_buf_set_name, panel_buf, PANEL_NAME)
+  return panel_buf
+end
+
+local function panel_move(delta)
+  if panel_state == nil or not (type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)) then
+    return
+  end
+  local lines, _ = panel_lines_for(panel_state)
+  local cursor = vim.api.nvim_win_get_cursor(panel_win)[1]
+  local next_line = cursor + delta
+  if next_line < 1 then
+    next_line = 1
+  end
+  if next_line > #lines then
+    next_line = #lines
+  end
+  panel_state.sel_line = next_line
+  vim.api.nvim_win_set_cursor(panel_win, { next_line, 0 })
+end
+
+local function draw_panel_impl()
+  if panel_state == nil then
+    return
+  end
+  if panel_state.dismissed then
+    return
+  end
+  if not (type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)) then
+    return
+  end
+  local bufnr = vim.api.nvim_win_get_buf(panel_win)
+  local lines, cursor = panel_lines_for(panel_state)
+  vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
+  vim.api.nvim_win_set_height(panel_win, math.max(1, #lines))
+  pcall(vim.api.nvim_win_set_cursor, panel_win, { cursor, 0 })
+end
+
+local function panel_down()
+  panel_move(1)
+end
+
+local function panel_up()
+  panel_move(-1)
+end
+
+local function return_to_input_impl()
+  if type(input_win) == 'number' and vim.api.nvim_win_is_valid(input_win) then
+    vim.api.nvim_set_current_win(input_win)
+  end
+end
+
+draw_panel = draw_panel_impl
+return_to_input = return_to_input_impl
+
+local function new_pending_state(request)
+  return {
+    request = request,
+    index = 1,
+    answers = {},
+    picks = {},
+    custom = false,
+    dismissed = false,
+    sel_line = 1,
+  }
+end
+
+local function selected_labels(state, question)
+  local selected = {}
+  for _, option in ipairs(question.options or {}) do
+    if state.picks[option.label] then
+      selected[#selected + 1] = option.label
+    end
+  end
+  return selected
+end
+
+local function finish_current_question(custom_text, on_complete)
+  local state = panel_state
+  if state == nil or state.request == nil then
+    return false
+  end
+  local request = state.request
+  local question = request.questions[state.index]
+  if question == nil then
+    return false
+  end
+  local answer
+  if custom_text ~= nil then
+    answer = { questionId = question.id, selected = selected_labels(state, question), custom = custom_text }
+  else
+    answer = { questionId = question.id, selected = selected_labels(state, question) }
+  end
+  if state.index < #request.questions then
+    state.answers[#state.answers + 1] = answer
+    state.index = state.index + 1
+    state.picks = {}
+    state.sel_line = 1
+    state.custom = false
+    draw_panel()
+    if on_complete ~= nil then
+      on_complete(true, true)
+    end
+    return true
+  end
+  if sending then
+    notify_sending()
+    return false
+  end
+  local answers = {}
+  for _, prior in ipairs(state.answers) do
+    answers[#answers + 1] = prior
+  end
+  answers[#answers + 1] = answer
+  local sent_id = request.id
+  local sent_index = state.index
+  sending = true
+  respond_and_finish(state, interaction.answer_params(request, answers), sent_id, sent_index, on_complete)
+  return true
+end
+
+local function panel_row_action(state, lineno)
+  if state == nil or state.request == nil then
+    return nil
+  end
+  local request = state.request
+  if interaction.is_approval(request) then
+    local line = 1
+    line = line + 1
+    if type(request.reason) == 'string' and request.reason ~= '' then
+      line = line + 1
+    end
+    if lineno == line then
+      return { kind = 'allow' }
+    end
+    if lineno == line + 1 then
+      return { kind = 'deny' }
+    end
+    return nil
+  end
+  if interaction.is_question(request) then
+    local question = request.questions[state.index]
+    if question == nil then
+      return nil
+    end
+    local line = 1
+    line = line + 1
+    if type(question.detail) == 'string' and question.detail ~= '' then
+      line = line + 1
+    end
+    for _, option in ipairs(question.options or {}) do
+      if lineno == line then
+        return { kind = 'option', label = option.label }
+      end
+      line = line + 1
+    end
+    if question.multiSelect then
+      if lineno == line then
+        return { kind = 'done' }
+      end
+      line = line + 1
+    end
+    if lineno == line then
+      return { kind = 'custom' }
+    end
+  end
+  return nil
+end
+
+local function panel_enter()
+  local state = panel_state
+  if state == nil or state.request == nil then
+    return
+  end
+  if sending then
+    notify_sending()
+    return
+  end
+  local request = state.request
+  local cursor_line = 1
+  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, panel_win)
+    if ok and type(cursor) == 'table' and type(cursor[1]) == 'number' then
+      cursor_line = cursor[1]
+      state.sel_line = cursor_line
+    end
+  elseif type(state.sel_line) == 'number' then
+    cursor_line = state.sel_line
+  end
+  local action = panel_row_action(state, cursor_line)
+  if action == nil then
+    return
+  end
+  if interaction.is_approval(request) then
+    local allowed = action.kind == 'allow'
+    local sent_id = request.id
+    sending = true
+    respond_and_finish(state, interaction.approval_params(request, allowed), sent_id, nil)
+    return
+  end
+  if interaction.is_question(request) then
+    local question = request.questions[state.index]
+    if question == nil then
+      return
+    end
+    if action.kind == 'done' then
+      finish_current_question(nil)
+      return
+    end
+    if action.kind == 'custom' then
+      state.custom = true
+      return_to_input()
+      return
+    end
+    if action.kind == 'option' then
+      if question.multiSelect then
+        state.picks[action.label] = not state.picks[action.label]
+        draw_panel()
+        return
+      end
+      state.picks = { [action.label] = true }
+      finish_current_question(nil)
+      return
+    end
+  end
+end
+
+local function keep_panel_pending()
+  if panel_state ~= nil then
+    if panel_window_valid() then
+      panel_state.sel_line = vim.api.nvim_win_get_cursor(panel_win)[1]
+    end
+    retain_panel_state(panel_state)
+    panel_state.dismissed = true
+    hide_panel_window(true)
+  end
+end
+
+local function retire_panel_state(state)
+  if state == nil then
+    return
+  end
+  discard_panel_state(state)
+end
+
+local function panel_cancel()
+  keep_panel_pending()
+  return_to_input()
+end
+
+local function forget_panel_win()
+  if panel_state ~= nil then
+    keep_panel_pending()
+  else
+    panel_win = nil
+  end
+end
+
+local function wire_panel_buf(bufnr)
+  vim.keymap.set('n', 'j', panel_down, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'k', panel_up, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<CR>', panel_enter, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<Esc>', panel_cancel, { buffer = bufnr, silent = true })
+  local group = vim.api.nvim_create_augroup('dsh_nvim_chat_panel_' .. tostring(bufnr), { clear = true })
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    group = group,
+    buffer = bufnr,
+    callback = function()
+      if panel_buf == bufnr then
+        panel_buf = nil
+      end
+    end,
+  })
+end
+
+local function ensure_panel()
+  if not chat.is_open() then
+    return false
+  end
+  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+    ensure_panel_buf()
+    wire_panel_buf(panel_buf)
+    if vim.api.nvim_win_get_buf(panel_win) ~= panel_buf then
+      vim.api.nvim_win_set_buf(panel_win, panel_buf)
+    end
+    return true
+  end
+  if not (type(input_win) == 'number' and vim.api.nvim_win_is_valid(input_win)) then
+    return false
+  end
+  vim.api.nvim_set_current_win(input_win)
+  vim.cmd('aboveleft split')
+  panel_win = vim.api.nvim_get_current_win()
+  ensure_panel_buf()
+  wire_panel_buf(panel_buf)
+  vim.api.nvim_win_set_buf(panel_win, panel_buf)
+  return true
+end
+
+local function chat_tab_current()
+  return tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage
+end
+
+local function open_panel_for(request)
+  if not ensure_panel() then
+    return false
+  end
+  if request == nil or type(request.id) ~= 'string' then
+    return false
+  end
+  local retained = retained_panels[request.id]
+  local is_retained = retained ~= nil and retained.request == request
+  if is_retained then
+    panel_state = retained
+  else
+    panel_state = new_pending_state(request)
+    retain_panel_state(panel_state)
+  end
+  if not is_retained then
+    panel_state.sel_line = 1
+  end
+  panel_state.dismissed = false
+  clear_pending_error()
+  pending_error_owner = nil
+  draw_panel()
+  if chat_tab_current() and type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+    vim.api.nvim_set_current_win(panel_win)
+  end
+  return true
+end
+
 local function send_from_input(bufnr)
   if sending then
+    notify_sending()
     return
   end
   local captured = bufnr
@@ -122,6 +651,41 @@ local function send_from_input(bufnr)
     return
   end
   local text = buf_text(captured)
+  local custom_state = panel_state
+  local custom_answer = custom_state ~= nil
+    and custom_state.custom
+    and interaction.is_question(custom_state.request)
+  if custom_answer then
+    if text:find('%S') == nil then
+      clear_input(captured)
+      return
+    end
+    local sent = finish_current_question(text, function(ok, matched)
+      if state_is_dismissed(custom_state) then
+        return
+      end
+      if not matched then
+        return
+      end
+      if not ok then
+        if buf_valid(captured) then
+          vim.bo[captured].modified = true
+        end
+        return
+      end
+      if buf_valid(captured) and buf_text(captured) == text then
+        clear_input(captured)
+      end
+    end)
+    if not sent then
+      vim.schedule(function()
+        if buf_valid(captured) then
+          vim.bo[captured].modified = true
+        end
+      end)
+    end
+    return
+  end
   if text:find('%S') == nil then
     clear_input(captured)
     return
@@ -212,9 +776,146 @@ local function current_transcript()
   return nil
 end
 
+local function visible_session_id()
+  if not chat.is_open() then
+    return nil
+  end
+  local bufnr = vim.api.nvim_win_get_buf(hist_win)
+  if bufnr == current_transcript() then
+    local ok, session_id = pcall(function()
+      return app().open_session_id()
+    end)
+    if ok and type(session_id) == 'string' and session_id ~= '' then
+      return session_id
+    end
+  end
+  local ok, session_id = pcall(function()
+    return app().session_id_for_buffer(bufnr)
+  end)
+  if ok and type(session_id) == 'string' and session_id ~= '' then
+    return session_id
+  end
+  return nil
+end
+
+local function request_for_visible()
+  local ok, request = pcall(function()
+    local session_id = visible_session_id()
+    if session_id == nil then
+      return nil
+    end
+    if app().pending_session ~= nil then
+      local req = app().pending_session()
+      if type(req) == 'table' and req.sessionId == session_id and interaction.is_valid(req) then
+        return req
+      end
+    end
+    return nil
+  end)
+  if ok then
+    return request
+  end
+  return nil
+end
+
+local function sync_panel_with_pending(force)
+  if not chat.is_open() then
+    if panel_state ~= nil then
+      retain_panel_state(panel_state)
+      hide_panel_window(false)
+    end
+    return false
+  end
+  if not force and not chat_tab_current() then
+    return false
+  end
+  if type(panel_win) == 'number' and not vim.api.nvim_win_is_valid(panel_win) then
+    forget_panel_win()
+  end
+  local request = request_for_visible()
+  if request == nil then
+    if panel_state ~= nil then
+      discard_panel_state(panel_state)
+      pending_error = nil
+      pending_error_owner = nil
+      hide_panel_window(false)
+    end
+    return false
+  end
+  if panel_state ~= nil and panel_state.request ~= nil and panel_state.request.id ~= request.id then
+    clear_pending_error()
+  end
+  if pending_error_owner ~= nil and pending_error_owner.request.id ~= request.id then
+    clear_pending_error()
+  end
+  if panel_state ~= nil and panel_state.request ~= nil and panel_state.request.id == request.id then
+    if panel_state.dismissed and not force then
+      hide_panel_window(true)
+      return false
+    end
+    panel_state.dismissed = false
+    retain_panel_state(panel_state)
+    if not panel_window_valid() then
+      if not ensure_panel() then
+        return false
+      end
+    end
+    draw_panel()
+    if chat_tab_current() and panel_window_valid() then
+      vim.api.nvim_set_current_win(panel_win)
+    end
+    return true
+  end
+  if panel_state ~= nil then
+    discard_panel_state(panel_state)
+    pending_error = nil
+    pending_error_owner = nil
+    hide_panel_window(true)
+  end
+  return open_panel_for(request) == true
+end
+
+function chat.on_pending()
+  sync_panel_with_pending(false)
+end
+
+vim.api.nvim_create_autocmd('TabEnter', {
+  group = group_id,
+  callback = function()
+    if tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage then
+      sync_panel_with_pending(true)
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd('WinClosed', {
+  group = group_id,
+  callback = function(event)
+    if suppress_panel_close then
+      return
+    end
+    if panel_state ~= nil and event.file ~= nil and tonumber(event.file) == panel_win then
+      keep_panel_pending()
+    end
+  end,
+})
+
 function chat.show(bufnr)
   if not chat.is_open() then
     return
+  end
+  if type(panel_win) == 'number' and not vim.api.nvim_win_is_valid(panel_win) then
+    forget_panel_win()
+  end
+  local current_bufnr = vim.api.nvim_win_get_buf(hist_win)
+  local switching = bufnr ~= current_bufnr
+  if panel_state ~= nil and switching then
+    if panel_window_valid() then
+      panel_state.sel_line = vim.api.nvim_win_get_cursor(panel_win)[1]
+    end
+    retain_panel_state(panel_state)
+    hide_panel_window(true)
+    panel_state = nil
   end
   vim.api.nvim_win_set_buf(hist_win, bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = hist_win })
@@ -223,6 +924,9 @@ function chat.show(bufnr)
   ui.apply_folds(hist_win)
   follow = true
   scroll_bottom()
+  if switching then
+    sync_panel_with_pending(true)
+  end
 end
 
 function chat.show_placeholder()
@@ -255,7 +959,10 @@ function chat.open(target_bufnr)
     if target_bufnr ~= nil then
       chat.show(target_bufnr)
     end
-    vim.api.nvim_set_current_win(input_win)
+    sync_panel_with_pending(true)
+    if panel_state == nil then
+      vim.api.nvim_set_current_win(input_win)
+    end
     return
   end
   if tab_valid() then
@@ -289,7 +996,10 @@ function chat.open(target_bufnr)
   vim.api.nvim_win_set_height(input_win, 6)
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
-  vim.api.nvim_set_current_win(input_win)
+  sync_panel_with_pending(true)
+  if panel_state == nil then
+    vim.api.nvim_set_current_win(input_win)
+  end
 end
 
 function chat.toggle()

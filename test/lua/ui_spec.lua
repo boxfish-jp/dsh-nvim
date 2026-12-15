@@ -51,7 +51,7 @@ describe('ui.render', function()
       'thinking',
       'why',
       'because',
-      '- [tool bash (done)]',
+      '- tool bash (done)',
       '  out1',
       '  out2',
       'done',
@@ -83,7 +83,7 @@ describe('ui.render', function()
     local bufnr = rendered({
       { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = 'list files', text = 'out' },
     })
-    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- [tool list files (done)]', '  out' })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- tool list files (done)', '  out' })
   end)
 
   it('titleの無いtoolは名前で出す', function()
@@ -92,9 +92,9 @@ describe('ui.render', function()
       { kind = 'tool', id = 'tool:c2', seq = 5, name = 'bash', status = 'done', title = '', text = 'out' },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
-      '- [tool bash (done)]',
+      '- tool bash (done)',
       '  out',
-      '- [tool bash (done)]',
+      '- tool bash (done)',
       '  out',
     })
   end)
@@ -103,7 +103,35 @@ describe('ui.render', function()
     local bufnr = rendered({
       { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = '  \t ', text = 'out' },
     })
-    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- [tool bash (done)]', '  out' })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '- tool bash (done)', '  out' })
+  end)
+end)
+
+describe('ui.ensure_buffer', function()
+  it('履歴バッファをmarkdownで作りTreesitterハイライトを有効にする', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    check_eq(vim.api.nvim_get_option_value('filetype', { buf = bufnr }), 'markdown')
+    check_true(vim.treesitter.highlighter.active[bufnr] ~= nil)
+  end)
+
+  it('Treesitterが使えない場合は組み込みシンタックスへ落とす', function()
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    local saved = vim.treesitter.start
+    vim.treesitter.start = function()
+      error('no parser')
+    end
+    local ok, err = pcall(ui.enable_highlight, bufnr)
+    vim.treesitter.start = saved
+    check_true(ok)
+    check_eq(err, nil)
+    check_eq(vim.api.nvim_get_option_value('syntax', { buf = bufnr }), 'markdown')
+  end)
+
+  it('同じセッションでは同じバッファを返す', function()
+    local buffers = {}
+    local first = ui.ensure_buffer(buffers, 's1')
+    local second = ui.ensure_buffer(buffers, 's1')
+    check_eq(second, first)
   end)
 end)
 
@@ -145,6 +173,20 @@ describe('ui.fold_expr', function()
   end)
 end)
 
+describe('ui.fold_text', function()
+  it('foldexpr用のグローバル関数を定義する', function()
+    check_true(_G.dsh_nvim_fold_text == ui.fold_text)
+  end)
+
+  it('開始行のテキストだけを返す', function()
+    local bufnr = rendered({
+      { kind = 'thinking', id = 'e3:thinking:0', seq = 3, text = 'why\nbecause', streaming = false },
+    })
+    vim.api.nvim_set_current_buf(bufnr)
+    check_eq(ui.fold_text(1), 'thinking')
+  end)
+end)
+
 describe('ui.apply_folds', function()
   it('窓へ折りたたみ設定を当てる', function()
     local bufnr = rendered({
@@ -160,11 +202,12 @@ describe('ui.apply_folds', function()
     ui.apply_folds(winid)
     check_eq(vim.api.nvim_get_option_value('foldmethod', { win = winid }), 'expr')
     check_true(vim.api.nvim_get_option_value('foldexpr', { win = winid }):find('dsh_nvim_fold_expr', 1, true) ~= nil)
+    check_true(vim.api.nvim_get_option_value('foldtext', { win = winid }):find('dsh_nvim_fold_text', 1, true) ~= nil)
     check_eq(vim.api.nvim_get_option_value('foldlevel', { win = winid }), 0)
     vim.api.nvim_win_close(winid, true)
   end)
 
-  it('自前のfoldexprがある窓では再適用しない', function()
+  it('自前のfoldexprとfoldtextがある窓では再適用しない', function()
     local bufnr = rendered({
       { kind = 'assistant', id = 'e5', seq = 5, text = 'done', streaming = false },
     })
@@ -201,6 +244,38 @@ describe('ui.apply_folds', function()
     check_true(vim.api.nvim_get_option_value('foldexpr', { win = winid }):find('dsh_nvim_fold_expr', 1, true) ~= nil)
     check_eq(vim.api.nvim_get_option_value('foldlevel', { win = winid }), 0)
     vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('自前のfoldexprでも他人のfoldtextがある窓へは上書きする', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'e5', seq = 5, text = 'done', streaming = false },
+    })
+    local winid = vim.api.nvim_open_win(bufnr, false, {
+      relative = 'editor',
+      width = 40,
+      height = 10,
+      row = 1,
+      col = 1,
+    })
+    ui.apply_folds(winid)
+    vim.api.nvim_set_option_value('foldtext', 'other(v:foldstart)', { win = winid })
+    vim.api.nvim_set_option_value('foldlevel', 5, { win = winid })
+    ui.apply_folds(winid)
+    check_true(vim.api.nvim_get_option_value('foldtext', { win = winid }):find('dsh_nvim_fold_text', 1, true) ~= nil)
+    check_eq(vim.api.nvim_get_option_value('foldlevel', { win = winid }), 0)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('畳んだfoldの見出しに行数表示が含まれない', function()
+    local bufnr = rendered({
+      { kind = 'thinking', id = 'e3:thinking:0', seq = 3, text = 'why\nbecause', streaming = false },
+    })
+    vim.api.nvim_set_current_buf(bufnr)
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    local winid = vim.api.nvim_get_current_win()
+    ui.apply_folds(winid)
+    check_eq(vim.fn.foldclosed(1), 1)
+    check_eq(ui.fold_text(1), 'thinking')
   end)
 
   it('無効な窓では例外を出さない', function()

@@ -29,8 +29,12 @@ let
       require('neo-tree').setup({
         sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
       })
-      vim.keymap.set('n', '<leader>e', '<cmd>Neotree show source=dsh_sessions<cr>', { desc = 'DSH セッション一覧' })
+      vim.keymap.set('n', '<leader>e', '<cmd>Neotree toggle source=dsh_sessions<cr>', { desc = 'DSH セッション一覧' })
       vim.keymap.set('n', '<leader>c', '<cmd>DshChat<cr>', { desc = 'DSH チャット' })
+      vim.keymap.set("n", "<C-h>", "<C-w><C-h>", { desc = "左のウィンドウにフォーカスを移動" })
+      vim.keymap.set("n", "<C-l>", "<C-w><C-l>", { desc = "右のウィンドウにフォーカスを移動" })
+      vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "下のウィンドウにフォーカスを移動" })
+      vim.keymap.set("n", "<C-k>", "<C-w><C-k>", { desc = "上のウィンドウにフォーカスを移動" })
       if vim.env.DSH_NVIM_TOKEN_URL ~= nil and vim.env.DSH_NVIM_TOKEN_URL ~= "" then
         local token_url = vim.env.DSH_NVIM_TOKEN_URL
         vim.env.DSH_NVIM_TOKEN_URL = nil

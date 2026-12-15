@@ -57,7 +57,7 @@ local function push_tool(lines, kinds, item)
   if type(item.title) == 'string' and item.title:find('%S') ~= nil then
     name = item.title
   end
-  push_line(lines, kinds, '- [tool ' .. name .. ' (' .. item.status .. ')]', 'fold_head')
+  push_line(lines, kinds, '- tool ' .. name .. ' (' .. item.status .. ')', 'fold_head')
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then
@@ -126,18 +126,34 @@ end
 
 _G.dsh_nvim_fold_expr = ui.fold_expr
 
+function ui.fold_text(lnum)
+  local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_get_current_buf(), lnum - 1, lnum, false)
+  return lines[1] or ''
+end
+
+_G.dsh_nvim_fold_text = ui.fold_text
+
 local FOLDEXPR = 'v:lua.dsh_nvim_fold_expr(v:lnum)'
+local FOLDTEXT = 'v:lua.dsh_nvim_fold_text(v:foldstart)'
 
 function ui.apply_folds(winid)
   if type(winid) ~= 'number' or not vim.api.nvim_win_is_valid(winid) then
     return
   end
-  if vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR then
+  if vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR
+    and vim.api.nvim_get_option_value('foldtext', { win = winid }) == FOLDTEXT then
     return
   end
   vim.api.nvim_set_option_value('foldmethod', 'expr', { win = winid })
   vim.api.nvim_set_option_value('foldexpr', FOLDEXPR, { win = winid })
+  vim.api.nvim_set_option_value('foldtext', FOLDTEXT, { win = winid })
   vim.api.nvim_set_option_value('foldlevel', 0, { win = winid })
+end
+
+function ui.enable_highlight(bufnr)
+  if not pcall(vim.treesitter.start, bufnr, 'markdown') then
+    vim.api.nvim_set_option_value('syntax', 'markdown', { buf = bufnr })
+  end
 end
 
 function ui.ensure_buffer(buffers, session_id)
@@ -150,6 +166,7 @@ function ui.ensure_buffer(buffers, session_id)
   vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
   vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = bufnr })
   vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
+  ui.enable_highlight(bufnr)
   buffers[session_id] = bufnr
   return bufnr
 end

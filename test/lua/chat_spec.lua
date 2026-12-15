@@ -4,6 +4,10 @@ local defer_submit
 local pending_submit_cb
 local cancel_calls
 local transcript_buf
+local panel_request
+local defer_respond
+local pending_respond_cb
+local chat_notified
 
 local function close_extra_tabs()
   local tabs = vim.api.nvim_list_tabpages()
@@ -24,13 +28,27 @@ end
 
 local function fresh_chat()
   close_extra_tabs()
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(bufnr)
+    if name:sub(-#'dsh-nvim-pending') == 'dsh-nvim-pending' then
+      vim.api.nvim_buf_delete(bufnr, { force = true })
+    end
+  end
   package.loaded['dsh_nvim.chat'] = nil
   submitted = {}
   submit_result = true
+  panel_request = nil
   defer_submit = false
   pending_submit_cb = nil
+  defer_respond = false
+  pending_respond_cb = nil
   cancel_calls = 0
   transcript_buf = nil
+  chat_notified = {}
+  local saved_notify = package.loaded['dsh_nvim'] and package.loaded['dsh_nvim'].saved_notify or vim.notify
+  vim.notify = function(message)
+    chat_notified[#chat_notified + 1] = message
+  end
   local fake = {
     submit = function(text, callback)
       submitted[#submitted + 1] = text
@@ -52,6 +70,7 @@ local function fresh_chat()
   }
   package.loaded['dsh_nvim'] = fake
   package.loaded['dsh_nvim.init'] = fake
+  fake.saved_notify = saved_notify
   return require('dsh_nvim.chat')
 end
 
@@ -441,5 +460,789 @@ describe('chat window', function()
     check_eq(vim.fn.foldclosed(1), -1)
     map.callback()
     check_true(vim.fn.foldclosed(1) ~= -1)
+  end)
+end)
+
+describe('chat pending panel', function()
+  local panel_request
+  local responded
+  local respond_ok
+  local defer_respond = false
+  local pending_respond_cb
+  local function set_panel_fake()
+    package.loaded['dsh_nvim'].pending_session = function()
+      return panel_request
+    end
+    package.loaded['dsh_nvim'].session_id_for_buffer = function(bufnr)
+      if bufnr == transcript_buf then
+        return 's1'
+      end
+      return nil
+    end
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].respond_interaction = function(params, callback)
+      responded[#responded + 1] = params
+      if defer_respond then
+        pending_respond_cb = callback
+        return true
+      end
+      respond_ok = respond_ok ~= false
+      if callback ~= nil then
+        callback(respond_ok)
+      end
+      return true
+    end
+  end
+
+  local function panel_wins()
+    local wins = vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())
+    for _, winid in ipairs(wins) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-pending') == 'dsh-nvim-pending' then
+        return winid
+      end
+    end
+    return nil
+  end
+
+  local function panel_lines()
+    local winid = panel_wins()
+    if winid == nil then
+      return nil
+    end
+    return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(winid), 0, -1, false)
+  end
+
+  local function press(mode, lhs)
+    local winid = panel_wins()
+    if winid == nil then
+      return false
+    end
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(vim.api.nvim_win_get_buf(winid), mode)) do
+      if map.lhs:lower() == lhs:lower() and type(map.callback) == 'function' then
+        map.callback()
+        return true
+      end
+    end
+    return false
+  end
+
+  it('質問を表示してjで移動しEnterで単一選択を送る', function()
+    panel_request = {
+      kind = 'question', id = 'q1', sessionId = 's1',
+      questions = { { id = 'qq', question = 'どれ?', options = { { label = 'A' }, { label = 'B' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local lines = panel_lines()
+    check_true(lines ~= nil)
+    check_eq(lines[1], 'どれ?')
+    check_eq(lines[2], 'A')
+    check_eq(lines[3], 'B')
+    check_eq(lines[4], '自由入力')
+    check_true(vim.api.nvim_get_current_win() == panel_wins())
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_eq(vim.api.nvim_win_get_cursor(panel_wins())[1], 3)
+    check_true(press('n', '<CR>'))
+    check_eq(responded, { { id = 'q1', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'B' } } } } })
+    check_eq(panel_wins(), nil)
+  end)
+
+  it('複数選択はトグルして完了で送る', function()
+    panel_request = {
+      kind = 'question', id = 'q2', sessionId = 's1',
+      questions = { { id = 'qq', question = 'いくつ?', multiSelect = true, options = { { label = 'A' }, { label = 'B' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local lines = panel_lines()
+    check_true(lines[2]:find('✓', 1, true) ~= nil)
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(responded, { { id = 'q2', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'A', 'B' } } } } })
+    check_eq(panel_wins(), nil)
+  end)
+
+  it('自由入力を選ぶと入力欄へ移って:wでcustomを送る', function()
+    panel_request = {
+      kind = 'question', id = 'q3', sessionId = 's1',
+      questions = { { id = 'qq', question = '自由?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    check_true(vim.api.nvim_buf_get_name(input_buf):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { 'ほか' })
+    vim.cmd('write')
+    check_eq(responded, { { id = 'q3', outcome = 'answered', answers = { { questionId = 'qq', selected = {}, custom = 'ほか' } } } })
+    check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '' })
+    check_eq(panel_wins(), nil)
+  end)
+
+  it('Escで保留に戻し未送信のままにする', function()
+    panel_request = {
+      kind = 'question', id = 'q4', sessionId = 's1',
+      questions = { { id = 'qq', question = '後で?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', '<Esc>'))
+    check_eq(responded, {})
+    check_eq(panel_wins(), nil)
+    panel_request = nil
+  end)
+
+  it('セッションを切り替えると保留に戻り戻ると再表示する', function()
+    panel_request = {
+      kind = 'question', id = 'q5', sessionId = 's1',
+      questions = { { id = 'qq', question = '戻る?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> one' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    local other = make_transcript({ '> two' })
+    chat.show(other)
+    check_eq(panel_wins(), nil)
+    check_eq(responded, {})
+    chat.show(transcript_buf)
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    local lines = panel_lines()
+    check_eq(lines[1], '戻る?')
+  end)
+
+  it('表示中のリクエストが閉じたらパネルを閉じる', function()
+    panel_request = {
+      kind = 'question', id = 'q6', sessionId = 's1',
+      questions = { { id = 'qq', question = '消える?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    panel_request = nil
+    chat.on_pending()
+    check_eq(panel_wins(), nil)
+  end)
+
+  it('承認パネルは許可と拒否を送る', function()
+    panel_request = { kind = 'approval', id = 'a7', sessionId = 's1', toolName = 'bash', reason = 'rm が必要です' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local lines = panel_lines()
+    check_eq(lines[1], '承認: bash')
+    check_eq(lines[2], 'rm が必要です')
+    check_true(panel_wins() ~= nil)
+    vim.api.nvim_win_set_cursor(panel_wins(), { 4, 0 })
+    check_true(press('n', '<CR>'))
+    check_eq(responded, { { id = 'a7', outcome = 'rejected' } })
+    panel_request = { kind = 'approval', id = 'a8', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    chat.on_pending()
+    lines = panel_lines()
+    check_eq(lines[1], '承認: bash')
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(responded, { { id = 'a8', outcome = 'allowed-once' } })
+  end)
+
+  it('複数質問の途中項目を自由入力しても送らず次の質問へ進む', function()
+    panel_request = {
+      kind = 'question', id = 'qm', sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    check_true(vim.api.nvim_buf_get_name(input_buf):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '自由1' })
+    vim.cmd('write')
+    check_eq(responded, {})
+    local lines = panel_lines()
+    check_true(lines ~= nil)
+    check_eq(lines[1], '二つ目?')
+    check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '' })
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(responded, { { id = 'qm', outcome = 'answered', answers = { { questionId = 'qq1', selected = {}, custom = '自由1' }, { questionId = 'qq2', selected = { 'B' } } } } })
+  end)
+
+  it('送信成功でも次の質問のパネル窓が残る', function()
+    panel_request = {
+      kind = 'question', id = 'qm2', sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(panel_wins() ~= nil)
+    local lines = panel_lines()
+    check_eq(lines[1], '二つ目?')
+  end)
+
+  it('送信失敗後のリトライで回答が重複しない', function()
+    panel_request = {
+      kind = 'question', id = 'qf', sessionId = 's1',
+      questions = { { id = 'qq', question = '失敗?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = false
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_true(panel_wins() ~= nil)
+    respond_ok = true
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 2)
+    check_eq(responded[2], { id = 'qf', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'A' } } } })
+  end)
+
+  it('自由入力を選んでいなければ:wは通常promptとして送る', function()
+    panel_request = {
+      kind = 'question', id = 'qp', sessionId = 's1',
+      questions = { { id = 'qq', question = '答え?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    submit_result = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    local input_buf = nil
+    for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        input_buf = vim.api.nvim_win_get_buf(winid)
+      end
+    end
+    check_true(input_buf ~= nil)
+    vim.api.nvim_set_current_win(panel_wins())
+    vim.cmd('wincmd p')
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { 'ふつうの発言' })
+    vim.cmd('write')
+    check_eq(responded, {})
+    check_eq(submitted, { 'ふつうの発言' })
+    check_true(panel_wins() ~= nil)
+  end)
+
+  it('承認パネルに自由入力行はない', function()
+    panel_request = { kind = 'approval', id = 'ap', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local lines = panel_lines()
+    check_true(lines ~= nil)
+    check_eq(lines[2], '許可（1回だけ）')
+    check_eq(lines[3], '拒否')
+    check_eq(#lines, 3)
+  end)
+
+  it('パネル窓を手で閉じると保留に戻り:wが横取りされない', function()
+    panel_request = {
+      kind = 'question', id = 'qc', sessionId = 's1',
+      questions = { { id = 'qq', question = '閉じる?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    submit_result = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    vim.api.nvim_win_close(winid, true)
+    check_eq(panel_wins(), nil)
+    local input_buf = nil
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        input_buf = vim.api.nvim_win_get_buf(w)
+      end
+    end
+    check_true(input_buf ~= nil)
+    vim.api.nvim_set_current_win(input_buf and vim.fn.bufwinid(input_buf) or 0)
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '通常発言' })
+    vim.cmd('write')
+    check_eq(responded, {})
+    check_eq(submitted, { '通常発言' })
+  end)
+
+  it('チャットタブが裏にある時の通知でタブもフォーカスも移らない', function()
+    panel_request = {
+      kind = 'question', id = 'qb', sessionId = 's1',
+      questions = { { id = 'qq', question = '裏側?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd('tabnew')
+    local other_tab = vim.api.nvim_get_current_tabpage()
+    local other_win = vim.api.nvim_get_current_win()
+    check_true(chat.on_pending ~= nil)
+    chat.on_pending()
+    check_eq(vim.api.nvim_get_current_tabpage(), other_tab)
+    check_eq(vim.api.nvim_get_current_win(), other_win)
+    check_true(panel_request ~= nil)
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+  end)
+
+  it('Escで後回しにした同じ質問は保留通知で再表示しない', function()
+    panel_request = {
+      kind = 'question', id = 'qe', sessionId = 's1',
+      questions = { { id = 'qq', question = '保留?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    chat.on_pending()
+    check_eq(panel_wins(), nil)
+    check_eq(responded, {})
+  end)
+
+  it('自由入力は成功するまで入力欄に残る', function()
+    panel_request = {
+      kind = 'question', id = 'qkeep', sessionId = 's1',
+      questions = { { id = 'qq', question = '残す?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = false
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '残したい文' })
+    vim.cmd('write')
+    check_eq(#responded, 1)
+    check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '残したい文' })
+    check_true(panel_wins() ~= nil)
+  end)
+
+  it('同じバッファを再度表示しても進行中のパネルを捨てない', function()
+    panel_request = {
+      kind = 'question', id = 'qsame', sessionId = 's1',
+      questions = { { id = 'qq', question = '残る?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    chat.show(transcript_buf)
+    check_true(panel_wins() ~= nil)
+    local lines = panel_lines()
+    check_eq(lines[1], '残る?')
+  end)
+
+  it('送信中は選択確定を二重に送らない', function()
+    panel_request = {
+      kind = 'question', id = 'qg', sessionId = 's1',
+      questions = { { id = 'qq', question = '一度だけ?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    vim.api.nvim_win_set_cursor(panel_wins(), { 2, 0 })
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
+    check_eq(panel_wins(), nil)
+    check_eq(#responded, 1)
+  end)
+
+  it('送信中にパネルを手で閉じても成功コールバックが窓を作り直さない', function()
+    panel_request = {
+      kind = 'question', id = 'qfc', sessionId = 's1',
+      questions = { { id = 'qq', question = '閉じる?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    vim.api.nvim_win_set_cursor(panel_wins(), { 2, 0 })
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    vim.api.nvim_win_close(winid, true)
+    check_eq(panel_wins(), nil)
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
+    check_eq(panel_wins(), nil)
+    check_eq(#responded, 1)
+  end)
+
+  it('不正な形のリクエストではパネルを出さない', function()
+    panel_request = { kind = 'question', id = 'bad', sessionId = 's1', questions = {} }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_eq(panel_wins(), nil)
+    panel_request = nil
+  end)
+
+  it('戻り先タブが無効ならtabpreviousへ戻る', function()
+    panel_request = nil
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    local home_tab = vim.api.nvim_get_current_tabpage()
+    chat.open()
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd('tabnew')
+    vim.api.nvim_set_current_tabpage(home_tab)
+    vim.cmd('tabclose')
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    chat.toggle()
+    check_true(vim.api.nvim_get_current_tabpage() ~= chat_tab)
+  end)
+
+  it('他のセッションの質問ではパネルを出さない', function()
+    panel_request = {
+      kind = 'question', id = 'q9', sessionId = 's2',
+      questions = { { id = 'qq', question = '他?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_eq(panel_wins(), nil)
+  end)
+
+  it('Escで後回しにした質問をチャットタブへ戻ると再表示する', function()
+    panel_request = {
+      kind = 'question', id = 'qret1', sessionId = 's1',
+      questions = { { id = 'qq', question = '戻す?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    chat.on_pending()
+    check_eq(panel_wins(), nil)
+    vim.cmd('tabnew')
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    check_true(panel_wins() ~= nil)
+    check_eq(panel_lines()[1], '戻す?')
+  end)
+
+  it('手で閉じたパネルをチャットタブへ戻ると再表示する', function()
+    panel_request = {
+      kind = 'question', id = 'qret2', sessionId = 's1',
+      questions = { { id = 'qq', question = '戻す2?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    chat.on_pending()
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    vim.api.nvim_win_close(winid, true)
+    check_eq(panel_wins(), nil)
+    vim.cmd('tabnew')
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    check_true(panel_wins() ~= nil)
+    check_eq(panel_lines()[1], '戻す2?')
+  end)
+
+  it('セッション切替でも途中回答と自由入力下書きを保持する', function()
+    panel_request = {
+      kind = 'question', id = 'qkeepstate', sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', multiSelect = true, options = { { label = 'B' }, { label = 'C' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> one' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(panel_lines()[1], '二つ目?')
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = nil
+    for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        input_buf = vim.api.nvim_win_get_buf(winid)
+      end
+    end
+    check_true(input_buf ~= nil)
+    local other = make_transcript({ '> two' })
+    package.loaded['dsh_nvim'].session_id_for_buffer = function(bufnr)
+      if bufnr == transcript_buf then
+        return 's1'
+      elseif bufnr == other then
+        return 's2'
+      end
+      return nil
+    end
+    chat.show(other)
+    check_eq(panel_wins(), nil)
+    chat.show(transcript_buf)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    local lines = panel_lines()
+    check_true(lines ~= nil)
+    check_eq(lines[1], '二つ目?')
+    check_true(lines[2]:find('✓', 1, true) ~= nil)
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '保持した文' })
+    check_true(panel_wins() ~= nil)
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(input_buf))
+    vim.cmd('write')
+    check_eq(responded[1].answers[1], { questionId = 'qq1', selected = { 'A' } })
+    check_eq(responded[1].answers[2], { questionId = 'qq2', selected = { 'B' }, custom = '保持した文' })
+  end)
+
+  it('飛行中の後回し後に成功しても入力欄の下書きを消さない', function()
+    panel_request = {
+      kind = 'question', id = 'qflight', sessionId = 's1',
+      questions = { { id = 'qq', question = '飛行?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    check_true(vim.api.nvim_buf_get_name(input_buf):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '残したいもの' })
+    vim.cmd('write')
+    check_true(press('n', '<Esc>'))
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
+    check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '残したいもの' })
+  end)
+
+  it('前リクエストの失敗表示を別リクエストへ残さない', function()
+    panel_request = {
+      kind = 'question', id = 'qerr1', sessionId = 's1',
+      questions = { { id = 'qq', question = '一つ目?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = false
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(panel_lines()[#panel_lines()]:find('応答を送れませんでした', 1, true) ~= nil)
+    panel_request = {
+      kind = 'question', id = 'qerr2', sessionId = 's1',
+      questions = { { id = 'qq', question = '二つ目?', options = { { label = 'B' } } } },
+    }
+    chat.on_pending()
+    local lines = panel_lines()
+    check_true(lines ~= nil)
+    check_eq(lines[1], '二つ目?')
+    for _, line in ipairs(lines) do
+      check_true(line:find('応答を送れませんでした', 1, true) == nil)
+    end
+  end)
+
+  it('送信中にEnterとwを押しても通知して弾く', function()
+    panel_request = {
+      kind = 'question', id = 'qbusy', sessionId = 's1',
+      questions = { { id = 'qq', question = '忙しい?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_true(#chat_notified >= 0)
+    check_true(press('n', '<CR>'))
+    local found_enter = false
+    for _, message in ipairs(chat_notified) do
+      if message:find('送信中', 1, true) ~= nil then
+        found_enter = true
+      end
+    end
+    check_true(found_enter)
+    local input_buf = nil
+    for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        input_buf = vim.api.nvim_win_get_buf(winid)
+      end
+    end
+    check_true(input_buf ~= nil)
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(input_buf))
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '通常' })
+    vim.cmd('write')
+    local found_write = false
+    for _, message in ipairs(chat_notified) do
+      if message:find('送信中', 1, true) ~= nil then
+        found_write = true
+      end
+    end
+    check_true(found_write)
+    check_eq(#responded, 1)
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
   end)
 end)

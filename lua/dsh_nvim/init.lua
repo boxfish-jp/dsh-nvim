@@ -32,6 +32,28 @@ local function chat_module()
   return nil
 end
 
+local function neotree_module()
+  local ok, neo = pcall(require, 'dsh_nvim.neotree')
+  if ok and type(neo.refresh) == 'function' then
+    return neo
+  end
+  return nil
+end
+
+local function notify_neotree_pending()
+  local neo = neotree_module()
+  if neo ~= nil then
+    pcall(neo.refresh)
+  end
+end
+
+local function refresh_chat_pending()
+  local chat = chat_module()
+  if chat ~= nil and type(chat.on_pending) == 'function' then
+    pcall(chat.on_pending)
+  end
+end
+
 local function refresh_current()
   if mirror.open == nil then
     return
@@ -83,17 +105,17 @@ local function on_notification(method, params)
       return
     end
     if state.add_interaction(mirror, params.request) then
-      interaction.ask(params.request, function(method_name, method_params, callback)
-        if handle ~= nil then
-          handle.request(method_name, method_params, callback)
-        end
-      end)
+      notify_neotree_pending()
+      refresh_chat_pending()
     end
   elseif method == 'interaction.closed' then
     if type(params.id) ~= 'string' then
       return
     end
-    state.close_interaction(mirror, params.id)
+    if state.close_interaction(mirror, params.id) ~= nil then
+      notify_neotree_pending()
+      refresh_chat_pending()
+    end
   end
 end
 
@@ -230,6 +252,12 @@ function init.sessions(callback)
     end
     state.set_sessions(mirror, result.sessions or {})
     mark_busy_ancestors()
+    for _, session_id in ipairs(mirror.order) do
+      local session = mirror.sessions[session_id]
+      if session ~= nil then
+        session.pending_icon = init.pending_icon(session_id)
+      end
+    end
     local entries = {}
     for _, session_id in ipairs(mirror.order) do
       entries[#entries + 1] = mirror.sessions[session_id]
@@ -366,6 +394,72 @@ function init.current_transcript_buffer()
     return nil
   end
   return ui.ensure_buffer(buffers, mirror.open.id)
+end
+
+function init.open_session_id()
+  if mirror.open == nil then
+    return nil
+  end
+  return mirror.open.id
+end
+
+function init.session_id_for_buffer(bufnr)
+  for session_id, buf in pairs(buffers) do
+    if buf == bufnr then
+      return session_id
+    end
+  end
+  return nil
+end
+
+function init.pending_session()
+  local session_id = init.open_session_id()
+  if session_id == nil then
+    return nil
+  end
+  for _, request in ipairs(state.pending_list(mirror)) do
+    if request.sessionId == session_id and interaction.is_valid(request) then
+      return request
+    end
+  end
+  return nil
+end
+
+function init.pending_icon(session_id)
+  local question_seen = false
+  for _, request in ipairs(state.pending_list(mirror)) do
+    if request.sessionId == session_id and interaction.is_valid(request) then
+      if interaction.is_approval(request) then
+        return '!'
+      end
+      question_seen = true
+    end
+  end
+  if question_seen then
+    return '?'
+  end
+  return nil
+end
+
+function init.respond_interaction(params, on_done)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    if on_done ~= nil then
+      on_done(false)
+    end
+    return false
+  end
+  rpc_handle.request('interaction.respond', params, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+      if on_done ~= nil then
+        on_done(false)
+      end
+    elseif on_done ~= nil then
+      on_done(true)
+    end
+  end)
+  return true
 end
 
 function init.submit(text, on_result)
