@@ -75,6 +75,21 @@ describe('rpc roundtrip', function()
     captured.callbacks.on_data('{"kind":"response","id":9,"result":{}}\n')
     check_eq(called, false)
   end)
+  it('同一idの応答を繰り返してもcallbackを1回しか呼ばない', function()
+    local handle, _, captured = start_fake()
+    local calls = 0
+    local got_err = 'pending'
+    local got_result = nil
+    handle.request('sessions.list', nil, function(call_err, result)
+      calls = calls + 1
+      got_err, got_result = call_err, result
+    end)
+    captured.callbacks.on_data('{"kind":"response","id":1,"result":{"sessions":[]}}\n')
+    captured.callbacks.on_data('{"kind":"response","id":1,"error":{"code":-32601,"message":"late"}}\n')
+    check_eq(calls, 1)
+    check_eq(got_err, nil)
+    check_eq(got_result, { sessions = {} })
+  end)
   it('壊れた行を捨てて続ける', function()
     local handle, _, captured, notifications = start_fake()
     captured.callbacks.on_data('oops\n{"kind":"notification","method":"log","params":{}}\n')

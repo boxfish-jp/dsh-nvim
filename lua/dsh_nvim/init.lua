@@ -681,6 +681,8 @@ function init.cancel()
   rpc_handle.request('session.cancel', { sessionId = mirror.open.id }, function(err)
     if err ~= nil then
       ui.show_error(err.message)
+    else
+      ui.show_info('キャンセルを受け付けました')
     end
   end)
 end
@@ -728,6 +730,7 @@ function init.rename(title)
       if chat ~= nil and type(chat.update_winbar) == 'function' then
         pcall(chat.update_winbar)
       end
+      ui.show_info('タイトルを変更しました')
     end)
   end
   if title ~= nil and title ~= '' then
