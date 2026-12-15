@@ -563,6 +563,8 @@ function init.cancel()
   rpc_handle.request('session.cancel', { sessionId = mirror.open.id }, function(err)
     if err ~= nil then
       ui.show_error(err.message)
+    else
+      ui.show_info('キャンセルを受け付けました')
     end
   end)
 end
@@ -603,6 +605,8 @@ function init.rename(title)
     rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
       if err ~= nil then
         ui.show_error(err.message)
+      else
+        ui.show_info('タイトルを変更しました')
       end
     end)
   end
