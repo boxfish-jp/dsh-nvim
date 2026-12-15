@@ -58,3 +58,7 @@ end, { nargs = '?' })
 vim.api.nvim_create_user_command('DshShutdown', function()
   init().shutdown()
 end, { nargs = 0 })
+
+vim.api.nvim_create_user_command('DshKeys', function(options)
+  init().keys(options.args)
+end, { nargs = '?' })

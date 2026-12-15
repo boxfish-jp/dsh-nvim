@@ -9,6 +9,7 @@ local mirror = state.new()
 local buffers = {}
 local handle = nil
 local connecting = false
+local connection_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
 
@@ -127,15 +128,36 @@ local function env_value(name)
   return value
 end
 
-function init.setup(options)
+local function default_bridge_entry()
   local source = debug.getinfo(1, 'S').source:sub(2)
   local root = vim.fn.fnamemodify(source, ':h:h:h')
+  return root .. '/src/runtime/startup.ts'
+end
+
+function init.setup(options)
   local given = options or {}
   config = {
     node_cmd = given.node_cmd or env_value('DSH_NVIM_NODE'),
-    bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or (root .. '/src/runtime/startup.ts'),
+    bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or default_bridge_entry(),
     token_url = given.token_url,
   }
+end
+
+local function resolved_config()
+  local node_cmd = config.node_cmd or env_value('DSH_NVIM_NODE')
+  local bridge_entry = config.bridge_entry or env_value('DSH_NVIM_BRIDGE')
+  if bridge_entry == nil and (env_value('DSH_NVIM_NODE') ~= nil or env_value('DSH_NVIM_BRIDGE') ~= nil) then
+    bridge_entry = default_bridge_entry()
+  end
+  return {
+    node_cmd = bridge.resolve_node(node_cmd),
+    bridge_entry = bridge_entry,
+    has_token_url = config.token_url ~= nil and config.token_url ~= '',
+  }
+end
+
+function init.config()
+  return resolved_config()
 end
 
 local function notify_connected()
@@ -176,7 +198,7 @@ function init.connect(url)
     init.setup()
   end
   if config.bridge_entry == nil then
-    ui.show_error('setup が呼ばれていません。--clean を外して起動してください')
+    ui.show_error('setup が呼ばれていません。setup({ node_cmd = ..., bridge_entry = ... }) か環境変数 DSH_NVIM_NODE / DSH_NVIM_BRIDGE を設定してください（--clean を外すと同梱ラッパーの setup が走ります）')
     return
   end
   if connected() or connecting then
@@ -188,27 +210,46 @@ function init.connect(url)
     token_url = config.token_url
   end
   if token_url == nil or token_url == '' then
-    ui.show_error('接続先がありません。:DshConnect <url> で指定してください')
+    ui.show_error('接続先がありません。:DshConnect <url> で指定するか、setup({ token_url = ... }) を設定してください')
     return
   end
   if vim.fn.filereadable(config.bridge_entry) == 0 then
-    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry)
+    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry .. '（bridge_entry / DSH_NVIM_BRIDGE を確認してください）')
     return
   end
   connecting = true
+  connection_generation = connection_generation + 1
+  local generation = connection_generation
   bridge.open({
     node_cmd = config.node_cmd,
     bridge_entry = config.bridge_entry,
     token_url = token_url,
-    on_notification = on_notification,
+    on_notification = function(method, params)
+      if generation ~= connection_generation then
+        return
+      end
+      on_notification(method, params)
+    end,
     on_log = function(line)
+      if generation ~= connection_generation then
+        return
+      end
       ui.show_error(line)
     end,
     on_exit = function()
+      if generation ~= connection_generation then
+        return
+      end
       connecting = false
-      handle = nil
+      if handle ~= nil then
+        handle = nil
+        ui.show_error('切断されました。:DshConnect <url> で再接続してください')
+      end
     end,
   }, function(err, opened)
+    if generation ~= connection_generation then
+      return
+    end
     connecting = false
     if err ~= nil then
       ui.show_error(err)
@@ -319,7 +360,11 @@ function init.search(query)
     return
   end
   local function run(text)
-    if text == nil or text == '' then
+    if text == nil then
+      return
+    end
+    if text == '' then
+      ui.show_error('検索ワードがありません')
       return
     end
     rpc_handle.request('sessions.search', { query = text }, function(search_err, result)
@@ -550,7 +595,11 @@ function init.rename(title)
     return
   end
   local function run(text)
-    if text == nil or text == '' then
+    if text == nil then
+      return
+    end
+    if text == '' then
+      ui.show_error('タイトルがありません')
       return
     end
     rpc_handle.request('session.rename', { sessionId = mirror.open.id, title = text }, function(err)
@@ -568,6 +617,10 @@ function init.rename(title)
   ui.title_input(run)
 end
 
+function init.keys(word)
+  return ui.show_keys(word)
+end
+
 function init.shutdown()
   if not connected() then
     ui.show_error('未接続です')
@@ -575,6 +628,7 @@ function init.shutdown()
   end
   local rpc_handle = handle
   rpc_handle.request('shutdown', nil, function()
+    connection_generation = connection_generation + 1
     rpc_handle.close()
     handle = nil
     ui.show_info('切断しました')
@@ -583,10 +637,11 @@ end
 
 function init.status()
   local pending = state.pending_count(mirror)
+  local busy = state.busy_count(mirror)
   if mirror.open ~= nil then
-    return ui.status_string(connected(), { status = mirror.open.status }, pending)
+    return ui.status_string(connected(), { status = mirror.open.status }, pending, busy)
   end
-  return ui.status_string(connected(), nil, pending)
+  return ui.status_string(connected(), nil, pending, busy)
 end
 
 -- Lua の検索規則で require('dsh_nvim') と require('dsh_nvim.init') が同じファイルに解決されるため、両名で同一実体を返す

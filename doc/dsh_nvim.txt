@@ -24,10 +24,12 @@
 :DshRelease                   開いているセッションを閉じる
 :DshPrompt                    入力して送信する
 :DshChat                      チャット画面を開く・戻る（トグル）
+:DshKeys [word]               コマンドとキーの一覧を表示する（wordで絞り込み）
 :DshCancel                    実行中を取り消す
 :DshOlder                     古い履歴を読み込む
 :DshRename [title]           開いているセッションに名前を付ける（引数省略時は入力）
 :DshShutdown                  切断する
+:checkhealth dsh_nvim         node・bridge・token_url の設定を確認する
 
 ==============================================================================
 設定                                                         *dsh-nvim-setup*
@@ -50,6 +52,8 @@ j/k で選択し Enter で決定する。Esc で後回しにできる。
 
 状態表示用に `require('dsh_nvim').status()` が `dsh:idle` 等の
 文字列を返す。winbar や statusline に組み込める。
+`busy:N` は subagent でないルートセッションのうち表示中以外で busy の件数。
+配下の subagent 実行中は祖先マークでルートが busy になる。件数は一覧取得時点の状態に基づく。
 一覧の材料だけ要る表示（neo-tree 等）は
 `require('dsh_nvim').sessions(function(entries) ... end)` を叩く。
 entries は `{id,title,status,cwd,parentId,origin}` の行の配列で、
@@ -80,5 +84,6 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 `nix run .#full` では `<leader>c`（space+c）でも開閉します。
 `nix run .#full` では Ctrl+h/j/k/l で窓を移動します。
 チャット画面では Ctrl+C で生成を止めます。
+ダブルEsc（500ms以内）でも生成を取り消します（パネル表示中を除く）。
 
  vim:tw=78:ts=8:ft=help:norl:

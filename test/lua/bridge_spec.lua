@@ -88,4 +88,21 @@ describe('bridge open', function()
     end)
     check_true(ready_err ~= nil)
   end)
+  it('nodeが無ければ設定名を含めて伝える', function()
+    reset_fake()
+    local saved_exepath = vim.fn.exepath
+    vim.fn.exepath = function()
+      return ''
+    end
+    local ready_err = nil
+    local ok = pcall(function()
+      bridge.open({ bridge_entry = 'e', token_url = 'u' }, function(err)
+        ready_err = err
+      end)
+    end)
+    vim.fn.exepath = saved_exepath
+    check_true(ok)
+    check_true(ready_err ~= nil and ready_err:find('node_cmd', 1, true) ~= nil)
+    check_true(ready_err:find('DSH_NVIM_NODE', 1, true) ~= nil)
+  end)
 end)

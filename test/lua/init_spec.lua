@@ -1319,6 +1319,358 @@ describe('init pending と neo-tree 読み直し', function()
   end)
 end)
 
+describe('init disconnect', function()
+  local function plain_handle()
+    return {
+      request = function(method, params, callback)
+        if callback ~= nil then
+          callback(nil, {})
+        end
+      end,
+      close = function()
+      end,
+    }
+  end
+
+  it('切断時に再接続の案内を1回出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = plain_handle() } }
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 1)
+      bridge_options.on_exit(1)
+      check_eq(#notified, 2)
+      check_true(notified[2]:find('切断されました', 1, true) ~= nil)
+      check_true(notified[2]:find(':DshConnect <url>', 1, true) ~= nil)
+      check_eq(fresh.status(), 'dsh:--')
+      bridge_options.on_exit(1)
+      check_eq(#notified, 2)
+    end)
+  end)
+
+  it('shutdown後の切断はエラーにしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = plain_handle() } }
+      fresh.connect('http://x/?token=t')
+      fresh.shutdown()
+      check_eq(#notified, 2)
+      check_true(notified[2]:find('切断しました', 1, true) ~= nil)
+      bridge_options.on_exit(0)
+      check_eq(#notified, 2)
+      check_eq(fresh.status(), 'dsh:--')
+    end)
+  end)
+
+  it('接続が成立する前に切断されても案内を出さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 0)
+      bridge_options.on_exit(1)
+      check_eq(#notified, 0)
+    end)
+  end)
+
+  it('shutdownして再接続した接続を旧切断で壊さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        { err = nil, handle = plain_handle() },
+        { err = nil, handle = plain_handle() },
+      }
+      fresh.connect('http://x/?token=t')
+      local first_options = bridge_options
+      fresh.shutdown()
+      fresh.connect('http://y/?token=t')
+      check_eq(fresh.status(), 'dsh:idle')
+      local before = #notified
+      first_options.on_exit(0)
+      check_eq(#notified, before)
+      check_eq(fresh.status(), 'dsh:idle')
+    end)
+  end)
+
+  it('遅延した旧接続完了で再接続を上書きしない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local new_requests = {}
+      local old_requests = {}
+      local function recording_handle(store)
+        return {
+          request = function(method, params, callback)
+            store[#store + 1] = method
+            if callback ~= nil then
+              callback(nil, { sessions = {} })
+            end
+          end,
+          close = function()
+          end,
+        }
+      end
+      bridge_responses = {
+        { defer = true },
+        { err = nil, handle = recording_handle(new_requests) },
+      }
+      fresh.connect('http://x/?token=t')
+      check_eq(open_count, 1)
+      local stale_ready = pending_ready[1]
+      check_true(type(stale_ready) == 'function')
+      local first_options = bridge_options
+      bridge_options.on_exit(1)
+      fresh.connect('http://y/?token=t')
+      check_eq(open_count, 2)
+      check_eq(fresh.status(), 'dsh:idle')
+      local before = #notified
+      first_options.on_log('古いbridgeのログ')
+      check_eq(#notified, before)
+      bridge_options.on_log('新しいbridgeのログ')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('新しいbridgeのログ', 1, true) ~= nil)
+      before = #notified
+      stale_ready(nil, recording_handle(old_requests))
+      check_eq(#notified, before)
+      stale_ready('遅れた失敗', nil)
+      check_eq(#notified, before)
+      fresh.sessions(function()
+      end)
+      check_eq(new_requests, { 'sessions.list' })
+      check_eq(old_requests, {})
+    end)
+  end)
+
+  it('旧世代の通知は無視し現行通知は効く', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        { defer = true },
+        {
+          err = nil,
+          handle = {
+            request = function()
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      local first_options = bridge_options
+      bridge_options.on_exit(1)
+      fresh.connect('http://y/?token=t')
+      check_eq(fresh.pending_icon('s1'), nil)
+      first_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'old1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(fresh.pending_icon('s1'), nil)
+      bridge_options.on_notification('interaction', {
+        request = { kind = 'approval', id = 'new1', sessionId = 's1', toolName = 'bash' },
+      })
+      check_eq(fresh.pending_icon('s1'), '!')
+    end)
+  end)
+
+  it('接続先なしの案内にtoken_urlを含める', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.connect('')
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('token_url', 1, true) ~= nil)
+    end)
+  end)
+
+  it('読めないentryの案内にbridge_entryとDSH_NVIM_BRIDGEを含める', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init({ bridge_entry = 'no/such/file.ts' })
+      fresh.connect('http://x/?token=t')
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('bridge_entry', 1, true) ~= nil)
+      check_true(notified[1]:find('DSH_NVIM_BRIDGE', 1, true) ~= nil)
+    end)
+  end)
+
+  it('0件の一覧でセッションが無いと知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {} })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_true(notified[#notified]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('subagentだけの一覧でもセッションが無いと知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's2', title = '子', status = 'busy', origin = 'subagent' } } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.list()
+      check_true(notified[#notified]:find('セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('空の検索ワードで知らせる', function()
+    with_stubs({}, '', function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      fresh.search('')
+      check_true(notified[#notified]:find('検索ワードがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('検索入力のキャンセルでは知らせない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function()
+      end, close = function()
+      end } } }
+      fresh.connect('http://x/?token=t')
+      local before = #notified
+      fresh.search('')
+      check_eq(#notified, before)
+    end)
+  end)
+
+  it('空のタイトルで知らせる', function()
+    with_stubs({}, '', function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('タイトルがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('タイトル入力のキャンセルでは知らせない', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local before = #notified
+      fresh.rename('')
+      check_eq(#notified, before)
+    end)
+  end)
+
+  it('setupなしの案内にnode_cmdとDSH_NVIM_NODEを含める', function()
+    with_stubs({}, nil, function()
+      without_env(env_names, function()
+        reset_init()
+        bridge_options = nil
+        bridge_responses = {}
+        open_count = 0
+        pending_ready = {}
+        local fresh = require('dsh_nvim')
+        fresh.connect('http://x/?token=t')
+        check_eq(#notified, 1)
+        check_true(notified[1]:find('node_cmd', 1, true) ~= nil)
+        check_true(notified[1]:find('DSH_NVIM_NODE', 1, true) ~= nil)
+        check_true(notified[1]:find('DSH_NVIM_BRIDGE', 1, true) ~= nil)
+      end)
+    end)
+  end)
+end)
+describe('init status', function()
+  it('接続中で別セッションがbusyならbusy:Nを含む', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'A', status = 'idle' },
+                  { id = 's2', title = 'B', status = 'busy' },
+                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                } })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function(entries)
+      end)
+      check_eq(fresh.status(), 'dsh:idle busy:1')
+    end)
+  end)
+  it('開いているセッションがあり配下のsubagentがbusyなら祖先側のbusy:Nを含む', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = {
+                  { id = 's1', title = 'A', status = 'idle' },
+                  { id = 's2', title = 'B', status = 'idle' },
+                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function(entries)
+      end)
+      fresh.open('s1')
+      check_eq(fresh.status(), 'dsh:idle busy:1')
+    end)
+  end)
+end)
+
 describe('init rename cancel', function()
   local function failing_handle(sent, failing_method)
     return {

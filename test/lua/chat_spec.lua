@@ -125,6 +125,17 @@ describe('chat window', function()
     check_true(lines[1]:find('セッション') ~= nil)
   end)
 
+  it('案内に送信と生成停止の案内を出す', function()
+    local chat = fresh_chat()
+    chat.open()
+    local hist = chat_wins()
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(hist), 0, -1, false)
+    local joined = table.concat(lines, '\n')
+    check_true(joined:find(':w', 1, true) ~= nil)
+    check_true(joined:find('<C-c>', 1, true) ~= nil)
+    check_true(joined:find('ダブルEsc', 1, true) ~= nil)
+  end)
+
   it('toggleで前のタブに戻り再び開ける', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -379,6 +390,74 @@ describe('chat window', function()
     check_eq(cancel_calls, 1)
   end)
 
+  it('Escが両窓にある', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input = chat_wins()
+    local hist_buf = vim.api.nvim_win_get_buf(hist)
+    local input_buf = vim.api.nvim_win_get_buf(input)
+    check_true(keymap_of(hist_buf, 'n', '<Esc>') ~= nil)
+    check_true(keymap_of(hist_buf, 'i', '<Esc>') ~= nil)
+    check_true(keymap_of(input_buf, 'n', '<Esc>') ~= nil)
+    check_true(keymap_of(input_buf, 'i', '<Esc>') ~= nil)
+    check_true(type(keymap_of(input_buf, 'n', '<Esc>').callback) == 'function')
+    check_true(type(keymap_of(input_buf, 'i', '<Esc>').callback) == 'function')
+  end)
+
+  it('Escを500ms以内に2回押すと生成を止める', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
+    check_eq(chat._escape_cancel(1300), false)
+    check_eq(cancel_calls, 1)
+    check_eq(chat._escape_cancel(5000), false)
+    check_eq(cancel_calls, 1)
+  end)
+
+  it('500msを超えたEscでは生成を止めない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(chat._escape_cancel(1501), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1700), true)
+    check_eq(cancel_calls, 1)
+  end)
+
+  it('500ms丁度のEscでは生成を止める', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(chat._escape_cancel(1500), true)
+    check_eq(cancel_calls, 1)
+  end)
+
+  it('insertのEscは1回目で止めず2回目で止める', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_from_insert(1000), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_from_insert(1200), true)
+    check_eq(cancel_calls, 1)
+  end)
+
+  it('insertのEscの後の通常モードEscで止める', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_from_insert(1000), false)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
+  end)
+
   it('追従は最下部表示の時だけ働く', function()
     local chat = fresh_chat()
     local lines = {}
@@ -622,6 +701,75 @@ describe('chat pending panel', function()
     check_true(press('n', '<Esc>'))
     check_eq(responded, {})
     check_eq(panel_wins(), nil)
+    panel_request = nil
+  end)
+
+  it('パネル表示中はダブルEscでも生成を止めずパネルも残す', function()
+    panel_request = {
+      kind = 'question', id = 'qesc', sessionId = 's1',
+      questions = { { id = 'qq', question = '止めない?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(chat._escape_cancel(1200), false)
+    check_eq(chat._escape_from_insert(1300), false)
+    check_eq(cancel_calls, 0)
+    check_true(panel_wins() ~= nil)
+    check_eq(responded, {})
+    panel_request = nil
+  end)
+
+  it('パネル表示中のEscは時刻を残さず閉じた直後の単独Escで止めない', function()
+    panel_request = {
+      kind = 'question', id = 'qescreset', sessionId = 's1',
+      questions = { { id = 'qq', question = '数えない?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_eq(chat._escape_cancel(1000), false)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    check_eq(chat._escape_cancel(1100), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
+    panel_request = nil
+  end)
+
+  it('パネルをEscで閉じると直前のEsc記録を消す', function()
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    check_eq(chat._escape_cancel(1000), false)
+    check_eq(cancel_calls, 0)
+    panel_request = {
+      kind = 'question', id = 'qescbefore', sessionId = 's1',
+      questions = { { id = 'qq', question = '挟む?', options = { { label = 'A' } } } },
+    }
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_true(press('n', '<Esc>'))
+    check_eq(panel_wins(), nil)
+    check_eq(chat._escape_cancel(1100), false)
+    check_eq(cancel_calls, 0)
+    check_eq(chat._escape_cancel(1200), true)
+    check_eq(cancel_calls, 1)
     panel_request = nil
   end)
 
