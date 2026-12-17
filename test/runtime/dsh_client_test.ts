@@ -7,6 +7,7 @@ import {
   build_rpc_fetch,
   build_socket_factory,
   wait_ready,
+  type DshRuntime,
 } from '../../src/runtime/dsh_client.ts';
 
 const dummy_factory: ConnectionWebSocketFactory = () => {
@@ -133,6 +134,7 @@ describe('boot_runtime', () => {
       assert.equal(runtime.connection.interactions, 'answer');
       assert.equal(runtime.connection.isLoopback, true);
       assert.notEqual(runtime.sessions, undefined);
+      assert.notEqual(runtime.workspaces, undefined);
       assert.equal(runtime.sessions.list.getSnapshot().phase, 'pending');
       const remote: unknown = Reflect.get(runtime.ctx, 'remote');
       assert.ok(typeof remote === 'object' && remote !== null && 'namespaces' in remote);
@@ -141,6 +143,7 @@ describe('boot_runtime', () => {
       assert.equal(namespaces.has('session'), true);
       assert.equal(namespaces.has('commands'), true);
       assert.equal(namespaces.has('subagents'), true);
+      assert.equal(namespaces.has('workspace'), true);
       await runtime.sessions.refresh();
       assert.equal(runtime.sessions.list.getSnapshot().phase, 'pending');
     } finally {
@@ -159,5 +162,55 @@ describe('boot_runtime', () => {
     } finally {
       await runtime.close();
     }
+  });
+});
+
+describe('wait_ready', () => {
+  const fake_runtime = (
+    workspace_phase: () => 'pending' | 'ready',
+    workspace_error: () => unknown = () => null,
+  ): DshRuntime => ({
+    sessions: { list: { getSnapshot: () => ({ phase: 'ready' }) } },
+    workspaces: {
+      list: {
+        getSnapshot: () => ({ phase: workspace_phase(), error: workspace_error() }),
+      },
+    },
+    connection: { generation: { getSnapshot: () => undefined } },
+  } as unknown as DshRuntime);
+
+  it('Workspaceが無ければ即座に終える', async () => {
+    const runtime = {
+      sessions: { list: { getSnapshot: () => ({ phase: 'ready' }) } },
+      connection: { generation: { getSnapshot: () => undefined } },
+    } as unknown as DshRuntime;
+    const started = Date.now();
+    await wait_ready(runtime, { workspaceTimeoutMs: 10000 });
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it('Workspace一覧が準備できなくても待機を打ち切る', async () => {
+    const started = Date.now();
+    await wait_ready(fake_runtime(() => 'pending'), { workspaceTimeoutMs: 0 });
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it('Workspace一覧がエラーなら待たない', async () => {
+    const started = Date.now();
+    await wait_ready(
+      fake_runtime(() => 'pending', () => ({ code: 'workspace/follow-failed' })),
+      { workspaceTimeoutMs: 10000 },
+    );
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it('Workspace一覧が準備できるまで待つ', async () => {
+    let phase: 'pending' | 'ready' = 'pending';
+    const waiting = wait_ready(fake_runtime(() => phase), { workspaceTimeoutMs: 2000 });
+    setTimeout(() => {
+      phase = 'ready';
+    }, 20);
+    await waiting;
+    assert.equal(phase, 'ready');
   });
 });

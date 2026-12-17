@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { ERROR_CODES, type SessionItemsParams, type SessionStateView, type WireResponse } from '../../src/wire/protocol.ts';
 import type { ProjectionsFace, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client';
+import { brandString } from '@deepseek-ai/dsh-brand';
 import {
   create_session_handlers,
   type SessionCatalog,
@@ -307,6 +309,133 @@ describe('sessions.create', () => {
     }));
     await handlers['sessions.create']!('1', {});
     assert.deepEqual(seen, {});
+  });
+
+  it('Workspaceが解決できればworkspaceIdで作る', async () => {
+    let seen: unknown;
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          seen = opts;
+          return 'new-id';
+        },
+      }),
+      undefined,
+      async () => brandString<WorkspaceId>('w1'),
+    );
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' });
+    assert.deepEqual(seen, { workspaceId: 'w1', agentPreset: 'code' });
+  });
+
+  it('Workspaceが解決できなければ作業場所で作る', async () => {
+    let seen: unknown;
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          seen = opts;
+          return 'new-id';
+        },
+      }),
+      undefined,
+      async () => undefined,
+    );
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work' });
+    assert.deepEqual(seen, { cwd: '/tmp/work' });
+  });
+
+  it('作業場所がなければresolverを呼ばない', async () => {
+    let called = 0;
+    const { handlers } = create_session_handlers(
+      sessions_with({}),
+      undefined,
+      async () => {
+        called += 1;
+        return brandString<WorkspaceId>('w1');
+      },
+    );
+    await handlers['sessions.create']!('1', {});
+    assert.equal(called, 0);
+  });
+
+  it('Workspaceが見つからなければ作業場所で作り直す', async () => {
+    const calls: Array<{ readonly cwd?: string; readonly workspaceId?: string; readonly agentPreset?: string }> = [];
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: {
+          readonly cwd?: string;
+          readonly workspaceId?: string;
+          readonly agentPreset?: string;
+        } = {}) => {
+          calls.push(opts);
+          if (calls.length === 1) {
+            throw Object.assign(new Error('workspace gone'), { rpcError: { code: 'workspace/not-found' } });
+          }
+          return 'new-id';
+        },
+      }),
+      undefined,
+      async () => brandString<WorkspaceId>('w1'),
+    );
+    const result = result_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' }));
+    assert.deepEqual(result, { sessionId: 'new-id' });
+    assert.deepEqual(calls, [
+      { workspaceId: 'w1', agentPreset: 'code' },
+      { cwd: '/tmp/work', agentPreset: 'code' },
+    ]);
+  });
+
+  it('Workspace以外の作成失敗では作り直さない', async () => {
+    const calls: unknown[] = [];
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          calls.push(opts);
+          throw Object.assign(new Error('boom'), { rpcError: { code: 'gateway/internal' } });
+        },
+      }),
+      undefined,
+      async () => brandString<WorkspaceId>('w1'),
+    );
+    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }));
+    assert.equal(failure.code, ERROR_CODES.host_error);
+    assert.deepEqual(calls, [{ workspaceId: 'w1' }]);
+  });
+
+  it('Workspaceへの所属失敗では作り直さない', async () => {
+    const calls: unknown[] = [];
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          calls.push(opts);
+          throw Object.assign(new Error('attach failed'), {
+            rpcError: { code: 'session/workspace-attach-failed' },
+          });
+        },
+      }),
+      undefined,
+      async () => brandString<WorkspaceId>('w1'),
+    );
+    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }));
+    assert.equal(failure.code, ERROR_CODES.host_error);
+    assert.deepEqual(calls, [{ workspaceId: 'w1' }]);
+  });
+
+  it('resolverが失敗すれば作業場所で作る', async () => {
+    let seen: unknown;
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          seen = opts;
+          return 'new-id';
+        },
+      }),
+      undefined,
+      async () => {
+        throw new Error('workspace list broke');
+      },
+    );
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work' });
+    assert.deepEqual(seen, { cwd: '/tmp/work' });
   });
 
   it('型違いをinvalid_paramsにする', async () => {

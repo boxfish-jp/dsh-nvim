@@ -1,7 +1,27 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import { resolve_startup, start_bridge, tracked_stop, type BridgeHooks, type BridgeIO, type BridgeRuntime } from '../../src/runtime/startup.ts';
+import type {
+  IWorkspaces,
+  WorkspaceId,
+  WorkspaceListPhase,
+  WorkspaceSnapshot,
+  WorkspaceView,
+} from '@deepseek-ai/dsh-api-workspace-controller/client';
+import { brandString } from '@deepseek-ai/dsh-brand';
+import {
+  create_workspace_resolver,
+  resolve_startup,
+  start_bridge,
+  tracked_stop,
+  workspace_id_at_canonical_path,
+  type BridgeHooks,
+  type BridgeIO,
+  type BridgeRuntime,
+  type WorkspaceListSnapshot,
+} from '../../src/runtime/startup.ts';
 import type { SessionCatalog } from '../../src/runtime/session_handlers.ts';
 import type { StdinLike } from '../../src/main.ts';
 import type { ApprovalListener, QuestionListener } from '../../src/interactions/broker.ts';
@@ -37,6 +57,53 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
     },
   }),
   ...overrides,
+});
+
+const workspaces_with = (
+  items: readonly WorkspaceView[] = [],
+  phase: WorkspaceListPhase = 'ready',
+  error: WorkspaceSnapshot['error'] = null,
+): IWorkspaces => ({
+  list: {
+    getSnapshot: (): WorkspaceSnapshot => ({
+      items,
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      state: 'idle',
+      phase,
+      error,
+    }),
+    subscribe: () => () => {},
+  },
+} as unknown as IWorkspaces);
+
+const workspace_row = (path: string, workspaceId: string): WorkspaceView => ({
+  path,
+  workspaceId: brandString<WorkspaceId>(workspaceId),
+  title: path,
+  sessionIds: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+});
+
+const failure_with = (path: string): WorkspaceListSnapshot['error'] => ({
+  isDSHRemoteError: true,
+  name: 'RemoteError',
+  message: 'bad path',
+  code: 'workspace/invalid-path',
+  details: { path },
+});
+
+const view_with = (
+  phase: WorkspaceListPhase,
+  error: WorkspaceListSnapshot['error'] = null,
+): WorkspaceListSnapshot => ({
+  items: [
+    workspace_row('/work/a', 'w1'),
+    workspace_row('/work/b', 'w2'),
+  ],
+  phase,
+  error,
 });
 
 const stdin_with = () => {
@@ -78,6 +145,7 @@ const io_with = (argv: readonly string[]) => {
 
 const runtime_with = (overrides?: {
   sessions?: SessionCatalog;
+  workspaces?: IWorkspaces;
   closed?: () => void;
   readied?: () => void;
 }) => {
@@ -87,6 +155,7 @@ const runtime_with = (overrides?: {
   let readied = 0;
   const runtime: BridgeRuntime = {
     sessions: overrides?.sessions ?? sessions_with(),
+    workspaces: overrides?.workspaces ?? workspaces_with(),
     remote: {
       $on: (event: 'approval/request' | 'user-questions/request', listener: ApprovalListener | QuestionListener): (() => void) => {
         calls.push({ event, listener });
@@ -164,6 +233,61 @@ describe('resolve_startup', () => {
   it('壊れたURLを使い方にする', () => {
     assert.deepEqual(resolve_startup(['node', 'dsh-nvim', 'not a url']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
     assert.deepEqual(resolve_startup(['node', 'dsh-nvim', 'http://127.0.0.1:1/']), { ok: false, message: 'usage: dsh-nvim <token-url>' });
+  });
+});
+
+describe('workspace_id_at_canonical_path', () => {
+  it('準備済みで一致するWorkspaceのidを返す', () => {
+    assert.equal(workspace_id_at_canonical_path(view_with('ready'), '/work/b'), 'w2');
+  });
+
+  it('一致しなければundefinedを返す', () => {
+    assert.equal(workspace_id_at_canonical_path(view_with('ready'), '/work/c'), undefined);
+  });
+
+  it('一覧が未準備ならundefinedを返す', () => {
+    assert.equal(workspace_id_at_canonical_path(view_with('pending'), '/work/a'), undefined);
+  });
+
+  it('一覧がエラーならundefinedを返す', () => {
+    assert.equal(
+      workspace_id_at_canonical_path(view_with('ready', failure_with('/work/a')), '/work/a'),
+      undefined,
+    );
+  });
+});
+
+describe('create_workspace_resolver', () => {
+  it('実パスに一致するWorkspaceを解決する', async () => {
+    const cwd = process.cwd();
+    const resolver = create_workspace_resolver(workspaces_with([workspace_row(await realpath(cwd), 'w1')]));
+    assert.equal(await resolver(cwd), 'w1');
+  });
+
+  it('一致するWorkspaceがなければundefinedを返す', async () => {
+    const resolver = create_workspace_resolver(workspaces_with([workspace_row('/work/other', 'w1')]));
+    assert.equal(await resolver(process.cwd()), undefined);
+  });
+
+  it('存在しない作業場所はundefinedにする', async () => {
+    const resolver = create_workspace_resolver(workspaces_with());
+    assert.equal(await resolver(join(process.cwd(), 'no-such-dir')), undefined);
+  });
+
+  it('一覧が未準備ならundefinedを返す', async () => {
+    const cwd = process.cwd();
+    const resolver = create_workspace_resolver(
+      workspaces_with([workspace_row(await realpath(cwd), 'w1')], 'pending'),
+    );
+    assert.equal(await resolver(cwd), undefined);
+  });
+
+  it('一覧がエラーならundefinedを返す', async () => {
+    const cwd = process.cwd();
+    const resolver = create_workspace_resolver(
+      workspaces_with([workspace_row(await realpath(cwd), 'w1')], 'ready', failure_with(cwd)),
+    );
+    assert.equal(await resolver(cwd), undefined);
   });
 });
 
@@ -303,6 +427,27 @@ describe('start_bridge', () => {
     await flush();
     const replies = replies_of(parts.lines);
     assert.deepEqual(replies, [{ kind: 'response', id: 1, result: { sessions: [], phase: 'ready' } }]);
+  });
+
+  it('作業場所に一致するWorkspaceでセッションを作る', { timeout: 5000 }, async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc']);
+    const cwd = process.cwd();
+    let settle: (opts: unknown) => void = () => {};
+    const seen = new Promise<unknown>((resolve) => {
+      settle = resolve;
+    });
+    const fakes = runtime_with({
+      sessions: sessions_with({
+        create: async (opts: unknown) => {
+          settle(opts);
+          return 'new-id';
+        },
+      }),
+      workspaces: workspaces_with([workspace_row(await realpath(cwd), 'w1')]),
+    });
+    await start_bridge(parts.io, hooks_with(fakes));
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 1, method: 'sessions.create', params: { cwd } });
+    assert.deepEqual(await seen, { workspaceId: 'w1' });
   });
 
   it('承認を通告して回答を返す', async () => {

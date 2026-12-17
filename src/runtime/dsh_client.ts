@@ -14,15 +14,19 @@ import {
   inject_file_upload,
   apply_session_controller,
   inject_session_controller,
+  apply_workspace_controller,
+  inject_workspace_controller,
 } from './client_entries.ts';
 import session_remote from '@deepseek-ai/dsh-api-session-controller/remote'
 import settings_remote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import commands_remote from '@deepseek-ai/dsh-commands/remote'
 import permission_remote from '@deepseek-ai/dsh-permission-presets/remote'
 import subagents_remote from '@deepseek-ai/dsh-subagent/remote'
+import workspace_remote from '@deepseek-ai/dsh-api-workspace-controller/remote'
 import { WebSocket as WsSocket } from 'ws'
 import { Buffer } from 'node:buffer'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client';
 import { parse_token_url, exchange_cookie, type CookieFetch, type TokenEndpoint } from '../transport/connect.ts'
 
 export type RuntimeFetch = typeof fetch;
@@ -31,6 +35,7 @@ export type DshRuntime = {
   readonly ctx: Context
   readonly connection: ConnectionHandle
   readonly sessions: ISessions
+  readonly workspaces?: IWorkspaces
   readonly close: () => Promise<void>
 };
 
@@ -150,11 +155,24 @@ export const boot_runtime = async (options: BootOptions): Promise<DshRuntime> =>
       10000,
       'session controller did not start',
     );
+    let workspaces: IWorkspaces | undefined;
+    try {
+      await remote.$mount(workspace_remote);
+      await ctx.plugin({ inject: inject_workspace_controller, apply: apply_workspace_controller });
+      workspaces = await wait_for(
+        () => (ctx as unknown as { readonly workspaces?: IWorkspaces }).workspaces,
+        10000,
+        'workspace controller did not start',
+      );
+    } catch {
+      workspaces = undefined;
+    }
     const connection = ctx.get('connection') as unknown as ConnectionHandle;
     return {
       ctx,
       connection,
       sessions,
+      workspaces,
       close: async (): Promise<void> => {
         await ctx.fiber.dispose();
       },
@@ -173,19 +191,34 @@ export const open_runtime = async (token_url: string, fetch_impl?: RuntimeFetch)
 
 export const wait_ready = async (
   runtime: DshRuntime,
-  options?: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
+  options?: {
+    readonly timeoutMs?: number;
+    readonly workspaceTimeoutMs?: number;
+    readonly signal?: AbortSignal;
+  },
 ): Promise<void> => {
   const timeout_ms = options?.timeoutMs ?? 30000;
   const start = Date.now();
   let refreshed = false;
   for (;;) {
     options?.signal?.throwIfAborted();
-    if (runtime.sessions.list.getSnapshot().phase === 'ready') return;
+    if (runtime.sessions.list.getSnapshot().phase === 'ready') break;
     if (!refreshed && runtime.connection.generation.getSnapshot() !== undefined) {
       refreshed = true;
       await runtime.sessions.refresh().catch(() => {});
     }
-    if (Date.now() - start > timeout_ms) throw new Error('timed out waiting for the session list');
+    if (Date.now() - start >= timeout_ms) throw new Error('timed out waiting for the session list');
+    await sleep(50);
+  }
+  const workspaces = runtime.workspaces;
+  if (workspaces === undefined) return;
+  const workspace_timeout_ms = options?.workspaceTimeoutMs ?? 2000;
+  const workspace_start = Date.now();
+  for (;;) {
+    options?.signal?.throwIfAborted();
+    const snapshot = workspaces.list.getSnapshot();
+    if (snapshot.error !== null || snapshot.phase === 'ready') return;
+    if (Date.now() - workspace_start >= workspace_timeout_ms) return;
     await sleep(50);
   }
 };

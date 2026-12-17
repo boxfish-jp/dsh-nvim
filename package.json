@@ -18,6 +18,7 @@
     "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-settings-controller": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-rc.1",
     "@deepseek-ai/dsh-brand": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-file-upload": "0.3.0-rc.1",

@@ -6,7 +6,13 @@ import { encode_line } from '../wire/framing.ts';
 import { make_notification } from '../wire/protocol.ts';
 import { log_failure, start, type BridgeVersions, type LineWriter, type StdinLike } from '../main.ts';
 import { resolve } from 'node:path';
+import { realpath } from 'node:fs/promises';
 import manifest from '../../package.json' with { type: 'json' };
+import type {
+  IWorkspaces,
+  WorkspaceId,
+  WorkspaceSnapshot,
+} from '@deepseek-ai/dsh-api-workspace-controller/client';
 import {
   boot_runtime,
   cookie_fetch,
@@ -15,7 +21,7 @@ import {
   type DshRuntime,
   type RuntimeFetch,
 } from './dsh_client.ts';
-import { create_session_handlers, type SessionCatalog, type SessionHandlerSet } from './session_handlers.ts';
+import { create_session_handlers, type SessionCatalog, type SessionHandlerSet, type WorkspaceIdResolver } from './session_handlers.ts';
 import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types';
 import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types';
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
@@ -50,6 +56,7 @@ export type BridgeRemote = {
 
 export type BridgeRuntime = {
   readonly sessions: SessionCatalog;
+  readonly workspaces?: IWorkspaces;
   readonly remote: BridgeRemote;
   readonly close: () => Promise<void>;
   readonly ready: () => Promise<void>;
@@ -77,6 +84,29 @@ const unwrap_remote = <T>(value: unknown): T => {
   }
   return Reflect.get(value, 'value') as T;
 };
+
+export type WorkspaceListSnapshot = Pick<WorkspaceSnapshot, 'items' | 'phase' | 'error'>;
+
+export const workspace_id_at_canonical_path = (
+  view: WorkspaceListSnapshot,
+  canonical_cwd: string,
+): WorkspaceId | undefined =>
+  view.phase === 'ready' && view.error === null
+    ? view.items.find((item) => item.path === canonical_cwd)?.workspaceId
+    : undefined;
+
+export const create_workspace_resolver = (workspaces: IWorkspaces): WorkspaceIdResolver =>
+  async (cwd) => {
+    const view = workspaces.list.getSnapshot();
+    if (view.phase !== 'ready' || view.error !== null) return undefined;
+    let canonical_cwd: string;
+    try {
+      canonical_cwd = await realpath(cwd);
+    } catch {
+      return undefined;
+    }
+    return workspace_id_at_canonical_path(view, canonical_cwd);
+  };
 
 const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
   const remote_value: unknown = Reflect.get(runtime.ctx, 'remote');
@@ -110,6 +140,7 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
   };
   return {
     sessions: catalog,
+    ...(runtime.workspaces === undefined ? {} : { workspaces: runtime.workspaces }),
     remote,
     close: () => runtime.close(),
     ready: () => wait_ready(runtime),
@@ -179,6 +210,9 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         log_failure(io.write_log, 'notify failed', cause);
       }
     };
+    const resolve_workspace_id = live.workspaces === undefined
+      ? undefined
+      : create_workspace_resolver(live.workspaces);
     const session = create_session_handlers(
       live.sessions,
       {
@@ -186,6 +220,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         state: (state) => emit('session.state', state),
         meta: (params) => emit('session.meta', params),
       },
+      resolve_workspace_id,
     );
     session_set = session;
     attached = attach_interaction_broker(

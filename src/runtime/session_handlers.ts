@@ -42,6 +42,7 @@ import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types';
 import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client';
 import type { MessageId } from '@deepseek-ai/dsh-llm';
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types';
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client';
 import { brandNumber, brandString } from '@deepseek-ai/dsh-brand';
 import { session_source } from './client_entries.ts';
 
@@ -105,7 +106,11 @@ export type SessionCatalog = {
   readonly list: SnapshotReader<SessionListView>;
   readonly retain: (target: SessionTarget, options: SessionRetainOptions) => SessionRetainer;
   readonly refresh: () => Promise<void>;
-  readonly create: (opts?: { readonly cwd?: string; readonly agentPreset?: string }) => Promise<string>;
+  readonly create: (opts?: {
+    readonly cwd?: string;
+    readonly workspaceId?: WorkspaceId;
+    readonly agentPreset?: string;
+  }) => Promise<string>;
   readonly search: (query: string, signal: AbortSignal) => Promise<SessionOutcome<{ readonly items: readonly SessionSearchItem[]; readonly hasMore: boolean }>>;
   readonly scopeOf: (owner: Context) => string | undefined;
   readonly listCommands: (sessionId: SessionId) => Promise<readonly CommandDescriptor[]>;
@@ -113,6 +118,8 @@ export type SessionCatalog = {
   readonly permissionCatalog: () => Promise<PermissionCatalog>;
   readonly selectModel: (request: SessionSelectModelRequest) => Promise<SessionSelectModelValue>;
 };
+
+export type WorkspaceIdResolver = (cwd: string) => Promise<WorkspaceId | undefined>;
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -296,6 +303,14 @@ const host_failure = (id: WireId, error: unknown): WireResponse => {
   return make_error_response(id, ERROR_CODES.host_error, 'host request failed');
 };
 
+const rpc_code_of = (cause: unknown): string | undefined => {
+  if (typeof cause !== 'object' || cause === null || !('rpcError' in cause)) return undefined;
+  const rpc = cause.rpcError;
+  return typeof rpc === 'object' && rpc !== null && 'code' in rpc && typeof rpc.code === 'string'
+    ? rpc.code
+    : undefined;
+};
+
 const missing_session = (id: WireId, session_id: string): WireResponse =>
   make_error_response(id, ERROR_CODES.session_required, `no live session ${session_id}`);
 
@@ -327,6 +342,7 @@ export type SessionHandlerSinks = SessionSinks & {
 export const create_session_handlers = (
   sessions: SessionCatalog,
   sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {} },
+  resolve_workspace_id?: WorkspaceIdResolver,
 ): SessionHandlerSet => {
   const retained = new Map<string, {
     readonly reference: SessionRetainer;
@@ -362,12 +378,26 @@ export const create_session_handlers = (
       const cwd = field_of(params, 'cwd');
       const preset = field_of(params, 'agentPreset');
       if (!optional_string(cwd) || !optional_string(preset)) return invalid(id, 'create needs string cwd and agentPreset');
+      const preset_option = preset === undefined ? {} : { agentPreset: preset };
       try {
-        const created = await sessions.create({
-          ...(cwd === undefined ? {} : { cwd }),
-          ...(preset === undefined ? {} : { agentPreset: preset }),
-        });
-        return make_response(id, { sessionId: created });
+        if (cwd === undefined) {
+          return make_response(id, { sessionId: await sessions.create(preset_option) });
+        }
+        const cwd_target = { cwd, ...preset_option };
+        const workspace_id = resolve_workspace_id === undefined
+          ? undefined
+          : await resolve_workspace_id(cwd).catch(() => undefined);
+        if (workspace_id === undefined) {
+          return make_response(id, { sessionId: await sessions.create(cwd_target) });
+        }
+        try {
+          return make_response(id, {
+            sessionId: await sessions.create({ workspaceId: workspace_id, ...preset_option }),
+          });
+        } catch (cause) {
+          if (rpc_code_of(cause) !== 'workspace/not-found') throw cause;
+          return make_response(id, { sessionId: await sessions.create(cwd_target) });
+        }
       } catch (cause) {
         return host_failure(id, cause);
       }
