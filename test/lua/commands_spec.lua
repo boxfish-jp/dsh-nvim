@@ -101,6 +101,42 @@ describe('plugin commands', function()
     end
   end)
 
+  it('DshNewはパス付きでもパスなしでも通知を出さない', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshConnect http://x/?token=t')
+      local before = #notified
+      vim.cmd('DshNew')
+      vim.cmd('DshNew .')
+      check_eq(#notified, before)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('DshNewに存在しないパスを渡すとエラーを出す', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshConnect http://x/?token=t')
+      local before = #notified
+      vim.cmd('DshNew ' .. vim.fn.tempname() .. '-missing')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリがありません', 1, true) ~= nil)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
   it('DshKeysが絞り込んだ一覧を開く', function()
     stub_ui()
     local ok, err = pcall(function()

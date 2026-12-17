@@ -500,12 +500,35 @@ function init.refresh()
   end)
 end
 
-function init.new_session()
+function init.new_session(cwd)
   local rpc_handle = need_handle()
   if rpc_handle == nil then
     return
   end
-  rpc_handle.request('sessions.create', {}, function(err, result)
+  local params = {}
+  if cwd ~= nil then
+    if type(cwd) ~= 'string' then
+      ui.show_error('パスが文字列ではありません')
+      return
+    end
+    local trimmed = cwd:match('^%s*(.-)%s*$') or ''
+    if trimmed ~= '' then
+      local abs = vim.fn.fnamemodify(trimmed, ':p')
+      while #abs > 1 and abs:sub(-1) == '/' do
+        abs = abs:sub(1, -2)
+      end
+      if vim.fn.isdirectory(abs) ~= 1 then
+        if vim.fn.filereadable(abs) == 1 then
+          ui.show_error('ディレクトリではありません: ' .. abs)
+        else
+          ui.show_error('ディレクトリがありません: ' .. abs)
+        end
+        return
+      end
+      params = { cwd = abs }
+    end
+  end
+  rpc_handle.request('sessions.create', params, function(err, result)
     if err ~= nil then
       ui.show_error(err.message)
       return

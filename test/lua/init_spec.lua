@@ -1792,6 +1792,169 @@ describe('init sessions', function()
   end)
 end)
 
+describe('init new_session', function()
+  local function connect_creating(fresh, create_err)
+    local requests = {}
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            requests[#requests + 1] = { method = method, params = params }
+            if method == 'sessions.create' then
+              if create_err ~= nil then
+                callback(create_err, nil)
+              else
+                callback(nil, { sessionId = 's-new' })
+              end
+            elseif method == 'session.open' then
+              callback(nil, {
+                sessionId = params.sessionId,
+                state = { status = 'idle', hasMore = false },
+                items = {},
+                revision = 0,
+              })
+            end
+          end,
+          close = function()
+          end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    return requests
+  end
+
+  it('引数なしでは{}でsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session()
+      check_eq(requests[1], { method = 'sessions.create', params = {} })
+      check_eq(requests[2], { method = 'session.open', params = { sessionId = 's-new' } })
+    end)
+  end)
+  it('空文字列では{}でsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('')
+      fresh.new_session('  ')
+      local creates = {}
+      for _, request in ipairs(requests) do
+        if request.method == 'sessions.create' then
+          creates[#creates + 1] = request
+        end
+      end
+      check_eq(creates, {
+        { method = 'sessions.create', params = {} },
+        { method = 'sessions.create', params = {} },
+      })
+    end)
+  end)
+  it('相対パスでは絶対パスに直してcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('.')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = vim.fn.getcwd() } })
+    end)
+  end)
+  it('末尾スラッシュは除いてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      fresh.new_session(dir .. '/')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = dir } })
+      vim.fn.delete(dir, 'd')
+    end)
+  end)
+  it('存在しないディレクトリではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local missing = vim.fn.tempname() .. '-missing'
+      local before = #notified
+      fresh.new_session(missing)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリがありません: ' .. missing, 1, true) ~= nil)
+    end)
+  end)
+  it('ファイルのパスではリクエストせずにディレクトリではありませんと出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local file = vim.fn.tempname() .. '-file'
+      vim.fn.writefile({ 'x' }, file)
+      local before = #notified
+      fresh.new_session(file)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリではありません: ' .. file, 1, true) ~= nil)
+      vim.fn.delete(file)
+    end)
+  end)
+  it('ルートのパスではルートのままcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('/')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = '/' } })
+    end)
+  end)
+  it('前後に空白のある実在パスではトリムしてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('  ' .. vim.fn.getcwd() .. '  ')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = vim.fn.getcwd() } })
+    end)
+  end)
+  it('末尾スラッシュが複数でも除いてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      fresh.new_session(dir .. '//')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = dir } })
+      vim.fn.delete(dir, 'd')
+    end)
+  end)
+  it('文字列でない引数ではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local before = #notified
+      fresh.new_session(123)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('文字列ではありません', 1, true) ~= nil)
+    end)
+  end)
+  it('ホスト応答の失敗では理由を表示する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh, { code = -32002, message = 'boom' })
+      fresh.new_session(vim.fn.getcwd())
+      check_eq(#requests, 1)
+      check_eq(requests[1].method, 'sessions.create')
+      check_eq(notified[#notified], 'dsh-nvim: boom')
+    end)
+  end)
+  it('未接続ではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.new_session(vim.fn.getcwd())
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('未接続', 1, true) ~= nil)
+    end)
+  end)
+end)
+
 describe('init module identity', function()
   it('両名で同じ実体を返す', function()
     reset_init()

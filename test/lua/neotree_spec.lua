@@ -33,10 +33,11 @@ local function unstub_renderer()
   package.loaded['neo-tree.ui.renderer'] = saved_renderer
 end
 
-local function stub_init(sessions_fn, open_fn)
+local function stub_init(sessions_fn, open_fn, new_session_fn)
   restore_init = set_init({
     sessions = sessions_fn,
     open = open_fn or function() end,
+    new_session = new_session_fn or function() end,
   })
 end
 
@@ -105,6 +106,16 @@ describe('neotree to_nodes', function()
     })
     local row = nodes[1].children[1].children[1]
     check_true(string.find(row.name, '/home/u/a', 1, true) == nil)
+  end)
+  it('セッション行に正規化した作業場所を運ぶ', function()
+    local nodes = neotree.to_nodes({
+      { id = 's1', title = '一つ目', status = 'idle', cwd = '/home/u/a/' },
+      { id = 's2', title = '二つ目', status = 'idle' },
+    })
+    local with_cwd = nodes[1].children[1].children[1]
+    check_eq(with_cwd.extra.cwd, '/home/u/a')
+    local without_cwd = nodes[1].children[2].children[1]
+    check_eq(without_cwd.extra.cwd, '')
   end)
   it('文字列でない作業場所は無い扱いにする', function()
     local nodes = neotree.to_nodes({
@@ -425,6 +436,103 @@ describe('neotree commands', function()
       check_eq(opened, 's4')
     end)
   end)
+  local function press_new_session(node)
+    local created = nil
+    local messages = {}
+    local saved_notify = vim.notify
+    vim.notify = function(message)
+      messages[#messages + 1] = message
+    end
+    local ok, err = pcall(function()
+      with_stubs(function(callback)
+      end, function()
+        package.loaded['dsh_nvim'].new_session = function(cwd)
+          created = cwd
+        end
+        neotree.commands.new_session({ tree = { get_node = function()
+          return node
+        end } })
+      end)
+    end)
+    vim.notify = saved_notify
+    if not ok then
+      error(err, 2)
+    end
+    return created, messages
+  end
+  it('まとまりの行ではその作業場所でnew_sessionを呼ぶ', function()
+    local created = press_new_session({ type = 'dsh_dir', get_id = function()
+      return 'cwd:///home/u/a'
+    end })
+    check_eq(created, '/home/u/a')
+  end)
+  it('セッションの行ではextraの作業場所でnew_sessionを呼ぶ', function()
+    local created = press_new_session({
+      type = 'dsh_session',
+      extra = { cwd = '/home/u/b' },
+      get_id = function()
+        return 's4'
+      end,
+    })
+    check_eq(created, '/home/u/b')
+  end)
+  it('残りの行ではその作業場所でnew_sessionを呼ぶ', function()
+    local created = press_new_session({ type = 'dsh_more', get_id = function()
+      return 'more:///home/u/many'
+    end })
+    check_eq(created, '/home/u/many')
+  end)
+  it('作業場所なしの行ではnew_sessionを呼ばずに知らせる', function()
+    local created, messages = press_new_session({ type = 'dsh_dir', get_id = function()
+      return 'cwd://'
+    end })
+    check_eq(created, nil)
+    check_eq(#messages, 1)
+    check_true(string.find(messages[1], '作業場所が分からない', 1, true) ~= nil)
+  end)
+  it('空や根の行ではnew_sessionを呼ばずに知らせる', function()
+    for _, node_type in ipairs({ 'dsh_empty', 'dsh_root' }) do
+      local created, messages = press_new_session({ type = node_type, get_id = function()
+        return 'x'
+      end })
+      check_eq(created, nil)
+      check_eq(#messages, 1)
+      check_true(string.find(messages[1], '作業場所が分からない', 1, true) ~= nil)
+    end
+  end)
+  it('extraを持たないセッションの行ではnew_sessionを呼ばずに知らせる', function()
+    local created, messages = press_new_session({ type = 'dsh_session', get_id = function()
+      return 's4'
+    end })
+    check_eq(created, nil)
+    check_eq(#messages, 1)
+    check_true(string.find(messages[1], '作業場所が分からない', 1, true) ~= nil)
+  end)
+  it('作業場所なしの残りの行ではnew_sessionを呼ばずに知らせる', function()
+    local created, messages = press_new_session({ type = 'dsh_more', get_id = function()
+      return 'more://'
+    end })
+    check_eq(created, nil)
+    check_eq(#messages, 1)
+    check_true(string.find(messages[1], '作業場所が分からない', 1, true) ~= nil)
+  end)
+  it('作業場所が空のセッションの行ではnew_sessionを呼ばずに知らせる', function()
+    local created, messages = press_new_session({
+      type = 'dsh_session',
+      extra = { cwd = '' },
+      get_id = function()
+        return 's4'
+      end,
+    })
+    check_eq(created, nil)
+    check_eq(#messages, 1)
+    check_true(string.find(messages[1], '作業場所が分からない', 1, true) ~= nil)
+  end)
+  it('行が無ければnew_sessionを呼ばずに知らせない', function()
+    local created, messages = press_new_session(nil)
+    check_eq(created, nil)
+    check_eq(messages, {})
+  end)
   it('空行では開かない', function()
     local opened = nil
     with_stubs(function(callback)
@@ -737,6 +845,8 @@ local function stub_refresh_world()
     end,
     open = function(id)
     end,
+    new_session = function(cwd)
+    end,
     on_connected = function(fn)
       connected_watch_count = connected_watch_count + 1
       connected_watch = fn
@@ -853,13 +963,18 @@ describe('neotree mappings', function()
   local disabled_keys = {
     '<C-s>', '<Tab>', '<C-S-i>', '<C-;>', '<2-LeftMouse>',
     'P', '<C-f>', '<C-b>', 'l', 'S', 's', 't', 'w',
-    'a', 'A', 'd', 'T', 'u', 'U', 'r', 'y', 'x', 'p', '<C-r>', 'c', 'm',
+    'A', 'd', 'T', 'u', 'U', 'r', 'y', 'x', 'p', '<C-r>', 'c', 'm',
   }
   it('存在しないコマンドのキーは無効化する', function()
     local mappings = neotree.default_config.window.mappings
     for _, key in ipairs(disabled_keys) do
       check_eq(mappings[key], 'none')
     end
+  end)
+  it('aはnew_sessionに割り当てる', function()
+    local mappings = neotree.default_config.window.mappings
+    check_eq(mappings['a'], 'new_session')
+    check_true(type(neotree.commands.new_session) == 'function')
   end)
   it('共通コマンドを取り込んで残したキーは実在する', function()
     local saved_preload = package.preload['neo-tree.sources.common.commands']

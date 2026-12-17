@@ -32,7 +32,7 @@ neotree.default_config = {
       ['s'] = 'none',
       ['t'] = 'none',
       ['w'] = 'none',
-      ['a'] = 'none',
+      ['a'] = 'new_session',
       ['A'] = 'none',
       ['d'] = 'none',
       ['T'] = 'none',
@@ -64,6 +64,17 @@ local function cwd_of(kind, id)
     return nil
   end
   return id:sub(#prefix + 1)
+end
+
+local function cwd_key(entry)
+  local cwd = entry.cwd
+  if type(cwd) ~= 'string' or cwd == '' then
+    return ''
+  end
+  if #cwd > 1 and cwd:sub(-1) == '/' then
+    return cwd:sub(1, -2)
+  end
+  return cwd
 end
 
 local FOLDER_CLOSED = '\239\129\187'
@@ -103,24 +114,13 @@ end
 components.dsh_icon = dsh_icon
 neotree.components = components
 
-local function session_node(entry)
+local function session_node(entry, cwd)
   return {
     id = entry.id or entry.sessionId or '?',
     name = ui.session_label(entry, false),
     type = 'dsh_session',
-    extra = { status = entry.status, pending_icon = entry.pending_icon },
+    extra = { status = entry.status, pending_icon = entry.pending_icon, cwd = cwd },
   }
-end
-
-local function cwd_key(entry)
-  local cwd = entry.cwd
-  if type(cwd) ~= 'string' or cwd == '' then
-    return ''
-  end
-  if #cwd > 1 and cwd:sub(-1) == '/' then
-    return cwd:sub(1, -2)
-  end
-  return cwd
 end
 
 local function dir_limit(limits, cwd)
@@ -158,7 +158,7 @@ local function to_nodes(entries, empty_name, limits)
         by_cwd[cwd] = dir
         dirs[#dirs + 1] = dir
       end
-      dir.children[#dir.children + 1] = session_node(entry)
+      dir.children[#dir.children + 1] = session_node(entry, cwd)
     end
   end
   for _, dir in ipairs(dirs) do
@@ -292,6 +292,28 @@ neotree.commands = {
     if node.type == 'dsh_session' then
       require('dsh_nvim').open(node:get_id())
     end
+  end,
+  new_session = function(state)
+    local node = state.tree:get_node()
+    if type(node) ~= 'table' then
+      return
+    end
+    local cwd = nil
+    if node.type == 'dsh_dir' then
+      cwd = cwd_of('dir', node:get_id())
+    elseif node.type == 'dsh_more' then
+      cwd = cwd_of('more', node:get_id())
+    elseif node.type == 'dsh_session' then
+      local extra = type(node.extra) == 'table' and node.extra or {}
+      if type(extra.cwd) == 'string' then
+        cwd = extra.cwd
+      end
+    end
+    if cwd == nil or cwd == '' then
+      ui.show_error('作業場所が分からない行では新しいセッションを作れません')
+      return
+    end
+    require('dsh_nvim').new_session(cwd)
   end,
   toggle_dir = toggle_dir,
   close_dir = close_dir,
