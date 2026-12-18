@@ -1,8 +1,78 @@
 local ui = {}
 
 local kinds_cache = {}
+local items_cache = {}
 
 ui.tool_text_lines = 30
+
+local USER_SIGN_GROUP = 'dsh_nvim_user'
+local USER_SIGN_NAME = 'DshNvimUser'
+local USER_SIGN_HIGHLIGHT = 'DshNvimUserSign'
+local USER_TEXT_HIGHLIGHT = 'DshNvimUserText'
+local USER_LINE_HIGHLIGHT = 'DshNvimUserLine'
+local USER_ACCENT_CANDIDATES = { 'DiagnosticInfo', 'DiagnosticWarn', 'DiagnosticError' }
+local USER_SIGN_TEXT = '|'
+local user_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_user_marks')
+local USER_TEXT_PRIORITY = (vim.highlight and vim.highlight.priorities and vim.highlight.priorities.user) or 200
+
+local function resolved_hl(name)
+  if vim.fn.hlexists(name) == 0 then
+    return {}
+  end
+  return vim.api.nvim_get_hl(0, { name = name, link = false })
+end
+
+local function resolved_fg(name)
+  local hl = resolved_hl(name)
+  return hl.fg or hl.ctermfg
+end
+
+local function choose_user_accent()
+  local inline_code_fg = resolved_fg('@markup.raw')
+  local first_with_color = nil
+  for _, candidate in ipairs(USER_ACCENT_CANDIDATES) do
+    local candidate_fg = resolved_fg(candidate)
+    if candidate_fg ~= nil then
+      first_with_color = first_with_color or candidate
+      if candidate_fg ~= inline_code_fg then
+        return candidate
+      end
+    end
+  end
+  return first_with_color or USER_ACCENT_CANDIDATES[1]
+end
+
+local function apply_user_highlights(force)
+  vim.api.nvim_set_hl(0, USER_LINE_HIGHLIGHT, { link = 'CursorLine', default = true })
+  local accent = choose_user_accent()
+  local accent_hl = resolved_hl(accent)
+  local line_hl = resolved_hl(USER_LINE_HIGHLIGHT)
+  local sign_options = { link = accent }
+  local text_options = {
+    fg = accent_hl.fg,
+    ctermfg = accent_hl.ctermfg,
+    bg = line_hl.bg or 'NONE',
+    ctermbg = line_hl.ctermbg,
+    nocombine = true,
+  }
+  if not force then
+    sign_options.default = true
+    text_options.default = true
+  end
+  vim.api.nvim_set_hl(0, USER_SIGN_HIGHLIGHT, sign_options)
+  vim.api.nvim_set_hl(0, USER_TEXT_HIGHLIGHT, text_options)
+end
+
+apply_user_highlights()
+
+vim.api.nvim_create_autocmd('ColorScheme', {
+  group = vim.api.nvim_create_augroup('dsh_nvim_user_highlights', { clear = true }),
+  callback = function()
+    apply_user_highlights(true)
+  end,
+})
+
+vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = USER_SIGN_HIGHLIGHT })
 
 local function split_text(text)
   local lines = {}
@@ -18,14 +88,15 @@ local function push_line(lines, kinds, text, kind)
 end
 
 local function push_user(lines, kinds, item)
-  local body = split_text(item.text)
-  if #body == 0 then
+  local start = #lines + 1
+  if item.text == '' then
     push_line(lines, kinds, '>', 'other')
-    return
+  else
+    for _, line in ipairs(split_text(item.text)) do
+      push_line(lines, kinds, '> ' .. line, 'other')
+    end
   end
-  for _, line in ipairs(body) do
-    push_line(lines, kinds, '> ' .. line, 'other')
-  end
+  return start, #lines
 end
 
 local function push_assistant(lines, kinds, item)
@@ -86,16 +157,127 @@ local pushers = {
   notice = push_notice,
 }
 
+local function place_user_signs(bufnr, lnums)
+  vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
+  local signs = {}
+  for _, lnum in ipairs(lnums) do
+    signs[#signs + 1] = { buffer = bufnr, group = USER_SIGN_GROUP, lnum = lnum, name = USER_SIGN_NAME }
+  end
+  vim.fn.sign_placelist(signs)
+end
+
+local USER_BLANK_LINE = { { ' ', 'Normal' } }
+
+local function user_blocks(lnums)
+  local blocks = {}
+  for _, lnum in ipairs(lnums) do
+    local block = blocks[#blocks]
+    if block ~= nil and block.last + 1 == lnum then
+      block.last = lnum
+    else
+      blocks[#blocks + 1] = { first = lnum, last = lnum }
+    end
+  end
+  return blocks
+end
+
+local function buffer_window(bufnr)
+  local windows = vim.fn.win_findbuf(bufnr)
+  local current = vim.api.nvim_get_current_win()
+  for _, winid in ipairs(windows) do
+    if winid == current and vim.api.nvim_win_is_valid(winid) then
+      return winid
+    end
+  end
+  for _, winid in ipairs(windows) do
+    if vim.api.nvim_win_is_valid(winid) then
+      return winid
+    end
+  end
+  return nil
+end
+
+local function buffer_text_width(bufnr)
+  local winid = buffer_window(bufnr)
+  if winid == nil then
+    return nil
+  end
+  local info = vim.fn.getwininfo(winid)[1]
+  if info == nil then
+    return nil
+  end
+  return vim.api.nvim_win_get_width(winid) - info.textoff
+end
+
+local function line_paddings(lines, lnums, width)
+  local paddings = {}
+  for index = 1, #lines do
+    paddings[index] = 1
+  end
+  if width == nil then
+    return paddings
+  end
+  for _, block in ipairs(user_blocks(lnums)) do
+    local block_width = 0
+    for lnum = block.first, block.last do
+      block_width = math.max(block_width, vim.fn.strdisplaywidth(lines[lnum]))
+    end
+    local pad = math.max(0, width - 1 - block_width)
+    for lnum = block.first, block.last do
+      paddings[lnum] = pad
+    end
+  end
+  return paddings
+end
+
+local function decorate_user_lines(bufnr, lnums)
+  vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
+  local line_count = vim.api.nvim_buf_line_count(bufnr)
+  for _, lnum in ipairs(lnums) do
+    vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, lnum - 1, 0, {
+      end_row = lnum,
+      end_col = 0,
+      hl_group = USER_TEXT_HIGHLIGHT,
+      hl_eol = true,
+      priority = USER_TEXT_PRIORITY,
+    })
+  end
+  for _, block in ipairs(user_blocks(lnums)) do
+    if block.first > 1 then
+      vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, block.first - 1, 0, {
+        virt_lines = { USER_BLANK_LINE },
+        virt_lines_above = true,
+      })
+    end
+    if block.last < line_count then
+      vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, block.last - 1, 0, {
+        virt_lines = { USER_BLANK_LINE },
+      })
+    end
+  end
+end
+
 function ui.render(bufnr, items)
   local lines = {}
   local kinds = {}
   local idmap = {}
+  local user_lines = {}
   for _, item in ipairs(items) do
     local push = pushers[item.kind]
     if push ~= nil then
-      idmap[item.id] = #lines + 1
-      push(lines, kinds, item)
+      local first = #lines + 1
+      idmap[item.id] = first
+      local start, last = push(lines, kinds, item)
+      if start ~= nil then
+        for lnum = start, last do
+          user_lines[#user_lines + 1] = lnum
+        end
+      end
     end
+  end
+  local paddings = line_paddings(lines, user_lines, buffer_text_width(bufnr))
+  for index = 1, #lines do
+    lines[index] = string.rep(' ', paddings[index]) .. lines[index]
   end
   vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
   local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, lines)
@@ -105,7 +287,33 @@ function ui.render(bufnr, items)
   end
   vim.b[bufnr].dsh_line_kinds = kinds
   kinds_cache[bufnr] = kinds
+  local cached = {}
+  for index, item in ipairs(items) do
+    cached[index] = item
+  end
+  items_cache[bufnr] = cached
+  place_user_signs(bufnr, user_lines)
+  decorate_user_lines(bufnr, user_lines)
   return idmap
+end
+
+function ui.rerender(bufnr)
+  local items = items_cache[bufnr]
+  if items == nil or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  local winid = buffer_window(bufnr)
+  if winid == nil then
+    ui.render(bufnr, items)
+    return
+  end
+  local view = vim.api.nvim_win_call(winid, function()
+    return vim.fn.winsaveview()
+  end)
+  ui.render(bufnr, items)
+  vim.api.nvim_win_call(winid, function()
+    vim.fn.winrestview(view)
+  end)
 end
 
 function ui.fold_expr(lnum)
@@ -163,6 +371,10 @@ function ui.ensure_buffer(buffers, session_id)
   if bufnr ~= nil and vim.api.nvim_buf_is_valid(bufnr) then
     return bufnr
   end
+  if bufnr ~= nil then
+    kinds_cache[bufnr] = nil
+    items_cache[bufnr] = nil
+  end
   bufnr = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_option_value('swapfile', false, { buf = bufnr })
   vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
@@ -176,7 +388,13 @@ end
 function ui.forget_buffer(buffers, session_id)
   local bufnr = buffers[session_id]
   if bufnr ~= nil then
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
+      vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
+      vim.b[bufnr].dsh_line_kinds = nil
+    end
     kinds_cache[bufnr] = nil
+    items_cache[bufnr] = nil
   end
   buffers[session_id] = nil
 end

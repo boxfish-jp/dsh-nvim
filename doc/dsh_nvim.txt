@@ -107,4 +107,62 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 チャット画面では Ctrl+C で生成を止めます。
 ダブルEsc（500ms以内）でも生成を取り消します（パネル表示中を除く）。
 
+==============================================================================
+ハイライト                                               *dsh-nvim-highlights*
+
+履歴のユーザー発言は専用のハイライトで描き、
+AI の応答（Markdown 表示）とは色を分ける。
+ユーザー行の文字と背景、サイン列のマーカーは
+次のグループで決まる。
+
+DshNvimUserSign       サイン列のマーカー。既定はアクセント色。
+DshNvimUserText       ユーザー行の文字。既定はアクセント色で、
+                      背景は DshNvimUserLine から取る。
+DshNvimUserLine       ユーザー行の背景。既定は CursorLine。
+
+ユーザー発言のまとまりの前後に空行を表示し、
+AI の応答と区切る（履歴の先頭・末尾では片側だけ）。
+空行は仮想行で、
+色は `Normal` を使う。
+ユーザー発言は右端に1セル余白を残して寄せ、
+折り返した続きの行も同じ字下げを保つ。
+
+アクセント色は DiagnosticInfo・DiagnosticWarn・
+DiagnosticError の順に見て、インラインコード
+（`@markup.raw`）と違う色の最初のグループを使う。
+どれも同じ色なら DiagnosticInfo を使う。
+カラースキームを変えると自動で選び直す。
+
+`DshNvimUserLine` の背景は `DshNvimUserText` の定義時に読み、
+`ColorScheme` のたびに入れ直す。
+初回は 3 つとも `default = true` で定義するため、
+先に定義したグループは上書きされない。
+カラースキームは読み込み時にハイライトを消すため、
+色を変えるときはカラースキームを読み込んだ後に
+`nvim_set_hl` で定義する。
+
+>lua
+  vim.api.nvim_set_hl(0, 'DshNvimUserSign', { fg = '#ff8800' })
+  vim.api.nvim_set_hl(0, 'DshNvimUserText', {
+    fg = '#ff8800',
+    bg = '#2a2a2a',
+  })
+  vim.api.nvim_set_hl(0, 'DshNvimUserLine', { bg = '#2a2a2a' })
+<
+カラースキームを切り替えても上書きを残すには、
+`ColorScheme` の autocmd で定義し直す。
+
+>lua
+  vim.api.nvim_create_autocmd('ColorScheme', {
+    callback = function()
+      vim.api.nvim_set_hl(0, 'DshNvimUserSign', { fg = '#ff8800' })
+      vim.api.nvim_set_hl(0, 'DshNvimUserText', {
+        fg = '#ff8800',
+        bg = '#2a2a2a',
+      })
+      vim.api.nvim_set_hl(0, 'DshNvimUserLine', { bg = '#2a2a2a' })
+    end,
+  })
+<
+
  vim:tw=78:ts=8:ft=help:norl:
