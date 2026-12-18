@@ -1,3 +1,5 @@
+local codec = require('dsh_nvim.codec')
+
 local ui = {}
 
 local kinds_cache = {}
@@ -123,12 +125,138 @@ local function push_thinking(lines, kinds, item)
   end
 end
 
-local function push_tool(lines, kinds, item)
-  local name = item.name
-  if type(item.title) == 'string' and item.title:find('%S') ~= nil then
-    name = item.title
+local TOOL_VARIANTS = {
+  bash = 'bash',
+  pwsh = 'bash',
+  read = 'read',
+  read_image = 'read',
+  web_fetch = 'read',
+  cordis_package_inspect = 'read',
+  cordis_runtime_inspect = 'read',
+  web_search = 'search',
+  grep = 'search',
+  glob = 'search',
+  write = 'write',
+  edit = 'edit',
+  apply_patch = 'edit',
+  run_code = 'code',
+  cua_run_code = 'code',
+}
+
+local TOOL_SUMMARY_KEYS = {
+  bash = { 'description', 'command' },
+  read = { 'path', 'file_path', 'url' },
+  search = { 'query', 'pattern', 'url' },
+  write = { 'path', 'file_path' },
+  edit = { 'path', 'file_path' },
+  code = { 'description' },
+}
+
+local function tool_variant(name)
+  return TOOL_VARIANTS[name] or 'others'
+end
+
+local function first_line(text)
+  return text:match('^[^\n]*')
+end
+
+local function tool_args(text)
+  if type(text) ~= 'string' then
+    return nil
   end
-  push_line(lines, kinds, '- tool ' .. name .. ' (' .. item.status .. ')', 'fold_head')
+  local decoded = codec.decode_line(text)
+  if decoded.kind ~= 'value' or type(decoded.value) ~= 'table' then
+    return nil
+  end
+  return decoded.value
+end
+
+local function pick_string(args, keys)
+  for _, key in ipairs(keys) do
+    local value = args[key]
+    if type(value) == 'string' and value ~= '' then
+      return value
+    end
+  end
+  return nil
+end
+
+local function first_string_argument(args)
+  local keys = {}
+  for key, value in pairs(args) do
+    if type(key) == 'string' and type(value) == 'string' and value ~= '' then
+      keys[#keys + 1] = key
+    end
+  end
+  table.sort(keys)
+  if #keys == 0 then
+    return nil
+  end
+  return args[keys[1]]
+end
+
+local function queries_summary(args)
+  if type(args.queries) ~= 'table' then
+    return nil
+  end
+  local queries = {}
+  for _, query in ipairs(args.queries) do
+    if type(query) == 'string' and query ~= '' then
+      queries[#queries + 1] = first_line(query)
+    end
+  end
+  if #queries == 0 then
+    return nil
+  end
+  return table.concat(queries, ', ')
+end
+
+local function argument_summary(variant, args)
+  if variant == 'search' then
+    local queries = queries_summary(args)
+    if queries ~= nil then
+      return queries
+    end
+  end
+  local picked = pick_string(args, TOOL_SUMMARY_KEYS[variant] or {})
+  if picked ~= nil then
+    return first_line(picked)
+  end
+  return first_string_argument(args)
+end
+
+local function tool_label(name, variant)
+  if variant ~= 'others' then
+    return variant
+  end
+  if type(name) == 'string' and name ~= '' then
+    return name
+  end
+  return 'tool'
+end
+
+local function tool_summary(item, variant)
+  local args = tool_args(item.text)
+  if args ~= nil then
+    local summary = argument_summary(variant, args)
+    if summary ~= nil and summary ~= '' then
+      return summary
+    end
+  end
+  if type(item.title) == 'string' and item.title:find('%S') ~= nil then
+    return first_line(item.title)
+  end
+  return nil
+end
+
+local function push_tool(lines, kinds, item)
+  local variant = tool_variant(item.name)
+  local header = '- ' .. tool_label(item.name, variant)
+  local summary = tool_summary(item, variant)
+  if summary ~= nil and summary ~= '' then
+    header = header .. ': ' .. summary
+  end
+  push_line(lines, kinds, header .. ' (' .. item.status .. ')', 'fold_head')
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then
