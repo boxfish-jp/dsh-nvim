@@ -666,7 +666,10 @@ describe('chat window', function()
     vim.api.nvim_set_current_win(hist)
     vim.api.nvim_win_set_cursor(hist, { 1, 0 })
     vim.api.nvim_exec_autocmds('CursorMoved', {})
-    vim.api.nvim_exec_autocmds('WinScrolled', {})
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { [tostring(hist)] = { topline = -10, height = 0 } },
+    })
     local more2 = {}
     for i = 61, 70 do
       more2[#more2 + 1] = 'line ' .. i
@@ -742,6 +745,25 @@ describe('chat window', function()
     end)
   end)
 
+  it('折返しの長い最終行でも末尾が見えるようにする', function()
+    local chat = fresh_chat()
+    local lines = {}
+    for i = 1, 30 do
+      lines[i] = 'line ' .. i
+    end
+    local last = string.rep('x', 1400) .. 'tail'
+    lines[31] = last
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist = chat_wins()
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_height(hist, 10)
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[2], #last - 1)
+    check_true(vim.fn.winsaveview().skipcol > 0)
+    check_eq(vim.fn.winline(), vim.fn.winheight(0))
+  end)
+
   it('履歴の外から上へスクロールすると追従を止める', function()
     local chat, hist, input = open_history(50)
     vim.api.nvim_set_current_win(input)
@@ -750,7 +772,7 @@ describe('chat window', function()
     end)
     vim.api.nvim_exec_autocmds('WinScrolled', {
       pattern = tostring(hist),
-      data = { all = { topline = -10, height = 0 } },
+      data = { [tostring(hist)] = { topline = -10, height = 0 } },
     })
     vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
     chat.on_render(transcript_buf)
@@ -769,7 +791,7 @@ describe('chat window', function()
     end)
     vim.api.nvim_exec_autocmds('WinScrolled', {
       pattern = tostring(hist),
-      data = { all = { topline = 10, height = 0 } },
+      data = { [tostring(hist)] = { topline = 10, height = 0 } },
     })
     vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
     chat.on_render(transcript_buf)
@@ -803,25 +825,74 @@ describe('chat window', function()
     map.callback()
     vim.api.nvim_exec_autocmds('WinScrolled', {
       pattern = tostring(hist),
-      data = { all = { topline = 0, height = 0 } },
+      data = { [tostring(hist)] = { topline = 0, height = 0 } },
     })
     vim.api.nvim_buf_set_lines(transcript_buf, 100, 100, false, { 'new line' })
     chat.on_render(transcript_buf)
     check_eq(vim.api.nvim_win_get_cursor(hist)[1], 101)
   end)
 
-  it('窓の高さが変わっても追従を続ける', function()
+  it('窓の高さが変わったスクロールでは追従を止めない', function()
     local chat, hist = open_history(50)
-    vim.api.nvim_set_current_win(hist)
-    vim.api.nvim_win_set_height(hist, 10)
-    vim.api.nvim_exec_autocmds('WinResized', {
+    vim.api.nvim_win_call(hist, function()
+      vim.api.nvim_win_set_cursor(hist, { 10, 0 })
+      vim.cmd('normal! zt')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
       pattern = tostring(hist),
-      data = { windows = { hist } },
+      data = { [tostring(hist)] = { topline = -5, height = -5 } },
     })
-    vim.wait(200)
     vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
     chat.on_render(transcript_buf)
     check_eq(vim.api.nvim_win_get_cursor(hist)[1], 51)
+  end)
+
+  it('上へスクロールしたら追従を止める', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_win_call(hist, function()
+      vim.api.nvim_win_set_cursor(hist, { 10, 0 })
+      vim.cmd('normal! zt')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { [tostring(hist)] = { topline = -5, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 10)
+  end)
+
+  it('smoothscrollでskipcolだけ変わっても追従を止める', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_win_call(hist, function()
+      vim.api.nvim_win_set_cursor(hist, { 10, 0 })
+      vim.cmd('normal! zt')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { [tostring(hist)] = { topline = 0, skipcol = -1, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 10)
+  end)
+
+  it('他の窓が先に変わったスクロールでも履歴の分を反映する', function()
+    local chat, hist, input = open_history(50)
+    vim.api.nvim_win_call(hist, function()
+      vim.api.nvim_win_set_cursor(hist, { 10, 0 })
+      vim.cmd('normal! zt')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(input),
+      data = {
+        [tostring(input)] = { topline = -2, height = 0 },
+        [tostring(hist)] = { topline = -5, height = 0 },
+      },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 10)
   end)
 
   it('全体を描き直しても追従を続ける', function()
