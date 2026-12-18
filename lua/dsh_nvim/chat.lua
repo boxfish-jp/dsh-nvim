@@ -48,6 +48,14 @@ local function history_line_count()
   return vim.api.nvim_buf_line_count(history_buffer())
 end
 
+local function last_column(line)
+  local chars = vim.fn.strchars(line)
+  if chars == 0 then
+    return 0
+  end
+  return vim.str_byteindex(line, chars - 1)
+end
+
 local function scroll_bottom()
   if not win_valid(hist_win) then
     return
@@ -61,7 +69,11 @@ local function scroll_bottom()
   vim.api.nvim_win_call(hist_win, function()
     vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
     vim.cmd('normal! zb')
-    vim.api.nvim_win_set_cursor(hist_win, { count, math.max(0, #last_line - 1) })
+    local head_skipcol = vim.fn.winsaveview().skipcol
+    vim.api.nvim_win_set_cursor(hist_win, { count, last_column(last_line) })
+    if vim.fn.winsaveview().skipcol == head_skipcol then
+      vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+    end
   end)
 end
 
@@ -93,7 +105,13 @@ local function update_follow(scroll_delta)
     end
     local topline = scroll_delta.topline
     local skipcol = scroll_delta.skipcol
-    local scrolled_up = (type(topline) == 'number' and topline < 0) or (type(skipcol) == 'number' and skipcol < 0)
+    local width = scroll_delta.width
+    local scrolled_up
+    if type(topline) == 'number' and topline ~= 0 then
+      scrolled_up = topline < 0
+    else
+      scrolled_up = type(skipcol) == 'number' and skipcol < 0 and width == 0
+    end
     if not scrolled_up then
       return
     end

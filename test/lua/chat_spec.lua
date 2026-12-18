@@ -759,9 +759,18 @@ describe('chat window', function()
     vim.api.nvim_set_current_win(hist)
     vim.api.nvim_win_set_height(hist, 10)
     chat.on_render(transcript_buf)
-    check_eq(vim.api.nvim_win_get_cursor(hist)[2], #last - 1)
     check_true(vim.fn.winsaveview().skipcol > 0)
-    check_eq(vim.fn.winline(), vim.fn.winheight(0))
+  end)
+
+  it('追記後のカーソルは最終行の先頭に置く', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist), { 51, 0 })
+    vim.api.nvim_win_call(hist, function()
+      vim.cmd('normal! k')
+    end)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[2], 0)
   end)
 
   it('履歴の外から上へスクロールすると追従を止める', function()
@@ -870,11 +879,26 @@ describe('chat window', function()
     end)
     vim.api.nvim_exec_autocmds('WinScrolled', {
       pattern = tostring(hist),
-      data = { [tostring(hist)] = { topline = 0, skipcol = -1, height = 0 } },
+      data = { [tostring(hist)] = { topline = 0, skipcol = -1, width = 0, height = 0 } },
     })
     vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
     chat.on_render(transcript_buf)
     check_eq(vim.api.nvim_win_get_cursor(hist)[1], 10)
+  end)
+
+  it('toplineが正ならskipcolが負でも追従を止めない', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_win_call(hist, function()
+      vim.api.nvim_win_set_cursor(hist, { 10, 0 })
+      vim.cmd('normal! zt')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { [tostring(hist)] = { topline = 1, skipcol = -160, width = 0, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 51)
   end)
 
   it('他の窓が先に変わったスクロールでも履歴の分を反映する', function()
