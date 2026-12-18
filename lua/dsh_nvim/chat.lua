@@ -40,34 +40,73 @@ function chat.is_open()
   return tab_valid() and win_valid(hist_win) and win_valid(input_win)
 end
 
+local function history_line_count()
+  return vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(hist_win))
+end
+
 local function scroll_bottom()
   if not win_valid(hist_win) then
     return
   end
-  local bufnr = vim.api.nvim_win_get_buf(hist_win)
-  local count = vim.api.nvim_buf_line_count(bufnr)
+  local count = history_line_count()
   if count == 0 then
     return
   end
-  vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+  vim.api.nvim_win_call(hist_win, function()
+    vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+    vim.cmd('normal! zb')
+  end)
 end
 
-local function update_follow()
+local function end_visible()
+  local count = history_line_count()
+  local last_visible = vim.fn.line('w$', hist_win)
+  if last_visible >= count then
+    return true
+  end
+  local fold_end = vim.api.nvim_win_call(hist_win, function()
+    return vim.fn.foldclosedend(last_visible)
+  end)
+  return fold_end ~= -1 and fold_end >= count
+end
+
+local function update_follow(scroll_info)
   if not win_valid(hist_win) then
     return
   end
-  if vim.api.nvim_get_current_win() ~= hist_win then
-    return
-  end
-  local bufnr = vim.api.nvim_win_get_buf(hist_win)
-  local count = vim.api.nvim_buf_line_count(bufnr)
-  local last_visible = vim.fn.line('w$', hist_win)
-  if last_visible >= count then
+  local count = history_line_count()
+  local cursor = vim.api.nvim_win_get_cursor(hist_win)[1]
+  if cursor >= count or end_visible() then
     follow = true
     return
   end
-  local fold_end = vim.fn.foldclosedend(last_visible)
-  follow = fold_end ~= -1 and fold_end >= count
+  if type(scroll_info) == 'table' then
+    if type(scroll_info.height) == 'number' and scroll_info.height ~= 0 then
+      return
+    end
+    if type(scroll_info.topline) == 'number' and scroll_info.topline >= 0 then
+      return
+    end
+  end
+  follow = false
+end
+
+local function scroll_event_info(event)
+  local data = event.data
+  if type(data) ~= 'table' or next(data) == nil then
+    local ok, current = pcall(function()
+      return vim.v.event
+    end)
+    data = ok and current or nil
+  end
+  if type(data) ~= 'table' then
+    return nil
+  end
+  local own = data[tostring(hist_win)] or data[hist_win]
+  if type(own) == 'table' then
+    return own
+  end
+  return data.all
 end
 
 local function rerender_history()
@@ -93,8 +132,18 @@ end
 
 vim.api.nvim_create_autocmd({ 'CursorMoved', 'WinScrolled' }, {
   group = group_id,
-  callback = function()
-    update_follow()
+  callback = function(event)
+    if event.event == 'CursorMoved' then
+      if vim.api.nvim_get_current_win() == hist_win then
+        update_follow(nil)
+      end
+      return
+    end
+    local scrolled = tonumber(event.match)
+    if scrolled ~= nil and scrolled ~= hist_win then
+      return
+    end
+    update_follow(scroll_event_info(event))
   end,
 })
 

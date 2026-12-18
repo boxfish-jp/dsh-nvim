@@ -175,6 +175,18 @@ describe('chat window', function()
     return chat, hist, input
   end
 
+  local function open_history(count)
+    local chat = fresh_chat()
+    local lines = {}
+    for i = 1, count do
+      lines[i] = 'line ' .. i
+    end
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist, input = chat_wins()
+    return chat, hist, input
+  end
+
   it('開くと2窓のタブができて入力にフォーカスする', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -701,6 +713,124 @@ describe('chat window', function()
     check_eq(vim.api.nvim_win_get_cursor(hist)[1], 34)
     check_true(vim.api.nvim_get_current_win() == hist)
     check_true(input ~= nil)
+  end)
+
+  it('自動で畳まれても末尾を窓の最下行へ寄せる', function()
+    local chat = fresh_chat()
+    local lines = {}
+    for i = 1, 100 do
+      lines[i] = 'line ' .. i
+    end
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist = chat_wins()
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_height(hist, 10)
+    local kinds = {}
+    for i = 1, 100 do
+      kinds[i] = 'other'
+    end
+    kinds[81] = 'fold_head'
+    for i = 82, 100 do
+      kinds[i] = 'fold_body'
+    end
+    vim.b[transcript_buf].dsh_line_kinds = kinds
+    vim.api.nvim_buf_set_lines(transcript_buf, 0, -1, false, lines)
+    chat.on_render(transcript_buf)
+    vim.api.nvim_win_call(hist, function()
+      check_eq(vim.fn.winline(), vim.fn.winheight(0))
+    end)
+  end)
+
+  it('履歴の外から上へスクロールすると追従を止める', function()
+    local chat, hist, input = open_history(50)
+    vim.api.nvim_set_current_win(input)
+    vim.api.nvim_win_call(hist, function()
+      vim.cmd('normal! gg')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { all = { topline = -10, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 1)
+  end)
+
+  it('履歴を最下部へ戻すと追従を再開する', function()
+    local chat, hist, input = open_history(50)
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_cursor(hist, { 1, 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', {})
+    vim.api.nvim_exec_autocmds('WinScrolled', {})
+    vim.api.nvim_set_current_win(input)
+    vim.api.nvim_win_call(hist, function()
+      vim.cmd('normal! G')
+    end)
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { all = { topline = 10, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 51)
+  end)
+
+  it('折りたたみを開いても追従を続ける', function()
+    local chat = fresh_chat()
+    local lines = {}
+    local kinds = {}
+    for i = 1, 50 do
+      lines[i] = 'line ' .. i
+      kinds[i] = 'other'
+    end
+    lines[51] = '- [tool bash (done)]'
+    kinds[51] = 'fold_head'
+    for i = 52, 100 do
+      lines[i] = '  out ' .. i
+      kinds[i] = 'fold_body'
+    end
+    transcript_buf = make_transcript(lines)
+    vim.b[transcript_buf].dsh_line_kinds = kinds
+    chat.open()
+    local hist = chat_wins()
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_height(hist, 10)
+    vim.api.nvim_win_set_cursor(hist, { 51, 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', {})
+    local map = keymap_of(transcript_buf, 'n', '<CR>')
+    check_true(map ~= nil and type(map.callback) == 'function')
+    map.callback()
+    vim.api.nvim_exec_autocmds('WinScrolled', {
+      pattern = tostring(hist),
+      data = { all = { topline = 0, height = 0 } },
+    })
+    vim.api.nvim_buf_set_lines(transcript_buf, 100, 100, false, { 'new line' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 101)
+  end)
+
+  it('窓の高さが変わっても追従を続ける', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_win_set_height(hist, 10)
+    vim.api.nvim_exec_autocmds('WinResized', {
+      pattern = tostring(hist),
+      data = { windows = { hist } },
+    })
+    vim.wait(200)
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 51)
+  end)
+
+  it('全体を描き直しても追従を続ける', function()
+    local chat, hist = open_history(50)
+    vim.api.nvim_set_current_win(hist)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    vim.api.nvim_buf_set_lines(transcript_buf, 50, 50, false, { 'line 51' })
+    chat.on_render(transcript_buf)
+    check_eq(vim.api.nvim_win_get_cursor(hist)[1], 51)
   end)
 
   it('履歴のEnterで折りたたみを開閉する', function()
