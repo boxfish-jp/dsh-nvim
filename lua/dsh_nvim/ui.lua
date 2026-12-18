@@ -156,8 +156,21 @@ local function tool_variant(name)
   return TOOL_VARIANTS[name] or 'others'
 end
 
+local SUMMARY_MAX_WIDTH = 200
+
+local function truncate_summary(text)
+  if vim.fn.strdisplaywidth(text) <= SUMMARY_MAX_WIDTH then
+    return text
+  end
+  local kept = math.min(vim.fn.strchars(text), SUMMARY_MAX_WIDTH + 1)
+  while kept > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, kept)) > SUMMARY_MAX_WIDTH - 1 do
+    kept = kept - 1
+  end
+  return vim.fn.strcharpart(text, 0, kept) .. '…'
+end
+
 local function summary_line(text)
-  return (text:match('^[^\n]*'):gsub('%c', ' '))
+  return truncate_summary((text:match('^[^\n]*'):gsub('%c', ' ')))
 end
 
 local function decoded_object(text)

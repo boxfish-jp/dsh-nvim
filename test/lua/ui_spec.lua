@@ -490,6 +490,18 @@ describe('ui.render', function()
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls -la (running)' })
   end)
 
+  it('長い引数の要約を表示幅200で切り詰める', function()
+    local args = '{"command":"' .. string.rep('あ', 300) .. '"}'
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
+    })
+    local header = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
+    local summary = header:match('^%s*%- bash: (.*) %(running%)$')
+    check_true(summary ~= nil)
+    check_true(summary:match('…$') ~= nil)
+    check_eq(vim.fn.strdisplaywidth(summary), 199)
+  end)
+
   it('apply_patchは複数の対象pathを並べる', function()
     local args =
       '{"input":"*** Begin Patch\\n*** Update File: a.lua\\n*** Add File: b.lua\\n*** Move to: c.lua\\n*** End Patch"}'
