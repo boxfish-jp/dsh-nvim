@@ -1454,6 +1454,159 @@ describe('init open_session_title', function()
   end)
 end)
 
+describe('init open_session_meta', function()
+  local function connect_open(meta)
+    local fresh = fresh_init()
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if method == 'session.open' then
+              callback(nil, {
+                sessionId = 's1',
+                state = { status = 'idle', hasMore = false },
+                items = {},
+                revision = 1,
+                meta = vim.tbl_extend('force', { sessionId = 's1' }, meta or {}),
+              })
+            end
+          end,
+          close = function()
+          end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    fresh.open('s1')
+    return fresh
+  end
+
+  local function winbars()
+    local title = ''
+    local meta = ''
+    for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      local bar = vim.api.nvim_get_option_value('winbar', { win = winid })
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        meta = bar
+      else
+        title = bar
+      end
+    end
+    return title, meta
+  end
+
+  it('通知でopen中のwinbarを更新する', function()
+    with_stubs({}, nil, function()
+      connect_open({ provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' })
+      local title, meta = winbars()
+      check_eq(title, 's1')
+      check_eq(meta, 'deepseek/chat:high/workspace-write')
+      bridge_options.on_notification('session.meta', {
+        sessionId = 's1',
+        provider = 'deepseek',
+        model = 'chat',
+        permission = 'danger-full-access',
+      })
+      title, meta = winbars()
+      check_eq(title, 's1')
+      check_eq(meta, 'deepseek/chat/danger-full-access')
+    end)
+  end)
+
+  it('別セッションの通知ではwinbarを更新しない', function()
+    with_stubs({}, nil, function()
+      connect_open({ provider = 'deepseek', model = 'chat', permission = 'workspace-write' })
+      bridge_options.on_notification('session.meta', {
+        sessionId = 's9',
+        provider = 'other',
+        model = 'other',
+        permission = 'read-only',
+      })
+      local title, meta = winbars()
+      check_eq(title, 's1')
+      check_eq(meta, 'deepseek/chat/workspace-write')
+    end)
+  end)
+
+  it('open中のメタを返す', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({
+        provider = 'deepseek',
+        model = 'chat',
+        effort = 'high',
+        permission = 'workspace-write',
+      })
+      check_eq(fresh.open_session_meta(), {
+        provider = 'deepseek',
+        model = 'chat',
+        effort = 'high',
+        permission = 'workspace-write',
+      })
+      bridge_options.on_notification('session.meta', { sessionId = 's1', permission = 'read-only' })
+      check_eq(fresh.open_session_meta(), { permission = 'read-only' })
+    end)
+  end)
+
+  it('タイトル変更で履歴のwinbarを更新する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = '旧名前', status = 'idle' } } })
+              elseif method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 1,
+                  meta = { sessionId = 's1', provider = 'deepseek', model = 'chat', permission = 'workspace-write' },
+                })
+              elseif method == 'session.rename' then
+                callback(nil, { title = params.title })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function()
+      end)
+      fresh.open('s1')
+      local title = winbars()
+      check_eq(title, '旧名前')
+      fresh.rename('新名前')
+      title = winbars()
+      check_eq(title, '新名前')
+    end)
+  end)
+
+  it('不正なメタ通知で壊れない', function()
+    with_stubs({}, nil, function()
+      connect_open({ provider = 'deepseek', model = 'chat', permission = 'workspace-write' })
+      local ok = pcall(bridge_options.on_notification, 'session.meta', nil)
+      check_true(ok)
+      ok = pcall(bridge_options.on_notification, 'session.meta', {
+        sessionId = 's1',
+        provider = 1,
+        model = {},
+        permission = '',
+      })
+      check_true(ok)
+      local title, meta = winbars()
+      check_eq(title, 's1')
+      check_eq(meta, '--/--')
+    end)
+  end)
+end)
+
 describe('init pending と neo-tree 読み直し', function()
   it('pendingが増えるとneotreeの読み直し口を呼ぶ', function()
     with_stubs({}, nil, function()

@@ -101,6 +101,13 @@ local function on_notification(method, params)
       has_more = params.hasMore,
       revision = params.revision,
     })
+  elseif method == 'session.meta' then
+    if state.apply_meta(mirror, params) then
+      local chat = chat_module()
+      if chat ~= nil and type(chat.update_winbar) == 'function' then
+        pcall(chat.update_winbar)
+      end
+    end
   elseif method == 'interaction' then
     if type(params.request) ~= 'table' then
       return
@@ -552,6 +559,7 @@ function init.open(session_id)
       has_more = result.state.hasMore,
       revision = result.revision or 0,
     })
+    state.apply_meta(mirror, result.meta)
     refresh_current()
   end)
 end
@@ -609,6 +617,13 @@ function init.open_session_title()
     end
   end
   return mirror.open.id
+end
+
+function init.open_session_meta()
+  if mirror.open == nil then
+    return nil
+  end
+  return mirror.open.meta
 end
 
 function init.session_id_for_buffer(bufnr)
