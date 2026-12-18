@@ -12,6 +12,9 @@ local connecting = false
 local connection_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
+local command_cache = { sessionId = nil, commands = {} }
+local pending_commands = {}
+local command_list_warned = false
 
 local function connected()
   return handle ~= nil
@@ -387,6 +390,9 @@ function init.connect(url)
         return
       end
       connecting = false
+      command_cache = { sessionId = nil, commands = {} }
+      pending_commands = {}
+      command_list_warned = false
       if handle ~= nil then
         handle = nil
         ui.show_error('切断されました。:DshConnect <url> で再接続してください')
@@ -552,6 +558,23 @@ function init.open(session_id)
       has_more = result.state.hasMore,
       revision = result.revision or 0,
     })
+    command_cache = { sessionId = result.sessionId, commands = {} }
+    rpc_handle.request('commands.list', { sessionId = result.sessionId }, function(list_err, list_result)
+      if list_err ~= nil then
+        if not command_list_warned then
+          command_list_warned = true
+          ui.show_warn('コマンド一覧を取得できないため、補完はローカルのみになります')
+        end
+        return
+      end
+      command_list_warned = false
+      if mirror.open == nil or mirror.open.id ~= result.sessionId or command_cache.sessionId ~= result.sessionId then
+        return
+      end
+      if type(list_result) == 'table' and type(list_result.commands) == 'table' then
+        command_cache.commands = list_result.commands
+      end
+    end)
     refresh_current()
   end)
 end
@@ -573,6 +596,8 @@ function init.release()
     end
     ui.forget_buffer(buffers, session_id)
     state.release(mirror)
+    command_cache = { sessionId = nil, commands = {} }
+    pending_commands[session_id] = nil
     local chat = chat_module()
     if chat ~= nil then
       chat.show_placeholder()
@@ -789,6 +814,450 @@ function init.rename(title)
   ui.title_input(run)
 end
 
+local local_commands = {
+  {
+    name = 'model',
+    description = 'モデルとエフォートを選ぶ (local)',
+    run = function(args)
+      init.select_model(args)
+    end,
+  },
+  {
+    name = 'permission',
+    description = '権限を選ぶ (local picker)',
+    run = function(args)
+      if type(args) == 'string' and args ~= '' then
+        init.run_command('/permission ' .. args)
+        return
+      end
+      init.select_permission()
+    end,
+  },
+}
+
+local function local_command_of(name)
+  for _, command in ipairs(local_commands) do
+    if command.name == name then
+      return command
+    end
+  end
+  return nil
+end
+
+local function cached_commands()
+  if mirror.open == nil or command_cache.sessionId ~= mirror.open.id then
+    return {}
+  end
+  return command_cache.commands
+end
+
+local function merged_commands()
+  local merged = {}
+  local shadowed = {}
+  for _, command in ipairs(local_commands) do
+    merged[#merged + 1] = { name = command.name, description = command.description, local_command = true }
+    shadowed[command.name] = true
+  end
+  for _, command in ipairs(cached_commands()) do
+    if not shadowed[command.name] then
+      merged[#merged + 1] = { name = command.name, description = command.description, hint = command.hint }
+    end
+  end
+  return merged
+end
+
+function init.command_list()
+  return merged_commands()
+end
+
+function init.local_command(name)
+  if type(name) ~= 'string' then
+    return nil
+  end
+  local command = local_command_of(name:lower())
+  if command == nil then
+    return nil
+  end
+  return command.run
+end
+
+local function normalize_command_line(line)
+  if type(line) ~= 'string' then
+    return nil
+  end
+  local command_line = line
+  if command_line:sub(1, 1) ~= '/' then
+    command_line = '/' .. command_line
+  end
+  if command_line:match('^/%s*$') ~= nil then
+    return nil
+  end
+  local name, rest = command_line:match('^/(%S+)(.*)$')
+  if name == nil then
+    return nil
+  end
+  return '/' .. name:lower() .. rest
+end
+
+local function trimmed(value)
+  return tostring(value or ''):match('^%s*(.-)%s*$') or ''
+end
+
+local function session_still_open(session_id)
+  if not connected() or mirror.open == nil or mirror.open.id ~= session_id then
+    ui.show_warn('セッションが切り替わったため適用しません')
+    return false
+  end
+  return true
+end
+
+local function dispatch_command(session_id, command_line, on_result)
+  if pending_commands[session_id] ~= nil then
+    ui.show_warn('コマンド実行中です')
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  local rpc_handle = handle
+  if rpc_handle == nil then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  local token = {}
+  pending_commands[session_id] = token
+  rpc_handle.request('session.command', { sessionId = session_id, line = command_line }, function(err, result)
+    if pending_commands[session_id] == token then
+      pending_commands[session_id] = nil
+    end
+    local ok = err == nil and type(result) == 'table' and result.matched == true
+    if err ~= nil then
+      ui.show_error(err.message)
+    elseif not ok then
+      local name = command_line:match('^/(%S+)') or command_line
+      ui.show_error('不明なコマンドです: ' .. name)
+    end
+    if on_result ~= nil then
+      on_result(ok)
+    end
+  end)
+  return true
+end
+
+local function apply_permission(value, session_id, on_result)
+  local preset = trimmed(value)
+  if preset == '' then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  if not session_still_open(session_id) then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  local function send()
+    if not session_still_open(session_id) then
+      if on_result ~= nil then
+        on_result(false)
+      end
+      return
+    end
+    dispatch_command(session_id, '/permission ' .. preset, on_result)
+  end
+  if preset ~= 'danger-full-access' and preset ~= 'auto' then
+    send()
+    return true
+  end
+  vim.ui.select({ 'No', 'Yes' }, { prompt = preset .. ' に変更しますか?' }, function(choice)
+    if choice == 'Yes' then
+      send()
+    elseif on_result ~= nil then
+      on_result(false)
+    end
+  end)
+  return true
+end
+
+function init.run_command(line, on_result)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  local command_line = normalize_command_line(line)
+  if command_line == nil then
+    if on_result ~= nil then
+      on_result(false)
+    end
+    return false
+  end
+  local session_id = mirror.open.id
+  local name, args = command_line:match('^/(%S+)%s*(.*)$')
+  if name == 'permission' and args ~= '' then
+    return apply_permission(args, session_id, on_result)
+  end
+  return dispatch_command(session_id, command_line, on_result)
+end
+
+function init.prompt_command()
+  vim.ui.input({ prompt = 'dsh command> ' }, function(text)
+    if text == nil or text == '' then
+      return
+    end
+    init.run_command(text)
+  end)
+end
+
+function init.model_catalog(on_done)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    on_done(nil)
+    return
+  end
+  rpc_handle.request('models.list', nil, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      on_done(nil)
+      return
+    end
+    on_done(result)
+  end)
+end
+
+function init.set_model(choice, effort_id)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local params = { sessionId = mirror.open.id, provider = choice.provider, model = choice.model }
+  if effort_id ~= nil then
+    params.effort = effort_id
+  end
+  rpc_handle.request('session.selectModel', params, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    local selected = type(result) == 'table' and result.selected or {}
+    local label = (selected.provider or choice.provider) .. '/' .. (selected.model or choice.model)
+    if type(selected.effort) == 'string' and selected.effort ~= '' then
+      label = label .. ':' .. selected.effort
+    end
+    ui.show_info('model: ' .. label)
+  end)
+end
+
+local function parse_model_spec(spec)
+  if type(spec) ~= 'string' then
+    return nil
+  end
+  local provider, rest = spec:match('^%s*([^/%s]+)/([^%s]+)%s*$')
+  if provider == nil or rest == nil then
+    return nil
+  end
+  local model, effort = rest:match('^([^:]+):(.+)$')
+  if model == nil then
+    if rest:find(':') ~= nil then
+      return nil
+    end
+    model = rest
+  end
+  if model == '' then
+    return nil
+  end
+  return { provider = provider, model = model, effort = effort }
+end
+
+local function submit_model_spec(spec, apply)
+  local parsed = parse_model_spec(spec)
+  if parsed == nil then
+    ui.show_error('provider/model[:effort] の形式で指定してください')
+    return false
+  end
+  apply({ provider = parsed.provider, model = parsed.model }, parsed.effort)
+  return true
+end
+
+function init.select_model(spec)
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local session_id = mirror.open.id
+  local function apply(choice, effort)
+    if init.open_session_id() ~= session_id then
+      ui.show_warn('セッションが切り替わったため適用しません')
+      return
+    end
+    init.set_model(choice, effort)
+  end
+  if spec ~= nil and spec ~= '' then
+    submit_model_spec(spec, apply)
+    return
+  end
+  init.model_catalog(function(catalog)
+    if catalog == nil then
+      vim.ui.input({ prompt = 'provider/model[:effort]> ' }, function(text)
+        if text == nil or text == '' then
+          return
+        end
+        submit_model_spec(text, apply)
+      end)
+      return
+    end
+    for _, failure in ipairs(catalog.failures or {}) do
+      local name = type(failure.name) == 'string' and failure.name ~= '' and failure.name or failure.id
+      local message = type(failure.message) == 'string' and failure.message ~= '' and failure.message or 'unavailable'
+      ui.show_warn((type(name) == 'string' and name or 'provider') .. ': ' .. message)
+    end
+    local choices = {}
+    for _, group in ipairs(catalog.groups or {}) do
+      for _, model in ipairs(group.models or {}) do
+        choices[#choices + 1] = {
+          provider = group.id,
+          model = model.id,
+          efforts = model.efforts or {},
+          default_effort = model.defaultEffort,
+          label = group.name .. ' / ' .. model.name,
+        }
+      end
+    end
+    if #choices == 0 then
+      ui.show_error('利用できるモデルがありません')
+      return
+    end
+    local prompt = 'model:'
+    if type(catalog.default) == 'table'
+      and type(catalog.default.provider) == 'string'
+      and type(catalog.default.model) == 'string' then
+      prompt = 'model (default: ' .. catalog.default.provider .. '/' .. catalog.default.model .. '):'
+    end
+    vim.ui.select(choices, {
+      prompt = prompt,
+      format_item = function(choice)
+        return choice.label
+      end,
+    }, function(choice)
+      if choice == nil then
+        return
+      end
+      if #choice.efforts == 0 then
+        apply(choice, nil)
+        return
+      end
+      local efforts = {}
+      local default_effort = nil
+      for _, effort in ipairs(choice.efforts) do
+        if effort.id == choice.default_effort then
+          default_effort = effort
+        else
+          efforts[#efforts + 1] = effort
+        end
+      end
+      if default_effort ~= nil then
+        table.insert(efforts, 1, default_effort)
+      end
+      vim.ui.select(efforts, {
+        prompt = 'effort:',
+        format_item = function(effort)
+          if effort.id == choice.default_effort then
+            return effort.name .. ' (default)'
+          end
+          return effort.name
+        end,
+      }, function(effort)
+        if effort == nil then
+          return
+        end
+        apply(choice, effort.id)
+      end)
+    end)
+  end)
+end
+
+function init.select_permission()
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local session_id = mirror.open.id
+  rpc_handle.request('session.permission', { sessionId = mirror.open.id }, function(err, result)
+    if err ~= nil then
+      ui.show_error(err.message)
+      return
+    end
+    local current = type(result) == 'table' and result.current or nil
+    local prompt = 'permission:'
+    if type(current) == 'string' and current ~= '' then
+      prompt = 'permission (current: ' .. current .. '):'
+    end
+    local choices = {}
+    local seen = {}
+    for _, option in ipairs(type(result) == 'table' and result.options or {}) do
+      if type(option) == 'table'
+        and type(option.value) == 'string'
+        and option.value ~= ''
+        and not seen[option.value] then
+        seen[option.value] = true
+        local label = type(option.name) == 'string' and option.name ~= '' and option.name or option.value
+        if label ~= option.value then
+          label = label .. ' (' .. option.value .. ')'
+        end
+        if option.value == result.defaultPreset then
+          label = label .. ' (default)'
+        end
+        if type(option.description) == 'string' and option.description ~= '' then
+          label = label .. ' - ' .. option.description
+        end
+        choices[#choices + 1] = { value = option.value, label = label }
+      end
+    end
+    choices[#choices + 1] = { custom = true, label = '自由入力…' }
+    vim.ui.select(choices, {
+      prompt = prompt,
+      format_item = function(choice)
+        return choice.label
+      end,
+    }, function(choice)
+      if choice == nil then
+        return
+      end
+      if choice.custom then
+        vim.ui.input({ prompt = 'permission: ' }, function(text)
+          if text == nil or text == '' then
+            return
+          end
+          apply_permission(text, session_id)
+        end)
+        return
+      end
+      apply_permission(choice.value, session_id)
+    end)
+  end)
+end
+
 function init.keys(word)
   return ui.show_keys(word)
 end
@@ -803,6 +1272,9 @@ function init.shutdown()
     connection_generation = connection_generation + 1
     rpc_handle.close()
     handle = nil
+    command_cache = { sessionId = nil, commands = {} }
+    pending_commands = {}
+    command_list_warned = false
     ui.show_info('切断しました')
   end)
 end

@@ -30,6 +30,10 @@ export const KNOWN_METHODS = [
   'session.updateQueue',
   'session.rename',
   'session.command',
+  'session.permission',
+  'session.selectModel',
+  'commands.list',
+  'models.list',
   'interaction.respond',
   'ready',
   'connection',
@@ -173,6 +177,85 @@ export type SessionRenameParams = {
 export type SessionCommandParams = {
   readonly sessionId: string;
   readonly line: string;
+};
+
+export type SessionPermissionParams = {
+  readonly sessionId: string;
+};
+
+export type PermissionOptionView = {
+  readonly value: string;
+  readonly name: string;
+  readonly description?: string;
+};
+
+export type SessionPermissionResult = {
+  readonly current?: string;
+  readonly defaultPreset?: string;
+  readonly options: readonly PermissionOptionView[];
+};
+
+export type CommandsListParams = {
+  readonly sessionId: string;
+};
+
+export type CommandSummaryView = {
+  readonly name: string;
+  readonly description: string;
+  readonly hint?: string;
+};
+
+export type CommandsListResult = {
+  readonly commands: readonly CommandSummaryView[];
+};
+
+export type ModelSelectionView = {
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: string;
+};
+
+export type ModelEffortView = {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+};
+
+export type ModelView = {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly efforts: readonly ModelEffortView[];
+  readonly defaultEffort?: string;
+};
+
+export type ModelGroupView = {
+  readonly id: string;
+  readonly name: string;
+  readonly models: readonly ModelView[];
+};
+
+export type ModelFailureView = {
+  readonly id: string;
+  readonly name: string;
+  readonly message: string;
+};
+
+export type ModelsListResult = {
+  readonly default?: ModelSelectionView;
+  readonly groups: readonly ModelGroupView[];
+  readonly failures: readonly ModelFailureView[];
+};
+
+export type SessionSelectModelParams = {
+  readonly sessionId: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: string;
+};
+
+export type SessionSelectModelResult = {
+  readonly selected: ModelSelectionView;
 };
 
 export type SessionStateView = {

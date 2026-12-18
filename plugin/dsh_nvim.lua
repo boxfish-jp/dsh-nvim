@@ -62,3 +62,46 @@ end, { nargs = 0, desc = '切断する' })
 vim.api.nvim_create_user_command('DshKeys', function(options)
   init().keys(options.args)
 end, { nargs = '?', desc = 'コマンドとキーマップの一覧を表示する' })
+
+local function complete_command(lead, cmd_line)
+  local rest = cmd_line:match('^%S+%s+(.*)$')
+  if rest ~= nil and rest:find('%s') ~= nil then
+    return {}
+  end
+  local bare = lead:sub(1, 1) == '/' and lead:sub(2) or lead
+  bare = bare:lower()
+  local names = {}
+  local ok, commands = pcall(function()
+    return init().command_list()
+  end)
+  if not ok then
+    return names
+  end
+  for _, command in ipairs(commands) do
+    local word = '/' .. command.name
+    if command.name:lower():sub(1, #bare) == bare and word:lower() ~= lead:lower() then
+      names[#names + 1] = word
+    end
+  end
+  return names
+end
+
+vim.api.nvim_create_user_command('DshCommand', function(options)
+  if options.args == '' then
+    init().prompt_command()
+    return
+  end
+  init().run_command(options.args)
+end, { nargs = '*', complete = complete_command, desc = 'DSH のスラッシュコマンドを実行する' })
+
+vim.api.nvim_create_user_command('DshModel', function(options)
+  init().select_model(options.args)
+end, { nargs = '*', desc = 'モデルとエフォートを選ぶ' })
+
+vim.api.nvim_create_user_command('DshPermission', function(options)
+  if options.args ~= '' then
+    init().run_command('/permission ' .. options.args)
+    return
+  end
+  init().select_permission()
+end, { nargs = '*', desc = '権限を選ぶ' })

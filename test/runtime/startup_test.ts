@@ -17,6 +17,25 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
   create: async () => 'created-id',
   search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
   scopeOf: () => 's-stub',
+  listCommands: async () => [],
+  modelCatalog: async () => ({
+    default: { provider: 'p', model: 'm' },
+    routableProviders: [],
+    groups: [],
+    failures: [],
+  }),
+  permissionCatalog: async () => ({
+    options: [],
+    defaultOptions: [],
+    defaultPreset: 'workspace-write',
+  }),
+  selectModel: async (request) => ({
+    selected: {
+      provider: request.provider,
+      model: request.model,
+      ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+    },
+  }),
   ...overrides,
 });
 

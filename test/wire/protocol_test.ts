@@ -151,43 +151,43 @@ describe('is_wire_id', () => {
 
 describe('negotiate_hello', () => {
   it('version一致でHelloResultを返す', () => {
-    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 1 }, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, true);
-    assert.deepEqual(outcome.ok ? outcome.result : undefined, { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 });
+    assert.deepEqual(outcome.ok ? outcome.result : undefined, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 });
   });
 
   it('version不一致でversion_mismatchを返す', () => {
-    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 99 }, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 99 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.version_mismatch);
   });
 
   it('client空文字でinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello({ client: '', version: 1 }, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello({ client: '', version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params);
   });
 
   it('nullのparamsでinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello(null, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello(null, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params);
   });
 
   it('配列のparamsでinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello([{ client: 'dsh-nvim', version: 1 }], { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello([{ client: 'dsh-nvim', version: 1 }], { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params);
   });
 
   it('version非数値でinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello({ client: 'dsh-nvim', version: '1' }, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello({ client: 'dsh-nvim', version: '1' }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params);
   });
 
   it('client欠如でinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello({ version: 1 }, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const outcome = negotiate_hello({ version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params);
   });
@@ -241,10 +241,10 @@ describe('make_notification', () => {
 
 describe('make_response', () => {
   it('resultのresponseを作れる', () => {
-    const response = make_response(1, { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 });
+    const response = make_response(1, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 });
     const outcome = parse_message({ jsonrpc: '2.0', id: response.id, result: response.result });
     assert.equal(outcome.ok, true);
-    assert.deepEqual(outcome.ok ? outcome.message : undefined, { kind: 'response', id: 1, result: { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 } });
+    assert.deepEqual(outcome.ok ? outcome.message : undefined, { kind: 'response', id: 1, result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 } });
   });
 
   it('resultにundefinedを渡したらTypeErrorを投げる', () => {
@@ -340,10 +340,10 @@ describe('hello往復', () => {
     const parsed = parse_message({ jsonrpc: '2.0', id: hello.id, method: hello.method, params: hello.params });
     assert.equal(parsed.ok, true);
     const hello_params: unknown = parsed.ok && parsed.message.kind === 'request' ? parsed.message.params : undefined;
-    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(negotiated.ok, true);
     const hello_response = negotiated.ok ? make_response(1, negotiated.result) : undefined;
-    assert.deepEqual(hello_response, { kind: 'response', id: 1, result: { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 } });
+    assert.deepEqual(hello_response, { kind: 'response', id: 1, result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 } });
   });
 
   it('helloのversion不一致をerrorのresponseにできる', () => {
@@ -351,7 +351,7 @@ describe('hello往復', () => {
     const parsed = parse_message({ jsonrpc: '2.0', id: hello.id, method: hello.method, params: hello.params });
     assert.equal(parsed.ok, true);
     const hello_params: unknown = parsed.ok && parsed.message.kind === 'request' ? parsed.message.params : undefined;
-    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(negotiated.ok, false);
     const failure = negotiated.ok
       ? undefined
@@ -363,7 +363,7 @@ describe('hello往復', () => {
     const parsed = parse_message({ jsonrpc: '2.0', id: 1, method: 'hello', params: null });
     assert.equal(parsed.ok, true);
     const hello_params: unknown = parsed.ok && parsed.message.kind === 'request' ? parsed.message.params : undefined;
-    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.2.2-rc.5' });
+    const negotiated = negotiate_hello(hello_params, { bridge: '0.1.0', dsh: '0.3.0-rc.1' });
     assert.equal(negotiated.ok, false);
     assert.equal(negotiated.ok ? undefined : negotiated.error.code, ERROR_CODES.invalid_params);
   });

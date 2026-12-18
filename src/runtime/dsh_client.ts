@@ -16,7 +16,9 @@ import {
   inject_session_controller,
 } from './client_entries.ts';
 import session_remote from '@deepseek-ai/dsh-api-session-controller/remote'
+import settings_remote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import commands_remote from '@deepseek-ai/dsh-commands/remote'
+import permission_remote from '@deepseek-ai/dsh-permission-presets/remote'
 import subagents_remote from '@deepseek-ai/dsh-subagent/remote'
 import { WebSocket as WsSocket } from 'ws'
 import { Buffer } from 'node:buffer'
@@ -137,7 +139,9 @@ export const boot_runtime = async (options: BootOptions): Promise<DshRuntime> =>
     await ctx.plugin({ inject: ['typert', 'connection'], apply: apply_gateway });
     const remote = (ctx as unknown as { readonly remote: { readonly $mount: (contribution: unknown) => Promise<() => Promise<void>> } }).remote;
     await remote.$mount(session_remote);
+    await remote.$mount(settings_remote);
     await remote.$mount(commands_remote);
+    await remote.$mount(permission_remote);
     await remote.$mount(subagents_remote);
     await ctx.plugin({ inject: inject_file_upload, apply: apply_file_upload });
     await ctx.plugin({ inject: inject_session_controller, apply: apply_session_controller });

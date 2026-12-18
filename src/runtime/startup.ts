@@ -16,6 +16,10 @@ import {
   type RuntimeFetch,
 } from './dsh_client.ts';
 import { create_session_handlers, type SessionCatalog, type SessionHandlerSet } from './session_handlers.ts';
+import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types';
+import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client';
 
 export type StartupArgs =
   | { readonly ok: true; readonly endpoint: TokenEndpoint }
@@ -51,6 +55,29 @@ export type BridgeRuntime = {
   readonly ready: () => Promise<void>;
 };
 
+const remote_member = (owner: unknown, name: string): unknown => {
+  if (typeof owner !== 'object' || owner === null) throw new Error(`runtime remote is missing ${name}`);
+  return Reflect.get(owner, name);
+};
+
+const call_remote = async (namespace: unknown, method: string, args: readonly unknown[]): Promise<unknown> => {
+  const fn = typeof namespace === 'object' && namespace !== null ? Reflect.get(namespace, method) : undefined;
+  if (typeof fn !== 'function') throw new Error(`runtime remote is missing ${method}`);
+  return Reflect.apply(fn, namespace, args);
+};
+
+const unwrap_remote = <T>(value: unknown): T => {
+  if (typeof value !== 'object' || value === null) throw new Error('remote call returned no result');
+  if (Reflect.get(value, 'ok') !== true) {
+    const error = Reflect.get(value, 'error');
+    const message = typeof error === 'object' && error !== null && typeof Reflect.get(error, 'message') === 'string'
+      ? String(Reflect.get(error, 'message'))
+      : 'remote call failed';
+    throw new Error(message);
+  }
+  return Reflect.get(value, 'value') as T;
+};
+
 const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
   const remote_value: unknown = Reflect.get(runtime.ctx, 'remote');
   const on_value: unknown = typeof remote_value === 'object' && remote_value !== null
@@ -60,8 +87,29 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
   const remote: BridgeRemote = {
     $on: (event, listener) => Reflect.apply(on_value, remote_value, [event, listener]),
   };
+  const sessions = runtime.sessions;
+  const catalog: SessionCatalog = {
+    list: sessions.list,
+    retain: (target, options) => sessions.retain(target, options),
+    refresh: () => sessions.refresh(),
+    create: (opts) => sessions.create(opts),
+    search: (query, signal) => sessions.search(query, signal),
+    scopeOf: (owner) => sessions.scopeOf(owner),
+    listCommands: async (session_id) => unwrap_remote<readonly CommandDescriptor[]>(
+      await call_remote(remote_member(remote_value, 'commands'), 'list', [session_id]),
+    ),
+    modelCatalog: async () => unwrap_remote<ModelCatalog>(
+      await call_remote(remote_member(remote_value, 'models'), 'catalog', []),
+    ),
+    permissionCatalog: async () => unwrap_remote<PermissionCatalog>(
+      await call_remote(remote_member(remote_value, 'permissionPresets'), 'catalog', []),
+    ),
+    selectModel: async (request) => unwrap_remote<SessionSelectModelValue>(
+      await call_remote(remote_member(remote_value, 'session'), 'selectModel', [request]),
+    ),
+  };
   return {
-    sessions: runtime.sessions,
+    sessions: catalog,
     remote,
     close: () => runtime.close(),
     ready: () => wait_ready(runtime),

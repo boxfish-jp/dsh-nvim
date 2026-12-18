@@ -5,7 +5,7 @@ import { handle_message, type ServerContext } from '../../src/wire/server.ts';
 
 const context = (overrides?: Partial<ServerContext>): ServerContext => ({
   bridge: '0.1.0',
-  dsh: '0.2.2-rc.5',
+  dsh: '0.3.0-rc.1',
   on_shutdown: () => undefined,
   ...overrides,
 });
@@ -16,7 +16,7 @@ describe('handle_message', () => {
     assert.deepEqual(reply, {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
     });
   });
 

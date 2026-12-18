@@ -7,11 +7,58 @@ export type Check = {
   readonly detail: string;
 };
 
-export const node_check = (version: string, required_major: number): Check => {
-  const major = Number(version.split('.')[0]?.replace(/^v/u, '') ?? '0');
-  return major >= required_major
+type ParsedVersion = {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+};
+
+const parse_version = (value: string): ParsedVersion | undefined => {
+  const found = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/u.exec(value.trim());
+  if (found === null) return undefined;
+  return { major: Number(found[1]), minor: Number(found[2] ?? 0), patch: Number(found[3] ?? 0) };
+};
+
+const compare_versions = (left: ParsedVersion, right: ParsedVersion): number =>
+  left.major - right.major || left.minor - right.minor || left.patch - right.patch;
+
+const satisfies_clause = (version: ParsedVersion, clause: string): boolean => {
+  const trimmed = clause.trim();
+  if (trimmed === '') return true;
+  const operator = /^(\^|~|>=|<=|>|<|=)?/u.exec(trimmed)?.[1] ?? '';
+  const base = parse_version(trimmed.slice(operator.length));
+  if (base === undefined) return false;
+  const order = compare_versions(version, base);
+  switch (operator) {
+    case '^':
+      return order >= 0 && version.major === base.major;
+    case '~':
+      return order >= 0 && version.major === base.major && version.minor === base.minor;
+    case '>=':
+      return order >= 0;
+    case '>':
+      return order > 0;
+    case '<=':
+      return order <= 0;
+    case '<':
+      return order < 0;
+    default:
+      return order === 0;
+  }
+};
+
+export const node_satisfies = (version: string, engines: unknown): boolean => {
+  if (typeof engines !== 'string' || engines.trim() === '') return true;
+  const parsed = parse_version(version);
+  if (parsed === undefined) return false;
+  return engines.split('||').some((clause) => satisfies_clause(parsed, clause));
+};
+
+export const node_check = (version: string, engines: unknown): Check => {
+  const required = typeof engines === 'string' && engines.trim() !== '' ? engines : '>=0.0.0';
+  return node_satisfies(version, engines)
     ? { name: 'node', ok: true, detail: version }
-    : { name: 'node', ok: false, detail: `${version} needs major ${required_major}` };
+    : { name: 'node', ok: false, detail: `${version} does not satisfy ${required}` };
 };
 
 export const pin_check = (value: unknown): Check =>
@@ -22,16 +69,10 @@ export const pin_check = (value: unknown): Check =>
 export const surface_check = async (load: () => Promise<unknown>): Promise<Check> => {
   try {
     await load();
-    return { name: 'surface', ok: true, detail: '@deepseek-ai/dsh-session/surface' };
+    return { name: 'surface', ok: true, detail: '@deepseek-ai/dsh-session' };
   } catch {
-    return { name: 'surface', ok: false, detail: 'cannot import @deepseek-ai/dsh-session/surface' };
+    return { name: 'surface', ok: false, detail: 'cannot import @deepseek-ai/dsh-session' };
   }
-};
-
-export const engines_major = (engines: unknown): number => {
-  if (typeof engines !== 'string') return 0;
-  const found = /[0-9]+/u.exec(engines);
-  return found === null ? 0 : Number(found[0]);
 };
 
 export const exit_code_for = (checks: readonly Check[]): number =>
@@ -41,11 +82,10 @@ export const render_checks = (checks: readonly Check[]): string =>
   `${JSON.stringify(checks)}\n`;
 
 export const collect_checks = async (): Promise<readonly Check[]> => {
-  const required = engines_major(manifest['engines']?.['node']) || 24;
   return [
-    node_check(process.version, required),
+    node_check(process.version, manifest['engines']?.['node']),
     pin_check(manifest['dshVersion']),
-    await surface_check(() => import('@deepseek-ai/dsh-session/surface')),
+    await surface_check(() => import('@deepseek-ai/dsh-session')),
   ];
 };
 

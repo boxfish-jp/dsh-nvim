@@ -5,7 +5,7 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 ## 動作環境
 
 - Neovim 0.9 以上（`nvim --version` で確認）
-- Node.js 24 以上（`node --version` で確認）
+- Node.js 24.22.3 以上（24系）または 26.13.1 以上（`node --version` で確認）
 - flake パッケージが用意されるのは Linux x86_64 です。lazy.nvim 経路は clone して `npm ci` する形のため、Linux x86_64 以外でも Node.js と Neovim が動く環境であれば導入できます（動作確認は Linux x86_64 のみです）。
 - bridge（Neovim と DSH サーバをつなぐ中継プロセス）の依存は利用者が用意します。手元 clone では `npm ci` で入れます。
 - DSH 側は `dsh web` を別に起動します。

@@ -888,6 +888,631 @@ describe('init flow', function()
   end)
 end)
 
+describe('model and permission pickers', function()
+  local catalog = {
+    default = { provider = 'deepseek', model = 'chat' },
+    groups = {
+      {
+        id = 'deepseek',
+        name = 'DeepSeek',
+        models = {
+          {
+            id = 'chat',
+            name = 'Chat',
+            efforts = { { id = 'low', name = 'Low' }, { id = 'high', name = 'High' } },
+            defaultEffort = 'high',
+          },
+        },
+      },
+    },
+    failures = {},
+  }
+
+  local function connected_with(responses, requests)
+    local fresh = fresh_init()
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if requests ~= nil then
+              requests[#requests + 1] = { method = method, params = params }
+            end
+            local response = responses[method]
+            if type(response) == 'function' then
+              response = response(params)
+            end
+            if callback ~= nil then
+              if type(response) == 'table' and response.__error ~= nil then
+                callback({ message = response.__error })
+              else
+                callback(nil, response)
+              end
+            end
+          end,
+          close = function()
+          end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    return fresh
+  end
+
+  local function connected_open(responses, requests)
+    local fresh = connected_with(responses, requests)
+    package.loaded['dsh_nvim.chat'] = {
+      open = function() end,
+      show_placeholder = function() end,
+      update_winbar = function() end,
+    }
+    fresh.open('s1')
+    return fresh
+  end
+
+  local open_response = {
+    sessionId = 's1',
+    state = { status = 'idle', hasMore = false },
+    items = {},
+    revision = 0,
+  }
+
+  it('モデルと既定エフォートを選んで送る', function()
+    with_stubs({ 1, 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+        ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat', effort = 'high' } },
+      }, requests)
+      local prompts = {}
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        prompts[#prompts + 1] = options.prompt
+        raw_select(items, options, callback)
+      end
+      fresh.select_model()
+      local select_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.selectModel' then
+          select_request = request
+        end
+      end
+      check_eq(select_request.params, {
+        sessionId = 's1',
+        provider = 'deepseek',
+        model = 'chat',
+        effort = 'high',
+      })
+      check_eq(prompts, { 'model (default: deepseek/chat):', 'effort:' })
+      check_true(notified[#notified]:find('model: deepseek/chat:high', 1, true) ~= nil)
+    end)
+  end)
+
+  it('reasoningが無ければエフォートを省略する', function()
+    with_stubs({ 1 }, nil, function()
+      local plain = vim.deepcopy(catalog)
+      plain.groups[1].models[1].efforts = {}
+      plain.groups[1].models[1].defaultEffort = nil
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = plain,
+        ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat' } },
+      }, requests)
+      fresh.select_model()
+      local select_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.selectModel' then
+          select_request = request
+        end
+      end
+      check_eq(select_request.params, { sessionId = 's1', provider = 'deepseek', model = 'chat' })
+    end)
+  end)
+
+  it('カタログ取得失敗を知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = { __error = 'catalog unavailable' },
+      })
+      fresh.select_model()
+      check_true(notified[#notified]:find('catalog unavailable', 1, true) ~= nil)
+    end)
+  end)
+
+  it('現在値と既定候補を重複なく並べる', function()
+    with_stubs({ 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          current = 'workspace-write',
+          defaultPreset = 'workspace-write',
+          options = {
+            { value = 'read-only', name = 'read-only' },
+            { value = 'workspace-write', name = 'workspace-write' },
+            { value = 'danger-full-access', name = 'danger-full-access' },
+          },
+        },
+        ['session.command'] = { matched = true },
+      }, requests)
+      local labels = {}
+      local prompts = {}
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        prompts[#prompts + 1] = options.prompt
+        for _, item in ipairs(items) do
+          labels[#labels + 1] = options.format_item(item)
+        end
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_permission)
+      vim.ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      check_eq(prompts, { 'permission (current: workspace-write):' })
+      check_eq(labels, { 'read-only', 'workspace-write (default)', 'danger-full-access', '自由入力…' })
+      local command_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.command' then
+          command_request = request
+        end
+      end
+      check_eq(command_request.params, { sessionId = 's1', line = '/permission read-only' })
+    end)
+  end)
+
+  it('自由入力をpermissionコマンドにする', function()
+    with_stubs({ 1 }, 'my-mode', function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {},
+        ['session.command'] = { matched = true },
+      }, requests)
+      fresh.select_permission()
+      local command_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.command' then
+          command_request = request
+        end
+      end
+      check_eq(command_request.params, { sessionId = 's1', line = '/permission my-mode' })
+    end)
+  end)
+
+  it('run_commandをsession.commandに送る', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.command'] = { matched = true },
+      }, requests)
+      local done = nil
+      fresh.run_command('/compact', function(ok)
+        done = ok
+      end)
+      local command_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.command' then
+          command_request = request
+        end
+      end
+      check_eq(command_request.params, { sessionId = 's1', line = '/compact' })
+      check_eq(done, true)
+    end)
+  end)
+
+  it('モデル選択をキャンセルできる', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+      }, requests)
+      fresh.select_model()
+      for _, request in ipairs(requests) do
+        check_true(request.method ~= 'session.selectModel')
+      end
+    end)
+  end)
+
+  it('エフォート選択をキャンセルできる', function()
+    with_stubs({ 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+      }, requests)
+      fresh.select_model()
+      for _, request in ipairs(requests) do
+        check_true(request.method ~= 'session.selectModel')
+      end
+    end)
+  end)
+
+  it('カタログのfailuresを警告する', function()
+    with_stubs({}, nil, function()
+      local failing = vim.deepcopy(catalog)
+      failing.failures = { { id = 'x', name = 'X', message = 'no key' } }
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = failing,
+      })
+      fresh.select_model()
+      check_true(notified[#notified]:find('X: no key', 1, true) ~= nil)
+    end)
+  end)
+
+  it('モデルを直接指定できる', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.selectModel'] = { selected = { provider = 'p', model = 'm', effort = 'high' } },
+      }, requests)
+      fresh.select_model('p/m:high')
+      local select_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.selectModel' then
+          select_request = request
+        end
+      end
+      check_eq(select_request.params, { sessionId = 's1', provider = 'p', model = 'm', effort = 'high' })
+    end)
+  end)
+
+  it('コマンド一覧を使うセッションの寿命で捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = function(params)
+          return {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = {},
+            revision = 0,
+          }
+        end,
+        ['commands.list'] = function(params)
+          if params.sessionId == 's2' then
+            return { commands = { { name = 'goal', description = 'Goal' } } }
+          end
+          return { commands = { { name = 'compact', description = 'Compact' } } }
+        end,
+      })
+      local names = function()
+        local out = {}
+        for _, command in ipairs(fresh.command_list()) do
+          out[#out + 1] = command.name
+        end
+        return out
+      end
+      check_eq(names(), { 'model', 'permission', 'compact' })
+      fresh.open('s2')
+      check_eq(names(), { 'model', 'permission', 'goal' })
+      fresh.release()
+      check_eq(names(), { 'model', 'permission' })
+    end)
+  end)
+
+  it('切断でコマンド一覧を捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = { { name = 'compact', description = 'Compact' } } },
+      })
+      bridge_options.on_exit()
+      local names = {}
+      for _, command in ipairs(fresh.command_list()) do
+        names[#names + 1] = command.name
+      end
+      check_eq(names, { 'model', 'permission' })
+    end)
+  end)
+
+  it('shutdownでコマンド一覧を捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = { { name = 'compact', description = 'Compact' } } },
+        ['shutdown'] = {},
+      })
+      fresh.shutdown()
+      local names = {}
+      for _, command in ipairs(fresh.command_list()) do
+        names[#names + 1] = command.name
+      end
+      check_eq(names, { 'model', 'permission' })
+    end)
+  end)
+
+  it(':DshCommandの二重実行を防ぐ', function()
+    with_stubs({}, nil, function()
+      local sent_lines = {}
+      local pending = nil
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                callback(nil, open_response)
+              elseif method == 'commands.list' then
+                callback(nil, { commands = {} })
+              elseif method == 'session.command' then
+                sent_lines[#sent_lines + 1] = params.line
+                pending = callback
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      package.loaded['dsh_nvim.chat'] = {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+      }
+      fresh.open('s1')
+      fresh.run_command('Compact')
+      fresh.run_command('compact')
+      check_eq(sent_lines, { '/compact' })
+      check_true(notified[#notified]:find('コマンド実行中', 1, true) ~= nil)
+      pending(nil, { matched = true })
+    end)
+  end)
+
+  it('ローカルコマンド名は大小文字を無視する', function()
+    local fresh = fresh_init()
+    check_true(fresh.local_command('Model') ~= nil)
+    check_true(fresh.local_command('PERMISSION') ~= nil)
+    check_eq(fresh.local_command('unknown'), nil)
+  end)
+
+  it('permissionの引数はホストへ送る', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.command'] = { matched = true },
+      }, requests)
+      fresh.local_command('permission')('workspace-write')
+      local command_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.command' then
+          command_request = request
+        end
+      end
+      check_eq(command_request.params, { sessionId = 's1', line = '/permission workspace-write' })
+    end)
+  end)
+
+  it('modelの引数は直接指定する', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.selectModel'] = { selected = { provider = 'p', model = 'm', effort = 'high' } },
+      }, requests)
+      fresh.local_command('model')('p/m:high')
+      local select_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.selectModel' then
+          select_request = request
+        end
+      end
+      check_eq(select_request.params, { sessionId = 's1', provider = 'p', model = 'm', effort = 'high' })
+    end)
+  end)
+
+  it('モデル適用時にセッションが切り替わっていたら送らない', function()
+    with_stubs({ 1, 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = function(params)
+          return {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = {},
+            revision = 0,
+          }
+        end,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+        ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat' } },
+      }, requests)
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        fresh.open('s2')
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_model)
+      vim.ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      for _, request in ipairs(requests) do
+        check_true(request.method ~= 'session.selectModel')
+      end
+      check_true(notified[#notified]:find('セッションが切り替わった', 1, true) ~= nil)
+    end)
+  end)
+
+  it('danger-full-accessは確認してから適用する', function()
+    with_stubs({ 3, 2 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          options = {
+            { value = 'read-only', name = 'read-only' },
+            { value = 'workspace-write', name = 'workspace-write' },
+            { value = 'danger-full-access', name = 'danger-full-access' },
+          },
+        },
+        ['session.command'] = { matched = true },
+      }, requests)
+      fresh.select_permission()
+      local command_request = nil
+      for _, request in ipairs(requests) do
+        if request.method == 'session.command' then
+          command_request = request
+        end
+      end
+      check_eq(command_request.params, { sessionId = 's1', line = '/permission danger-full-access' })
+    end)
+  end)
+
+  it('確認を断ったら適用しない', function()
+    with_stubs({ 3, 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          options = {
+            { value = 'read-only', name = 'read-only' },
+            { value = 'workspace-write', name = 'workspace-write' },
+            { value = 'danger-full-access', name = 'danger-full-access' },
+          },
+        },
+      }, requests)
+      fresh.select_permission()
+      for _, request in ipairs(requests) do
+        check_true(request.method ~= 'session.command')
+      end
+    end)
+  end)
+
+  it('コマンド一覧の失敗は一度だけ知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = function(params)
+          return {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = {},
+            revision = 0,
+          }
+        end,
+        ['commands.list'] = { __error = 'catalog unavailable' },
+      })
+      fresh.open('s2')
+      local warnings = 0
+      for _, message in ipairs(notified) do
+        if message:find('コマンド一覧を取得できない', 1, true) ~= nil then
+          warnings = warnings + 1
+        end
+      end
+      check_eq(warnings, 1)
+    end)
+  end)
+
+  it('解放前のコマンド応答が新しいpendingを消さない', function()
+    with_stubs({}, nil, function()
+      local pending = {}
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              elseif method == 'commands.list' then
+                callback(nil, { commands = {} })
+              elseif method == 'session.command' then
+                sent[#sent + 1] = params.line
+                pending[#pending + 1] = callback
+              elseif callback ~= nil then
+                callback(nil, { done = true })
+              end
+            end,
+            close = function()
+            end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      package.loaded['dsh_nvim.chat'] = {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+      }
+      fresh.open('s1')
+      fresh.run_command('/compact')
+      fresh.release()
+      fresh.open('s1')
+      fresh.run_command('/goal')
+      pending[1](nil, { matched = true })
+      fresh.run_command('/export')
+      check_eq(sent, { '/compact', '/goal' })
+      check_true(notified[#notified]:find('コマンド実行中', 1, true) ~= nil)
+      pending[2](nil, { matched = true })
+    end)
+  end)
+
+  it('権限適用時にセッションが切り替わっていたら送らない', function()
+    with_stubs({ 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = function(params)
+          return {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = {},
+            revision = 0,
+          }
+        end,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          options = { { value = 'read-only', name = 'read-only' } },
+        },
+        ['session.command'] = { matched = true },
+      }, requests)
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        fresh.open('s2')
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_permission)
+      vim.ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      for _, request in ipairs(requests) do
+        check_true(request.method ~= 'session.command')
+      end
+      check_true(notified[#notified]:find('セッションが切り替わった', 1, true) ~= nil)
+    end)
+  end)
+end)
+
 describe('init sessions', function()
   it('取得した列をそのまま渡す', function()
     with_stubs({}, nil, function()
