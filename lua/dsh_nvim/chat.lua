@@ -749,6 +749,39 @@ local function send_from_input(bufnr)
     clear_input(captured)
     return
   end
+  if text:sub(1, 1) == '/' and text:find('\n', 1, true) == nil then
+    local command_text = text:gsub('\r$', '')
+    local name, args = command_text:match('^/(%S+)%s*(.*)$')
+    if name == nil then
+      return
+    end
+    local appmod = app()
+    local session_id = type(appmod.open_session_id) == 'function' and appmod.open_session_id() or nil
+    local local_command = type(appmod.local_command) == 'function' and appmod.local_command(name) or nil
+    clear_input(captured)
+    if local_command ~= nil then
+      local_command(args)
+      return
+    end
+    ui.show_info('/' .. name .. ' を実行中')
+    local function finish(ok)
+      if ok then
+        return
+      end
+      local current_session = type(appmod.open_session_id) == 'function' and appmod.open_session_id() or nil
+      if current_session ~= session_id then
+        return
+      end
+      if buf_valid(captured) and buf_text(captured) == '' then
+        vim.api.nvim_buf_set_lines(captured, 0, -1, false, { command_text })
+      end
+    end
+    local called, dispatch_error = pcall(appmod.run_command, command_text, finish)
+    if not called then
+      error(dispatch_error, 0)
+    end
+    return
+  end
   sending = true
   local finished = false
   local function finish(ok)
@@ -784,6 +817,50 @@ local function send_from_input(bufnr)
   end
 end
 
+local function command_candidates(prefix)
+  local appmod = app()
+  if type(appmod.command_list) ~= 'function' then
+    return {}
+  end
+  local items = {}
+  for _, command in ipairs(appmod.command_list()) do
+    local word = '/' .. command.name
+    if word ~= prefix and word:sub(1, #prefix):lower() == prefix:lower() then
+      items[#items + 1] = {
+        word = word,
+        abbr = command.name,
+        menu = command.description or '',
+        info = command.hint or '',
+        kind = command.local_command and 'local' or 'command',
+      }
+    end
+  end
+  return items
+end
+
+local function slash_complete()
+  if input_buf == nil or vim.api.nvim_get_current_buf() ~= input_buf then
+    return
+  end
+  if vim.api.nvim_get_mode().mode:sub(1, 1) ~= 'i' then
+    return
+  end
+  local line = vim.api.nvim_get_current_line()
+  local cursor = vim.api.nvim_win_get_cursor(0)[2]
+  if cursor ~= #line then
+    return
+  end
+  local prefix = line:match('^(/%S*)$')
+  if prefix == nil then
+    return
+  end
+  local items = command_candidates(prefix)
+  if #items == 0 then
+    return
+  end
+  pcall(vim.fn.complete, 1, items)
+end
+
 local function find_named_buffer(name)
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(bufnr) then
@@ -814,12 +891,18 @@ local function ensure_input_buf()
   vim.api.nvim_set_option_value('buftype', 'acwrite', { buf = input_buf })
   vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = input_buf })
   vim.api.nvim_set_option_value('swapfile', false, { buf = input_buf })
+  pcall(vim.api.nvim_set_option_value, 'completeopt', 'menuone,noselect,noinsert', { buf = input_buf })
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     group = group_id,
     buffer = input_buf,
     callback = function(event)
       send_from_input(event.buf)
     end,
+  })
+  vim.api.nvim_create_autocmd('TextChangedI', {
+    group = group_id,
+    buffer = input_buf,
+    callback = slash_complete,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = input_buf, silent = true })
@@ -1188,5 +1271,6 @@ end
 -- テスト用シーム。時刻を注入してダブルEsc検知を検証するためのもので、本番コードからは呼ばない
 chat._escape_cancel = escape_cancel
 chat._escape_from_insert = escape_from_insert
+chat._command_candidates = command_candidates
 
 return chat

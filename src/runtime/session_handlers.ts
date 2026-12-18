@@ -4,6 +4,14 @@ import {
   make_error_response,
   make_response,
   type SessionMetaParams,
+  type CommandSummaryView,
+  type ModelEffortView,
+  type ModelFailureView,
+  type ModelGroupView,
+  type ModelSelectionView,
+  type ModelView,
+  type ModelsListResult,
+  type PermissionOptionView,
   type SessionSummaryView,
   type SessionUpdateQueueAction,
   type WireId,
@@ -23,8 +31,16 @@ import type {
   SessionRetainOptions,
   SessionTarget,
 } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { PromptContentPart, QueueAction } from '@deepseek-ai/dsh-api-session-controller/types';
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand';
+import type {
+  PromptContentPart,
+  QueueAction,
+  SessionSelectModelRequest,
+  SessionSelectModelValue,
+} from '@deepseek-ai/dsh-api-session-controller/types';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types';
+import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client';
+import type { MessageId } from '@deepseek-ai/dsh-llm';
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types';
 import { brandNumber, brandString } from '@deepseek-ai/dsh-brand';
 import { session_source } from './client_entries.ts';
@@ -64,7 +80,7 @@ export type SessionView = {
   readonly updateQueue: (itemId: MessageId, action: QueueAction) => Promise<SessionOutcome<{ readonly accepted: true }>>;
   readonly rename: (title: string) => Promise<SessionOutcome<{ readonly title: string; readonly seq: number }>>;
   readonly command: (line: string) => Promise<SessionOutcome<{ readonly matched: boolean }>>;
-  readonly projections?: ProjectionsFace;
+  readonly projections: ProjectionsFace;
 };
 
 export type SessionLink = {
@@ -92,6 +108,10 @@ export type SessionCatalog = {
   readonly create: (opts?: { readonly cwd?: string; readonly agentPreset?: string }) => Promise<string>;
   readonly search: (query: string, signal: AbortSignal) => Promise<SessionOutcome<{ readonly items: readonly SessionSearchItem[]; readonly hasMore: boolean }>>;
   readonly scopeOf: (owner: Context) => string | undefined;
+  readonly listCommands: (sessionId: SessionId) => Promise<readonly CommandDescriptor[]>;
+  readonly modelCatalog: () => Promise<ModelCatalog>;
+  readonly permissionCatalog: () => Promise<PermissionCatalog>;
+  readonly selectModel: (request: SessionSelectModelRequest) => Promise<SessionSelectModelValue>;
 };
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
@@ -129,7 +149,7 @@ const selection_of = (value: unknown): {
   };
 };
 
-const session_meta = (session_id: string, projections: ProjectionsFace | undefined): SessionMetaParams => {
+const session_meta = (session_id: string, projections: ProjectionsFace): SessionMetaParams => {
   const chosen = selection_of(projections?.faceOf('modelSelection').getSnapshot());
   const permission = string_field(projections?.faceOf('permissions').getSnapshot(), 'currentValue');
   return {
@@ -155,6 +175,114 @@ const run_all_settled = (steps: readonly (() => void)[]): void => {
     } catch {
     }
   }
+};
+
+const selection_view = (value: unknown): ModelSelectionView | undefined => {
+  const provider = string_field(value, 'provider');
+  const model = string_field(value, 'model');
+  if (provider === undefined || model === undefined) return undefined;
+  const effort = string_field(value, 'reasoningEffort');
+  return { provider, model, ...(effort === undefined ? {} : { effort }) };
+};
+
+const effort_view_of = (value: unknown): ModelEffortView | undefined => {
+  const id = string_field(value, 'id');
+  const name = string_field(value, 'name');
+  if (id === undefined || name === undefined) return undefined;
+  const description = string_field(value, 'description');
+  return { id, name, ...(description === undefined ? {} : { description }) };
+};
+
+const model_view_of = (value: unknown): ModelView | undefined => {
+  const id = string_field(value, 'id');
+  const name = string_field(value, 'name');
+  if (id === undefined || name === undefined) return undefined;
+  const description = string_field(value, 'description');
+  const reasoning = is_record(value) && is_record(value['reasoning']) ? value['reasoning'] : undefined;
+  const efforts: ModelEffortView[] = [];
+  if (reasoning !== undefined && Array.isArray(reasoning['efforts'])) {
+    for (const raw of reasoning['efforts']) {
+      const effort = effort_view_of(raw);
+      if (effort !== undefined) efforts.push(effort);
+    }
+  }
+  const default_effort = reasoning === undefined ? undefined : string_field(reasoning, 'defaultEffort');
+  return {
+    id,
+    name,
+    ...(description === undefined ? {} : { description }),
+    efforts,
+    ...(default_effort === undefined ? {} : { defaultEffort: default_effort }),
+  };
+};
+
+const group_view_of = (value: unknown): ModelGroupView | undefined => {
+  const id = string_field(value, 'id');
+  const name = string_field(value, 'name');
+  if (id === undefined || name === undefined) return undefined;
+  const models: ModelView[] = [];
+  if (is_record(value) && Array.isArray(value['models'])) {
+    for (const raw of value['models']) {
+      const model = model_view_of(raw);
+      if (model !== undefined) models.push(model);
+    }
+  }
+  return { id, name, models };
+};
+
+const failure_view_of = (value: unknown): ModelFailureView | undefined => {
+  const id = string_field(value, 'id');
+  const name = string_field(value, 'name');
+  const message = string_field(value, 'message');
+  if (id === undefined || name === undefined || message === undefined) return undefined;
+  return { id, name, message };
+};
+
+const catalog_view = (value: unknown): ModelsListResult => {
+  const groups: ModelGroupView[] = [];
+  const failures: ModelFailureView[] = [];
+  if (is_record(value)) {
+    if (Array.isArray(value['groups'])) {
+      for (const raw of value['groups']) {
+        const group = group_view_of(raw);
+        if (group !== undefined) groups.push(group);
+      }
+    }
+    if (Array.isArray(value['failures'])) {
+      for (const raw of value['failures']) {
+        const failure = failure_view_of(raw);
+        if (failure !== undefined) failures.push(failure);
+      }
+    }
+  }
+  const default_selection = is_record(value) ? selection_view(value['default']) : undefined;
+  return {
+    ...(default_selection === undefined ? {} : { default: default_selection }),
+    groups,
+    failures,
+  };
+};
+
+const command_view = (value: unknown): CommandSummaryView | undefined => {
+  if (!is_record(value)) return undefined;
+  const name = string_field(value, 'name');
+  const description = string_field(value, 'description');
+  if (name === undefined || description === undefined) return undefined;
+  const input = is_record(value['input']) ? value['input'] : undefined;
+  const hint = input === undefined ? undefined : input['hint'];
+  return {
+    name,
+    description,
+    ...(typeof hint === 'string' && hint !== '' ? { hint } : {}),
+  };
+};
+
+const permission_option_view = (value: unknown): PermissionOptionView | undefined => {
+  const option_value = string_field(value, 'value');
+  const name = string_field(value, 'name');
+  if (option_value === undefined || name === undefined) return undefined;
+  const description = string_field(value, 'description');
+  return { value: option_value, name, ...(description === undefined ? {} : { description }) };
 };
 
 const host_failure = (id: WireId, error: unknown): WireResponse => {
@@ -291,17 +419,15 @@ export const create_session_handlers = (
         feed = create_session_feed(session_id, opened.binding.eventSource, sinks);
         const projections = opened.binding.session.projections;
         const meta = session_meta(session_id, projections);
-        if (projections !== undefined) {
-          let previous = meta;
-          const notify = (): void => {
-            const next = session_meta(session_id, projections);
-            if (same_meta(previous, next)) return;
-            previous = next;
-            sinks.meta(next);
-          };
-          stops.push(projections.faceOf('modelSelection').subscribe(notify));
-          stops.push(projections.faceOf('permissions').subscribe(notify));
-        }
+        let previous = meta;
+        const notify = (): void => {
+          const next = session_meta(session_id, projections);
+          if (same_meta(previous, next)) return;
+          previous = next;
+          sinks.meta(next);
+        };
+        stops.push(projections.faceOf('modelSelection').subscribe(notify));
+        stops.push(projections.faceOf('permissions').subscribe(notify));
         retained.set(session_id, { reference: opened, feed, stop_meta });
         const read = feed.read();
         return make_response(id, {
@@ -409,6 +535,80 @@ export const create_session_handlers = (
       const outcome = await session.command(line);
       if (!outcome.ok) return host_failure(id, outcome.error);
       return make_response(id, outcome.value);
+    },
+    'session.permission': async (id, params) => {
+      const session_id = field_of(params, 'sessionId');
+      if (!non_empty(session_id)) return invalid(id, 'permission needs a sessionId');
+      const entry = retained.get(session_id);
+      if (entry === undefined) return missing_session(id, session_id);
+      const current = string_field(
+        entry.reference.binding.session.projections.faceOf('permissions').getSnapshot(),
+        'currentValue',
+      );
+      try {
+        const catalog = await sessions.permissionCatalog();
+        const options: PermissionOptionView[] = [];
+        for (const option of catalog.options) {
+          const view = permission_option_view(option);
+          if (view !== undefined) options.push(view);
+        }
+        return make_response(id, {
+          ...(current === undefined ? {} : { current }),
+          ...(typeof catalog.defaultPreset === 'string' && catalog.defaultPreset !== ''
+            ? { defaultPreset: catalog.defaultPreset }
+            : {}),
+          options,
+        });
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
+    },
+    'session.selectModel': async (id, params) => {
+      const session_id = field_of(params, 'sessionId');
+      const provider = field_of(params, 'provider');
+      const model = field_of(params, 'model');
+      const effort = field_of(params, 'effort');
+      if (!non_empty(session_id) || !non_empty(provider) || !non_empty(model) || !optional_string(effort)) {
+        return invalid(id, 'selectModel needs a sessionId, provider, model, and optional effort');
+      }
+      if (!retained.has(session_id)) return missing_session(id, session_id);
+      try {
+        const outcome = await sessions.selectModel({
+          sessionId: brandString<SessionId>(session_id),
+          provider,
+          model,
+          ...(effort === undefined || effort === '' ? {} : { reasoningEffort: effort }),
+        });
+        const selected = selection_view(outcome.selected);
+        if (selected === undefined) {
+          return make_error_response(id, ERROR_CODES.host_error, 'host returned an invalid model selection');
+        }
+        return make_response(id, { selected });
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
+    },
+    'commands.list': async (id, params) => {
+      const session_id = field_of(params, 'sessionId');
+      if (!non_empty(session_id)) return invalid(id, 'commands.list needs a sessionId');
+      if (!retained.has(session_id)) return missing_session(id, session_id);
+      try {
+        const commands: CommandSummaryView[] = [];
+        for (const descriptor of await sessions.listCommands(brandString<SessionId>(session_id))) {
+          const view = command_view(descriptor);
+          if (view !== undefined) commands.push(view);
+        }
+        return make_response(id, { commands });
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
+    },
+    'models.list': async (id) => {
+      try {
+        return make_response(id, catalog_view(await sessions.modelCatalog()));
+      } catch (cause) {
+        return host_failure(id, cause);
+      }
     },
   };
   return { handlers, dispose };

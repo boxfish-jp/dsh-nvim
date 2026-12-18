@@ -1,24 +1,29 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { collect_checks, engines_major, exit_code_for, node_check, pin_check, render_checks, surface_check } from '../../src/doctor.ts';
+import { collect_checks, exit_code_for, node_check, node_satisfies, pin_check, render_checks, surface_check } from '../../src/doctor.ts';
 
 describe('node_check', () => {
-  it('要求版を通す', () => {
-    assert.deepEqual(node_check('v24.22.2', 24), { name: 'node', ok: true, detail: 'v24.22.2' });
+  const required = '^24.22.3 || >=26.13.1';
+
+  it('範囲の下限を通す', () => {
+    assert.deepEqual(node_check('v24.22.3', required), { name: 'node', ok: true, detail: 'v24.22.3' });
+    assert.deepEqual(node_check('v26.13.1', required), { name: 'node', ok: true, detail: 'v26.13.1' });
   });
 
-  it('古い版を落とす', () => {
-    assert.equal(node_check('v22.1.0', 24).ok, false);
+  it('範囲外を落とす', () => {
+    assert.equal(node_check('v24.22.2', required).ok, false);
+    assert.equal(node_check('v25.0.0', required).ok, false);
+    assert.equal(node_check('v26.12.0', required).ok, false);
   });
 
   it('版なしを落とす', () => {
-    assert.equal(node_check('', 24).ok, false);
+    assert.equal(node_check('', required).ok, false);
   });
 });
 
 describe('pin_check', () => {
   it('固定版を通す', () => {
-    assert.deepEqual(pin_check('0.2.2-rc.5'), { name: 'dsh-pin', ok: true, detail: '0.2.2-rc.5' });
+    assert.deepEqual(pin_check('0.3.0-rc.1'), { name: 'dsh-pin', ok: true, detail: '0.3.0-rc.1' });
   });
 
   it('欠如を落とす', () => {
@@ -36,7 +41,7 @@ describe('surface_check', () => {
     assert.deepEqual(await surface_check(async () => ({})), {
       name: 'surface',
       ok: true,
-      detail: '@deepseek-ai/dsh-session/surface',
+      detail: '@deepseek-ai/dsh-session',
     });
   });
 
@@ -48,26 +53,30 @@ describe('surface_check', () => {
   });
 });
 
-describe('engines_major', () => {
-  it('範囲指定の先頭数値を読む', () => {
-    assert.equal(engines_major('>=24'), 24);
+describe('node_satisfies', () => {
+  const required = '^24.22.3 || >=26.13.1';
+
+  it('24系の下限と26系の下限を通す', () => {
+    assert.equal(node_satisfies('24.22.3', required), true);
+    assert.equal(node_satisfies('24.23.0', required), true);
+    assert.equal(node_satisfies('26.13.1', required), true);
   });
 
-  it('小数版の先頭数値を読む', () => {
-    assert.equal(engines_major('>=24.5'), 24);
+  it('24系の下限未満と25系と26系の下限未満を落とす', () => {
+    assert.equal(node_satisfies('24.22.2', required), false);
+    assert.equal(node_satisfies('25.0.0', required), false);
+    assert.equal(node_satisfies('26.12.0', required), false);
   });
 
-  it('キャレット範囲の先頭数値を読む', () => {
-    assert.equal(engines_major('^22.0.0'), 22);
+  it('範囲が無ければ通す', () => {
+    assert.equal(node_satisfies('24.22.2', undefined), true);
+    assert.equal(node_satisfies('24.22.2', ''), true);
   });
 
-  it('文字列以外で0を返す', () => {
-    assert.equal(engines_major(undefined), 0);
-    assert.equal(engines_major(24), 0);
-  });
-
-  it('数値なしで0を返す', () => {
-    assert.equal(engines_major('latest'), 0);
+  it('単純な範囲も読む', () => {
+    assert.equal(node_satisfies('24.22.2', '>=24'), true);
+    assert.equal(node_satisfies('22.0.0', '^22.0.0'), true);
+    assert.equal(node_satisfies('23.0.0', '^22.0.0'), false);
   });
 });
 

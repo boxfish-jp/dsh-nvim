@@ -4,7 +4,7 @@ import { create_loop, log_failure, start, type BridgeVersions, type StdinLike } 
 import { ERROR_CODES } from '../../src/wire/protocol.ts';
 import type { SessionHandlers } from '../../src/wire/server.ts';
 
-const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.2.2-rc.5' };
+const versions: BridgeVersions = { bridge: '0.1.0', dsh: '0.3.0-rc.1' };
 
 const wait_for = async (read: () => boolean, what: string): Promise<void> => {
   const start = Date.now();
@@ -67,7 +67,7 @@ describe('create_loop', () => {
     assert.deepEqual(JSON.parse(h.out[0] ?? ''), {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.2.2-rc.5', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
     });
   });
 

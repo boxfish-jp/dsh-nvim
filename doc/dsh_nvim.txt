@@ -29,6 +29,11 @@
 :DshOlder                     古い履歴を読み込む
 :DshRename [title]           開いているセッションに名前を付ける（引数省略時は入力）
 :DshShutdown                  切断する
+:DshCommand [line]           スラッシュコマンドを実行する（引数省略時は入力）
+                             `/compact` のように渡す。先頭の `/` は省略できる
+:DshModel [spec]             モデルとエフォートを選ぶ
+                             spec は provider/model[:effort] で直接指定できる
+:DshPermission [preset]      権限を選ぶ（引数ありはその preset を適用）
 :checkhealth dsh_nvim         node・bridge・token_url の設定を確認する
 
 ==============================================================================
@@ -82,6 +87,13 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 履歴の winbar はセッション名（空ならセッションid）、入力の winbar は
 `<provider>/<model>[:<effort>]/<permission>` を表示します。provider/model や
 権限が無い部分は `--`、セッションを開いていないときは空です。
+入力欄の1行が `/` で始まるとスラッシュコマンドとして扱います
+（`/` の後に補完が出ます。先頭に空白を置くと普通のメッセージになります）。
+`/model` と `/permission` は nvim 側で処理し、それ以外は DSH の
+コマンドとして実行します。
+`/model <provider>/<model>[:<effort>]` は直接指定できます。引数なしは
+選択画面で、モデル一覧を取得できない場合は直接入力になります。
+`/permission <preset>` はその preset を直接適用し、引数なしは選択画面を開きます。
 履歴のツール実行と推論は畳まれており、履歴上で Enter すると開閉します。
 出力時は最下部へ追従します（上にスクロールしているときは止まります）。
 `nix run .#full` では `<leader>c`（space+c）でも開閉します。

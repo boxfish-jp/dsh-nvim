@@ -11,7 +11,7 @@ buildNpmPackage {
     ];
   };
   nodejs = nodejs_24;
-  npmDepsHash = "sha256-1g2+mnOg2RehHXrkh03oadhl7+OUvgnKe+HUjd0/FAs=";
+  npmDepsHash = "sha256-RirY5+0VUXDEeVQa9wu5t81HvhE78zUD1DHz+XSNba0=";
   dontNpmBuild = true;
   postInstall = ''
     mkdir -p $out/share

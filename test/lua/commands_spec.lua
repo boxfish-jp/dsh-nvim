@@ -61,6 +61,7 @@ describe('plugin commands', function()
       for _, name in ipairs({
         'DshConnect', 'DshList', 'DshRefresh', 'DshNew', 'DshSearch', 'DshOpen',
         'DshRelease', 'DshPrompt', 'DshChat', 'DshCancel', 'DshOlder', 'DshRename', 'DshShutdown',
+        'DshCommand', 'DshModel', 'DshPermission',
       }) do
         check_true(commands[name] ~= nil)
         check_true(type(commands[name].definition) == 'string' and commands[name].definition ~= '')
@@ -123,6 +124,46 @@ describe('plugin commands', function()
       if winid ~= -1 then
         vim.api.nvim_win_close(winid, true)
       end
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+end)
+
+describe('DshCommand', function()
+  it('引数をそのまま実行する', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      local app = require('dsh_nvim')
+      app.setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      local seen = {}
+      app.run_command = function(line)
+        seen[#seen + 1] = line
+      end
+      vim.cmd('DshCommand /compact')
+      check_eq(seen, { '/compact' })
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+end)
+
+describe('DshCommandの補完', function()
+  it('大小文字を無視し、完全一致は除く', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      local app = require('dsh_nvim')
+      app.setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      check_eq(vim.fn.getcompletion('DshCommand /MO', 'cmdline'), { '/model' })
+      check_eq(vim.fn.getcompletion('DshCommand /model', 'cmdline'), {})
     end)
     unstub_ui()
     if not ok then

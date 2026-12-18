@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types';
+import { brandString } from '@deepseek-ai/dsh-brand';
+import type { CommandId } from '@deepseek-ai/dsh-commands';
 import {
   assistant_event,
   attempt_event,
@@ -23,6 +25,25 @@ import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export';
 
 const item_kinds = (items: readonly TranscriptItem[]): readonly string[] =>
   items.map((item) => item.kind);
+
+const command_run = (seq: number, command_id: CommandId, name: string): SessionEvent => ({
+  type: 'command/run',
+  seq: seq_of(seq),
+  time: seq,
+  data: { commandId: command_id, name, source: { kind: 'user' } },
+});
+
+const command_done = (
+  seq: number,
+  command_id: CommandId,
+  kind: 'success' | 'error',
+  text?: string,
+): SessionEvent => ({
+  type: 'command/done',
+  seq: seq_of(seq),
+  time: seq,
+  data: { commandId: command_id, kind, ...(text === undefined ? {} : { text }) },
+});
 
 describe('project_entriesのuser行', () => {
   it('人間の発話を行にする', () => {
@@ -497,6 +518,75 @@ describe('project_entriesのturn通知', () => {
     const items = project_entries([durable(attempt_event(6, 2))]);
     assert.deepEqual(items, [
       { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'model retried (step 2)' },
+    ]);
+  });
+});
+
+describe('project_entriesのcommand通知', () => {
+  it('runとdoneを対応させてnoticeにする', () => {
+    const id = brandString<CommandId>('cmd-1');
+    const items = project_entries([
+      durable(command_run(5, id, 'compact')),
+      durable(command_done(6, id, 'success', '12 items condensed')),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/compact: 12 items condensed' },
+    ]);
+  });
+
+  it('runが無ければdoneの文言だけにする', () => {
+    const id = brandString<CommandId>('cmd-1');
+    const items = project_entries([durable(command_done(6, id, 'success', 'done'))]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'done' },
+    ]);
+  });
+
+  it('失敗をerrorにする', () => {
+    const id = brandString<CommandId>('cmd-1');
+    const items = project_entries([
+      durable(command_run(5, id, 'permission')),
+      durable(command_done(6, id, 'error', 'unknown preset')),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e6', seq: 6, level: 'error', text: '/permission: unknown preset' },
+    ]);
+  });
+
+  it('文言が無ければkindにする', () => {
+    const id = brandString<CommandId>('cmd-1');
+    const items = project_entries([
+      durable(command_run(5, id, 'goal')),
+      durable(command_done(6, id, 'success')),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' },
+    ]);
+  });
+
+  it('空の文言はkindにする', () => {
+    const id = brandString<CommandId>('cmd-1');
+    const items = project_entries([
+      durable(command_run(5, id, 'goal')),
+      durable(command_done(6, id, 'success', '')),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' },
+    ]);
+  });
+
+  it('commandIdごとに対応させる', () => {
+    const first = brandString<CommandId>('cmd-1');
+    const second = brandString<CommandId>('cmd-2');
+    const items = project_entries([
+      durable(command_run(5, first, 'compact')),
+      durable(command_run(6, second, 'permission')),
+      durable(command_done(7, second, 'success', 'workspace-write')),
+      durable(command_done(8, first, 'success', 'saved')),
+    ]);
+    assert.deepEqual(items, [
+      { kind: 'notice', id: 'e7', seq: 7, level: 'info', text: '/permission: workspace-write' },
+      { kind: 'notice', id: 'e8', seq: 8, level: 'info', text: '/compact: saved' },
     ]);
   });
 });

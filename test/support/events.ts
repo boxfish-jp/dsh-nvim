@@ -1,5 +1,5 @@
 import { brandNumber } from '@deepseek-ai/dsh-brand';
-import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type { SessionEvent, SessionSeq, SurfaceOp } from '@deepseek-ai/dsh-session/types';
 import type {
   AssistantLiveChunkEvent,

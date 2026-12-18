@@ -38,6 +38,12 @@ const face_with = (overrides?: Partial<SessionView>): SessionView => ({
   updateQueue: async () => ({ ok: true, value: { accepted: true } }),
   rename: async (title: string) => ({ ok: true, value: { title, seq: 3 } }),
   command: async () => ({ ok: true, value: { matched: true } }),
+  projections: {
+    faceOf: () => ({
+      getSnapshot: () => undefined,
+      subscribe: () => () => {},
+    }),
+  },
   ...overrides,
 });
 
@@ -123,6 +129,25 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
   create: async () => 'created-id',
   search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
   scopeOf: () => undefined,
+  listCommands: async () => [],
+  modelCatalog: async () => ({
+    default: { provider: 'p', model: 'm' },
+    routableProviders: [],
+    groups: [],
+    failures: [],
+  }),
+  permissionCatalog: async () => ({
+    options: [],
+    defaultOptions: [],
+    defaultPreset: 'workspace-write',
+  }),
+  selectModel: async (request) => ({
+    selected: {
+      provider: request.provider,
+      model: request.model,
+      ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+    },
+  }),
   ...overrides,
 });
 
@@ -983,6 +1008,286 @@ describe('session.command', () => {
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
     await handlers['session.open']!('1', { sessionId: 's1' });
     assert.equal(error_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/x' })).code, ERROR_CODES.host_error);
+  });
+});
+
+describe('session.permission', () => {
+  const projections_with = (value: unknown) => ({
+    faceOf: (key: string) => ({
+      getSnapshot: () => (key === 'permissions' ? value : undefined),
+      subscribe: () => () => {},
+    }),
+  });
+
+  it('現在の権限を返す', async () => {
+    const { reference } = reference_with(binding_with(face_with({
+      projections: projections_with({ currentValue: 'workspace-write' }),
+    })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(
+      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
+      { current: 'workspace-write', defaultPreset: 'workspace-write', options: [] },
+    );
+  });
+
+  it('permissions projection が無ければ current を出さない', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(
+      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
+      { defaultPreset: 'workspace-write', options: [] },
+    );
+  });
+
+  it('カタログの選択肢を写す', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      permissionCatalog: async () => ({
+        options: [
+          { value: 'read-only', name: 'Read only', description: 'No writes' },
+          { value: 'broken', name: '' },
+        ],
+        defaultOptions: [],
+        defaultPreset: 'read-only',
+      }),
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(
+      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
+      {
+        defaultPreset: 'read-only',
+        options: [{ value: 'read-only', name: 'Read only', description: 'No writes' }],
+      },
+    );
+  });
+
+  it('未確保はsession_requiredにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({}));
+    assert.equal(
+      error_of(await handlers['session.permission']!('1', { sessionId: 's9' })).code,
+      ERROR_CODES.session_required,
+    );
+  });
+});
+
+describe('session.selectModel', () => {
+  it('選択を送って結果を返す', async () => {
+    let seen: unknown;
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      selectModel: async (request) => {
+        seen = request;
+        return {
+          selected: {
+            provider: request.provider,
+            model: request.model,
+            ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+          },
+        };
+      },
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(
+      result_of(await handlers['session.selectModel']!('2', {
+        sessionId: 's1',
+        provider: 'deepseek',
+        model: 'chat',
+        effort: 'high',
+      })),
+      { selected: { provider: 'deepseek', model: 'chat', effort: 'high' } },
+    );
+    assert.deepEqual(seen, {
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'chat',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('effort省略を通す', async () => {
+    let seen: unknown;
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      selectModel: async (request) => {
+        seen = request;
+        return { selected: { provider: request.provider, model: request.model } };
+      },
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    result_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm' }));
+    assert.deepEqual(seen, { sessionId: 's1', provider: 'p', model: 'm' });
+  });
+
+  it('不正paramsをinvalid_paramsにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({}));
+    assert.equal(
+      error_of(await handlers['session.selectModel']!('1', { sessionId: 's1', provider: '', model: 'm' })).code,
+      ERROR_CODES.invalid_params,
+    );
+    assert.equal(
+      error_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm', effort: 3 })).code,
+      ERROR_CODES.invalid_params,
+    );
+  });
+
+  it('未確保はsession_requiredにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({}));
+    assert.equal(
+      error_of(await handlers['session.selectModel']!('1', { sessionId: 's9', provider: 'p', model: 'm' })).code,
+      ERROR_CODES.session_required,
+    );
+  });
+
+  it('失敗をhost_errorにする', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      selectModel: async () => {
+        throw new Error('unavailable');
+      },
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.equal(
+      error_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm' })).code,
+      ERROR_CODES.host_error,
+    );
+  });
+});
+
+describe('commands.list', () => {
+  it('ディスクリプタを要約して返す', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      listCommands: async () => [
+        { name: 'compact', description: 'Condense the conversation', input: { hint: '<message>' } },
+        { name: 'goal', description: 'Set a goal' },
+      ],
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(result_of(await handlers['commands.list']!('1', { sessionId: 's1' })), {
+      commands: [
+        { name: 'compact', description: 'Condense the conversation', hint: '<message>' },
+        { name: 'goal', description: 'Set a goal' },
+      ],
+    });
+  });
+
+  it('不正なディスクリプタを落とす', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      listCommands: async () => [
+        { name: 'ok', description: 'OK', input: { hint: 3 } },
+        { name: '', description: 'empty name' },
+        { name: 'no-description' },
+      ] as never,
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.deepEqual(result_of(await handlers['commands.list']!('1', { sessionId: 's1' })), {
+      commands: [{ name: 'ok', description: 'OK' }],
+    });
+  });
+
+  it('sessionId欠如をinvalid_paramsにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({}));
+    assert.equal(
+      error_of(await handlers['commands.list']!('1', {})).code,
+      ERROR_CODES.invalid_params,
+    );
+  });
+
+  it('未確保はsession_requiredにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({}));
+    assert.equal(
+      error_of(await handlers['commands.list']!('1', { sessionId: 's9' })).code,
+      ERROR_CODES.session_required,
+    );
+  });
+
+  it('失敗をhost_errorにする', async () => {
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(sessions_with({
+      retain: () => reference,
+      listCommands: async () => {
+        throw new Error('catalog unavailable');
+      },
+    }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.equal(
+      error_of(await handlers['commands.list']!('2', { sessionId: 's1' })).code,
+      ERROR_CODES.host_error,
+    );
+  });
+});
+
+describe('models.list', () => {
+  it('カタログを検証して返す', async () => {
+    const { handlers } = create_session_handlers(sessions_with({
+      modelCatalog: async () => ({
+        default: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+        routableProviders: ['deepseek'],
+        groups: [{
+          id: 'deepseek',
+          name: 'DeepSeek',
+          models: [{
+            id: 'chat',
+            name: 'Chat',
+            reasoning: {
+              efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+              defaultEffort: 'high',
+            },
+          }],
+        }],
+        failures: [{ id: 'other', name: 'Other', message: 'no key' }],
+      }),
+    }));
+    assert.deepEqual(result_of(await handlers['models.list']!('1', undefined)), {
+      default: { provider: 'deepseek', model: 'chat', effort: 'high' },
+      groups: [{
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [{
+          id: 'chat',
+          name: 'Chat',
+          efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+          defaultEffort: 'high',
+        }],
+      }],
+      failures: [{ id: 'other', name: 'Other', message: 'no key' }],
+    });
+  });
+
+  it('不正な項目を落とす', async () => {
+    const { handlers } = create_session_handlers(sessions_with({
+      modelCatalog: async () => ({
+        default: { provider: '', model: 'm' },
+        routableProviders: [],
+        groups: [
+          { id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }, { id: 3, name: 'bad' }] },
+          { id: '', name: 'bad', models: [] },
+        ],
+        failures: [{ id: 'x', name: 'X' }],
+      }) as never,
+    }));
+    assert.deepEqual(result_of(await handlers['models.list']!('1', undefined)), {
+      groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M', efforts: [] }] }],
+      failures: [],
+    });
+  });
+
+  it('失敗をhost_errorにする', async () => {
+    const { handlers } = create_session_handlers(sessions_with({
+      modelCatalog: async () => {
+        throw new Error('catalog unavailable');
+      },
+    }));
+    assert.equal(error_of(await handlers['models.list']!('1', undefined)).code, ERROR_CODES.host_error);
   });
 });
 

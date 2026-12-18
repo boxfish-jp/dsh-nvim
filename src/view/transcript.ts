@@ -2,7 +2,7 @@ import {
   deriveEventMessage,
   isAppendSurfaceEvent,
   isReplacementSurfaceEvent,
-} from '@deepseek-ai/dsh-session/surface';
+} from '@deepseek-ai/dsh-session';
 import type {
   AssistantLiveChunkEvent,
   SessionEventLikeEntry,
@@ -184,6 +184,7 @@ const notice_item = (seq: number, level: 'info' | 'warn' | 'error', text: string
 export const project_entries = (entries: readonly SessionEventLikeEntry[]): TranscriptItem[] => {
   const items: TranscriptItem[] = [];
   const tools: ToolIndex = new Map();
+  const command_names = new Map<string, string>();
   const durable_thinking_steps = new Set<string>();
   const live = new Map<string, LiveAttempt>();
   const live_order: string[] = [];
@@ -315,6 +316,23 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       }
       case 'assistant/attempt': {
         items.push(notice_item(event.seq, 'info', `model retried (step ${String(event.data.step)})`));
+        break;
+      }
+      case 'command/run': {
+        command_names.set(String(event.data.commandId), event.data.name);
+        break;
+      }
+      case 'command/done': {
+        const command_id = String(event.data.commandId);
+        const name = command_names.get(command_id);
+        command_names.delete(command_id);
+        const text = event.data.text;
+        const body = text === undefined || text === '' ? event.data.kind : text;
+        items.push(notice_item(
+          event.seq,
+          event.data.kind === 'error' ? 'error' : 'info',
+          name === undefined ? body : `/${name}: ${body}`,
+        ));
         break;
       }
       case 'turn/end': {

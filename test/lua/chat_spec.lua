@@ -9,6 +9,14 @@ local defer_respond
 local pending_respond_cb
 local chat_notified
 local chat_notified_levels
+local run_command_lines
+local run_command_result
+local defer_command
+local pending_command_cb
+local local_command_name
+local local_command_ran
+local local_command_args
+local command_items
 
 local function close_extra_tabs()
   local tabs = vim.api.nvim_list_tabpages()
@@ -41,6 +49,18 @@ local function fresh_chat()
   panel_request = nil
   defer_submit = false
   pending_submit_cb = nil
+  run_command_lines = {}
+  run_command_result = true
+  defer_command = false
+  pending_command_cb = nil
+  local_command_name = nil
+  local_command_ran = false
+  local_command_args = nil
+  command_items = {
+    { name = 'model', description = 'モデルとエフォートを選ぶ (local)', local_command = true },
+    { name = 'permission', description = '権限を選ぶ (local picker)', local_command = true },
+    { name = 'compact', description = '会話を圧縮する' },
+  }
   defer_respond = false
   pending_respond_cb = nil
   cancel_calls = 0
@@ -66,6 +86,30 @@ local function fresh_chat()
     end,
     cancel = function()
       cancel_calls = cancel_calls + 1
+    end,
+    run_command = function(line, callback)
+      run_command_lines[#run_command_lines + 1] = line
+      if defer_command then
+        pending_command_cb = callback
+        return true
+      end
+      if callback ~= nil then
+        callback(run_command_result)
+      end
+      return true
+    end,
+    local_command = function(name)
+      local_command_name = name
+      if name == 'model' or name == 'permission' then
+        return function(args)
+          local_command_ran = true
+          local_command_args = args
+        end
+      end
+      return nil
+    end,
+    command_list = function()
+      return command_items
     end,
     current_transcript_buffer = function()
       return transcript_buf
@@ -1578,5 +1622,158 @@ describe('chat pending panel', function()
     pending_respond_cb = nil
     defer_respond = false
     panel_request = nil
+  end)
+end)
+
+describe('slash commands', function()
+  local function input_buffer()
+    return vim.api.nvim_get_current_buf()
+  end
+
+  it('スラッシュ行はコマンドとして送る', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/compact' })
+    vim.cmd('write')
+    check_eq(run_command_lines, { '/compact' })
+    check_eq(submitted, {})
+    check_eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { '' })
+  end)
+
+  it('不明なコマンドは下書きを戻す', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    run_command_result = false
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/nope' })
+    vim.cmd('write')
+    check_eq(run_command_lines, { '/nope' })
+    check_eq(submitted, {})
+    check_eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { '/nope' })
+  end)
+
+  it('複数行のスラッシュ行はプロンプトとして送る', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/compact', 'arg' })
+    vim.cmd('write')
+    check_eq(run_command_lines, {})
+    check_eq(submitted, { '/compact\narg' })
+  end)
+
+  it('ローカルコマンドはホストに送らない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/model' })
+    vim.cmd('write')
+    check_eq(local_command_name, 'model')
+    check_eq(local_command_ran, true)
+    check_eq(run_command_lines, {})
+    check_eq(submitted, {})
+    check_eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { '' })
+  end)
+
+  it('ローカルコマンドに引数を渡す', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/permission workspace-write' })
+    vim.cmd('write')
+    check_eq(local_command_name, 'permission')
+    check_eq(local_command_ran, true)
+    check_eq(local_command_args, 'workspace-write')
+    check_eq(run_command_lines, {})
+  end)
+
+  it('コマンドの二重実行の判断はrun_commandに任せる', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    defer_command = true
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/compact' })
+    vim.cmd('write')
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/compact' })
+    vim.cmd('write')
+    check_eq(#run_command_lines, 2)
+    pending_command_cb(true)
+    pending_command_cb = nil
+    defer_command = false
+  end)
+
+  it('/ だけでは送らない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/' })
+    vim.cmd('write')
+    check_eq(run_command_lines, {})
+    check_eq(submitted, {})
+    check_eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { '/' })
+  end)
+
+  it('先頭に空白を置いた行はプロンプトとして送る', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { ' /compact' })
+    vim.cmd('write')
+    check_eq(run_command_lines, {})
+    check_eq(submitted, { ' /compact' })
+  end)
+
+  it('CRLFの行末を取り除いてコマンドにする', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/compact\r' })
+    vim.cmd('write')
+    check_eq(run_command_lines, { '/compact' })
+  end)
+
+  it('別セッションに切り替わったら下書きを戻さない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local session_id = 's1'
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return session_id
+    end
+    defer_command = true
+    chat.open()
+    local input = input_buffer()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { '/nope' })
+    vim.cmd('write')
+    session_id = 's2'
+    pending_command_cb(false)
+    pending_command_cb = nil
+    defer_command = false
+    check_eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { '' })
+  end)
+
+  it('スラッシュ補完はローカルを先に出す', function()
+    local chat = fresh_chat()
+    local items = chat._command_candidates('/')
+    check_eq(items[1].word, '/model')
+    check_eq(items[2].word, '/permission')
+    check_eq(items[3].word, '/compact')
+    check_eq(items[1].kind, 'local')
+    check_eq(items[3].kind, 'command')
+  end)
+
+  it('スラッシュ補完は前置きで絞り、入力済みの語は出さない', function()
+    local chat = fresh_chat()
+    check_eq(#chat._command_candidates('/co'), 1)
+    check_eq(chat._command_candidates('/compact'), {})
   end)
 end)

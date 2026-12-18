@@ -1,19 +1,76 @@
 local health = {}
 
--- package.json の engines.node（>=24）と揃える。src/doctor.ts の node_check も同じ要求。
-local REQUIRED_NODE_MAJOR = 24
+local REQUIRED_NODE = '^24.22.3 || >=26.13.1'
 
 local function plugin_root()
   local source = debug.getinfo(1, 'S').source:sub(2)
   return vim.fn.fnamemodify(source, ':h:h:h')
 end
 
-local function node_major_of(version)
-  local digits = version:match('v?(%d+)')
-  if digits == nil then
+local function parse_version(version)
+  local major, minor, patch = tostring(version):match('v?(%d+)%.?(%d*)%.?(%d*)')
+  if major == nil then
     return nil
   end
-  return tonumber(digits)
+  return { major = tonumber(major), minor = tonumber(minor) or 0, patch = tonumber(patch) or 0 }
+end
+
+local function compare_versions(left, right)
+  if left.major ~= right.major then
+    return left.major < right.major and -1 or 1
+  end
+  if left.minor ~= right.minor then
+    return left.minor < right.minor and -1 or 1
+  end
+  if left.patch ~= right.patch then
+    return left.patch < right.patch and -1 or 1
+  end
+  return 0
+end
+
+local function satisfies_clause(version, clause)
+  clause = vim.trim(clause)
+  if clause == '' then
+    return true
+  end
+  local operator, rest = clause:match('^([%^~<>=]*)(.*)$')
+  local base = parse_version(rest)
+  if base == nil then
+    return false
+  end
+  local order = compare_versions(version, base)
+  if operator == '^' then
+    return order >= 0 and version.major == base.major
+  end
+  if operator == '~' then
+    return order >= 0 and version.major == base.major and version.minor == base.minor
+  end
+  if operator == '>=' then
+    return order >= 0
+  end
+  if operator == '>' then
+    return order > 0
+  end
+  if operator == '<=' then
+    return order <= 0
+  end
+  if operator == '<' then
+    return order < 0
+  end
+  return order == 0
+end
+
+local function node_satisfies(version, range)
+  local parsed = parse_version(version)
+  if parsed == nil then
+    return false
+  end
+  for clause in (range .. '||'):gmatch('(.-)||') do
+    if satisfies_clause(parsed, clause) then
+      return true
+    end
+  end
+  return false
 end
 
 function health.check()
@@ -26,13 +83,12 @@ function health.check()
     vim.health.error('node を実行できません: ' .. node_cmd)
   else
     local version = vim.fn.trim(vim.fn.system({ node_cmd, '--version' }))
-    local major = node_major_of(version)
-    if major == nil then
+    if parse_version(version) == nil then
       vim.health.warn('node のバージョンを読み取れません: ' .. node_cmd .. ' (' .. version .. ')')
-    elseif major >= REQUIRED_NODE_MAJOR then
+    elseif node_satisfies(version, REQUIRED_NODE) then
       vim.health.ok('node: ' .. version .. ' (' .. node_cmd .. ')')
     else
-      vim.health.error('node の major が足りません: ' .. version .. '（major ' .. REQUIRED_NODE_MAJOR .. ' 以上が必要です）')
+      vim.health.error('node のバージョンが足りません: ' .. version .. '（' .. REQUIRED_NODE .. ' が必要です）')
     end
   end
   if resolved.bridge_entry == nil then
