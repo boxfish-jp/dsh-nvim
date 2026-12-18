@@ -9,9 +9,7 @@ local notified
 
 package.loaded['dsh_nvim.bridge'] = {
   open = function(options, on_ready)
-    on_ready(nil, { request = function()
-    end, close = function()
-    end })
+    on_ready(nil, { request = function() end, close = function() end })
   end,
 }
 
@@ -59,9 +57,22 @@ describe('plugin commands', function()
       dofile('plugin/dsh_nvim.lua')
       local commands = vim.api.nvim_get_commands({})
       for _, name in ipairs({
-        'DshConnect', 'DshList', 'DshRefresh', 'DshNew', 'DshSearch', 'DshOpen',
-        'DshRelease', 'DshPrompt', 'DshChat', 'DshCancel', 'DshOlder', 'DshRename', 'DshShutdown',
-        'DshCommand', 'DshModel', 'DshPermission',
+        'DshConnect',
+        'DshList',
+        'DshRefresh',
+        'DshNew',
+        'DshSearch',
+        'DshOpen',
+        'DshRelease',
+        'DshPrompt',
+        'DshChat',
+        'DshCancel',
+        'DshOlder',
+        'DshRename',
+        'DshShutdown',
+        'DshCommand',
+        'DshModel',
+        'DshPermission',
       }) do
         check_true(commands[name] ~= nil)
         check_true(type(commands[name].definition) == 'string' and commands[name].definition ~= '')
@@ -94,6 +105,42 @@ describe('plugin commands', function()
       vim.g.loaded_dsh_nvim = nil
       dofile('plugin/dsh_nvim.lua')
       check_eq(vim.fn.exists(':DshKeys'), 2)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('DshNewはパス付きでもパスなしでも通知を出さない', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshConnect http://x/?token=t')
+      local before = #notified
+      vim.cmd('DshNew')
+      vim.cmd('DshNew .')
+      check_eq(#notified, before)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('DshNewに存在しないパスを渡すとエラーを出す', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      vim.cmd('DshConnect http://x/?token=t')
+      local before = #notified
+      vim.cmd('DshNew ' .. vim.fn.tempname() .. '-missing')
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリがありません', 1, true) ~= nil)
     end)
     unstub_ui()
     if not ok then

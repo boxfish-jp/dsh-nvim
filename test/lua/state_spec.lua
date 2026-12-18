@@ -126,13 +126,16 @@ describe('apply_meta', function()
   it('不正な値は落とす', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
-    check_eq(mirror_state.apply_meta(mirror, {
-      sessionId = 's1',
-      provider = 1,
-      model = '',
-      effort = 'high',
-      permission = 'custom',
-    }), true)
+    check_eq(
+      mirror_state.apply_meta(mirror, {
+        sessionId = 's1',
+        provider = 1,
+        model = '',
+        effort = 'high',
+        permission = 'custom',
+      }),
+      true
+    )
     check_eq(mirror.open.meta.provider, nil)
     check_eq(mirror.open.meta.model, nil)
     check_eq(mirror.open.meta.effort, 'high')
@@ -195,12 +198,18 @@ describe('busy_count', function()
   end)
   it('subagentのbusyは数えない', function()
     local mirror = mirror_state.new()
-    mirror_state.set_sessions(mirror, { { id = 's1', status = 'idle' }, { id = 's2', status = 'busy', origin = 'subagent', parentId = 's1' } })
+    mirror_state.set_sessions(
+      mirror,
+      { { id = 's1', status = 'idle' }, { id = 's2', status = 'busy', origin = 'subagent', parentId = 's1' } }
+    )
     check_eq(mirror_state.busy_count(mirror), 0)
   end)
   it('配下のsubagentがbusyで祖先マーク済みのルートは数える', function()
     local mirror = mirror_state.new()
-    mirror_state.set_sessions(mirror, { { id = 's1', status = 'busy' }, { id = 's2', status = 'busy', origin = 'subagent', parentId = 's1' } })
+    mirror_state.set_sessions(
+      mirror,
+      { { id = 's1', status = 'busy' }, { id = 's2', status = 'busy', origin = 'subagent', parentId = 's1' } }
+    )
     check_eq(mirror_state.busy_count(mirror), 1)
   end)
 end)

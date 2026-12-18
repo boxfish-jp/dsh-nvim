@@ -44,10 +44,8 @@ package.loaded['dsh_nvim.bridge'] = {
     end
     if scripted == nil then
       on_ready(nil, {
-        request = function()
-        end,
-        close = function()
-        end,
+        request = function() end,
+        close = function() end,
       })
       return
     end
@@ -193,9 +191,7 @@ describe('init connect', function()
   it('接続中の再connectを断る', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       check_eq(open_count, 1)
       fresh.connect('http://y/?token=t')
@@ -222,10 +218,14 @@ describe('init connect', function()
       local fresh = fresh_init()
       bridge_responses = { { defer = true } }
       fresh.connect('http://127.0.0.1:9/?token=t')
-      bridge_options.on_log('node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\nbridge startup failed: Error\nconnect to http://127.0.0.1:9/connect failed\nError: connect to http://127.0.0.1:9/connect failed\n    at fetch (node:internal/deps/undici:1:1)\nTypeError\nfetch failed\nTypeError: fetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
+      bridge_options.on_log(
+        'node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\nbridge startup failed: Error\nconnect to http://127.0.0.1:9/connect failed\nError: connect to http://127.0.0.1:9/connect failed\n    at fetch (node:internal/deps/undici:1:1)\nTypeError\nfetch failed\nTypeError: fetch failed\nError: connect ECONNREFUSED 127.0.0.1:9'
+      )
       check_eq(#notified, 0)
       pending_ready[1]('hello に失敗しました: channel closed')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）' })
+      check_eq(notified, {
+        'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）',
+      })
     end)
   end)
   it('警告行を理由に選ばない', function()
@@ -233,9 +233,13 @@ describe('init connect', function()
       local fresh = fresh_init()
       bridge_responses = { { defer = true } }
       fresh.connect('http://127.0.0.1:9/?token=t')
-      bridge_options.on_log('Error:\nTypeError:\n(node:1234) ExperimentalWarning: something is experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n^^^\nconnect to http://127.0.0.1:9/connect failed\nfetch failed\nError: connect ECONNREFUSED 127.0.0.1:9')
+      bridge_options.on_log(
+        'Error:\nTypeError:\n(node:1234) ExperimentalWarning: something is experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n^^^\nconnect to http://127.0.0.1:9/connect failed\nfetch failed\nError: connect ECONNREFUSED 127.0.0.1:9'
+      )
       pending_ready[1]('hello に失敗しました: channel closed')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）' })
+      check_eq(notified, {
+        'dsh-nvim: 接続できませんでした: connect ECONNREFUSED 127.0.0.1:9（URL・サーバ・tokenを確認してください）',
+      })
     end)
   end)
   it('通知にtokenを含めない', function()
@@ -257,7 +261,9 @@ describe('init connect', function()
       fresh.connect('http://x/?token=t')
       bridge_options.on_log('bridge startup failed: Error\nconnect response carried no cookie')
       pending_ready[1]('hello に失敗しました: channel closed')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした: connect response carried no cookie（URL・サーバ・tokenを確認してください）' })
+      check_eq(notified, {
+        'dsh-nvim: 接続できませんでした: connect response carried no cookie（URL・サーバ・tokenを確認してください）',
+      })
     end)
   end)
   it('hello失敗の具体的な理由は起動ログで上書きしない', function()
@@ -267,7 +273,10 @@ describe('init connect', function()
       fresh.connect('http://x/?token=t')
       bridge_options.on_log('some startup log reason')
       pending_ready[1]('hello に失敗しました: down')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした: down（URL・サーバ・tokenを確認してください）' })
+      check_eq(
+        notified,
+        { 'dsh-nvim: 接続できませんでした: down（URL・サーバ・tokenを確認してください）' }
+      )
     end)
   end)
   it('ログ無しの沈黙死は理由無しで知らせる', function()
@@ -276,7 +285,10 @@ describe('init connect', function()
       bridge_responses = { { defer = true } }
       fresh.connect('http://x/?token=t')
       pending_ready[1]('hello に失敗しました: channel closed')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした（URL・サーバ・tokenを確認してください）' })
+      check_eq(
+        notified,
+        { 'dsh-nvim: 接続できませんでした（URL・サーバ・tokenを確認してください）' }
+      )
     end)
   end)
   it('接続URLの形式違いを要約する', function()
@@ -286,23 +298,28 @@ describe('init connect', function()
       fresh.connect('http://x/')
       bridge_options.on_log('usage: dsh-nvim <token-url>')
       pending_ready[1]('hello に失敗しました: channel closed')
-      check_eq(notified, { 'dsh-nvim: 接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）' })
+      check_eq(notified, {
+        'dsh-nvim: 接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）',
+      })
     end)
   end)
   it('node不足の理由はそのまま伝える', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' } }
+      bridge_responses = {
+        { err = 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' },
+      }
       fresh.connect('http://x/?token=t')
-      check_eq(notified, { 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' })
+      check_eq(
+        notified,
+        { 'dsh-nvim: node が見つかりません。setup({ node_cmd = "..." }) で指定してください' }
+      )
     end)
   end)
   it('接続後のログも意味のある1行だけ出す', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       bridge_options.on_log('Error\nruntime exploded\n    at somewhere (file:1:1)')
       bridge_options.on_log('   ')
@@ -319,9 +336,7 @@ describe('init on_connected', function()
       fresh.on_connected(function()
         calls = calls + 1
       end)
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       check_eq(calls, 1)
     end)
@@ -347,9 +362,7 @@ describe('init on_connected', function()
       end)
       unwatch()
       unwatch()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       check_eq(calls, 0)
     end)
@@ -364,9 +377,7 @@ describe('init on_connected', function()
       fresh.on_connected(function()
         calls = calls + 1
       end)
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       check_eq(calls, 1)
       check_true(notified[#notified]:find('boom') ~= nil)
@@ -386,19 +397,22 @@ describe('init on_connected', function()
       fresh.on_connected(function()
         calls = calls + 1
       end)
-      bridge_responses = { { err = nil, handle = {
-        request = function(method, params, callback)
-          if callback ~= nil then
-            callback(nil, { sessions = {} })
-          end
-        end,
-        close = function()
-        end,
-      } } }
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if callback ~= nil then
+                callback(nil, { sessions = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
       fresh.connect('http://x/?token=t')
       check_eq(calls, 1)
-      fresh.sessions(function()
-      end)
+      fresh.sessions(function() end)
       check_eq(calls, 1)
     end)
   end)
@@ -409,9 +423,7 @@ describe('init env fallback', function()
     with_stubs({}, nil, function()
       with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'test/lua/run.lua' }, function()
         local fresh = bare_init()
-        bridge_responses = { { err = nil, handle = { request = function()
-        end, close = function()
-        end } } }
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         check_eq(open_count, 1)
         check_eq(bridge_options.node_cmd, 'env-node')
@@ -424,9 +436,7 @@ describe('init env fallback', function()
       with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'test/lua/run.lua' }, function()
         local fresh = bare_init()
         fresh.setup()
-        bridge_responses = { { err = nil, handle = { request = function()
-        end, close = function()
-        end } } }
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         check_eq(open_count, 1)
         check_eq(bridge_options.node_cmd, 'env-node')
@@ -439,9 +449,7 @@ describe('init env fallback', function()
       with_env({ DSH_NVIM_NODE = 'env-node' }, function()
         local fresh = bare_init()
         fresh.setup({ bridge_entry = 'test/lua/run.lua' })
-        bridge_responses = { { err = nil, handle = { request = function()
-        end, close = function()
-        end } } }
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         check_eq(open_count, 1)
         check_eq(bridge_options.node_cmd, 'env-node')
@@ -454,9 +462,7 @@ describe('init env fallback', function()
       with_env({ DSH_NVIM_NODE = 'env-node', DSH_NVIM_BRIDGE = 'env-bridge' }, function()
         local fresh = bare_init()
         fresh.setup({ node_cmd = 'given-node', bridge_entry = 'test/lua/run.lua' })
-        bridge_responses = { { err = nil, handle = { request = function()
-        end, close = function()
-        end } } }
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         check_eq(open_count, 1)
         check_eq(bridge_options.node_cmd, 'given-node')
@@ -500,8 +506,7 @@ describe('init flow', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -532,12 +537,14 @@ describe('init flow', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
-                  { id = 's2', title = 'U', status = 'idle' },
-                  { id = 's3', title = 'V', status = 'idle', cwd = '' },
-                  { id = 's4', title = 'W', status = 'idle', cwd = 123 },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
+                    { id = 's2', title = 'U', status = 'idle' },
+                    { id = 's3', title = 'V', status = 'idle', cwd = '' },
+                    { id = 's4', title = 'W', status = 'idle', cwd = 123 },
+                  },
+                })
               elseif method == 'session.open' then
                 callback(nil, {
                   sessionId = 's1',
@@ -547,8 +554,7 @@ describe('init flow', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -560,11 +566,12 @@ describe('init flow', function()
   it('他sessionの通知を無視する', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
-      bridge_options.on_notification('session.items', { sessionId = 's9', revision = 2, change = { kind = 'append', items = {} } })
+      bridge_options.on_notification(
+        'session.items',
+        { sessionId = 's9', revision = 2, change = { kind = 'append', items = {} } }
+      )
       check_eq(fresh.status(), 'dsh:idle')
     end)
   end)
@@ -585,8 +592,7 @@ describe('init flow', function()
               })
             end
           end,
-          close = function()
-          end,
+          close = function() end,
         },
       },
     }
@@ -606,7 +612,10 @@ describe('init flow', function()
       bridge_options.on_notification('session.items', {
         sessionId = 's1',
         revision = 2,
-        change = { kind = 'append', items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } } },
+        change = {
+          kind = 'append',
+          items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } },
+        },
       })
       check_eq(vim.api.nvim_get_option_value('foldmethod', { win = winid }), 'expr')
       check_true(vim.api.nvim_get_option_value('foldexpr', { win = winid }):find('dsh_nvim_fold_expr', 1, true) ~= nil)
@@ -626,7 +635,10 @@ describe('init flow', function()
       local ok = pcall(bridge_options.on_notification, 'session.items', {
         sessionId = 's1',
         revision = 2,
-        change = { kind = 'append', items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } } },
+        change = {
+          kind = 'append',
+          items = { { kind = 'assistant', id = 'e3', seq = 3, text = 'world', streaming = false } },
+        },
       })
       check_true(ok)
       check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '> hello', 'world' })
@@ -641,16 +653,17 @@ describe('init flow', function()
         request = function(method, params, callback)
           sent[#sent + 1] = { method = method, params = params }
           if method == 'sessions.list' then
-            callback(nil, { sessions = {
-              { id = 's1', title = '親', status = 'idle' },
-              { id = 's2', title = '子', status = 'idle' },
-            } })
+            callback(nil, {
+              sessions = {
+                { id = 's1', title = '親', status = 'idle' },
+                { id = 's2', title = '子', status = 'idle' },
+              },
+            })
           elseif callback ~= nil then
             callback(nil, {})
           end
         end,
-        close = function()
-        end,
+        close = function() end,
       }
       local fresh = fresh_init()
       bridge_responses = { { err = nil, handle = fake_handle } }
@@ -668,9 +681,12 @@ describe('init flow', function()
       check_eq(got[1].pending_icon, '!')
       check_eq(got[2].pending_icon, nil)
       local done = nil
-      check_eq(fresh.respond_interaction({ id = 'a1', outcome = 'allowed-once' }, function(ok)
-        done = ok
-      end), true)
+      check_eq(
+        fresh.respond_interaction({ id = 'a1', outcome = 'allowed-once' }, function(ok)
+          done = ok
+        end),
+        true
+      )
       check_eq(done, true)
       check_eq(sent[2], {
         method = 'interaction.respond',
@@ -683,12 +699,15 @@ describe('init flow', function()
   it('質問の印は承認より弱くする', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       bridge_options.on_notification('interaction', {
-        request = { kind = 'question', id = 'q1', sessionId = 's1', questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } } },
+        request = {
+          kind = 'question',
+          id = 'q1',
+          sessionId = 's1',
+          questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } },
+        },
       })
       check_eq(fresh.pending_icon('s1'), '?')
       bridge_options.on_notification('interaction', {
@@ -700,9 +719,7 @@ describe('init flow', function()
   it('不正な形のリクエストには印を出さない', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       bridge_options.on_notification('interaction', {
         request = { kind = 'question', id = 'bad', sessionId = 's1', questions = {} },
@@ -732,8 +749,7 @@ describe('init flow', function()
             callback(nil, { accepted = true })
           end
         end,
-        close = function()
-        end,
+        close = function() end,
       }
       bridge_responses = { { err = nil, handle = fake_handle } }
       fresh.connect('http://x/?token=t')
@@ -741,7 +757,12 @@ describe('init flow', function()
         request = { kind = 'question', id = 'bad', sessionId = 's1', questions = {} },
       })
       bridge_options.on_notification('interaction', {
-        request = { kind = 'question', id = 'good', sessionId = 's1', questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } } },
+        request = {
+          kind = 'question',
+          id = 'good',
+          sessionId = 's1',
+          questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } },
+        },
       })
       check_eq(fresh.pending_session(), nil)
       fresh.open('s1')
@@ -759,16 +780,18 @@ describe('init flow', function()
             request = function(method, params, callback)
               callback({ code = -32002, message = 'boom' }, nil)
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
       local results = {}
-      check_eq(fresh.respond_interaction({ id = 'a1', outcome = 'rejected' }, function(ok)
-        results[#results + 1] = ok
-      end), true)
+      check_eq(
+        fresh.respond_interaction({ id = 'a1', outcome = 'rejected' }, function(ok)
+          results[#results + 1] = ok
+        end),
+        true
+      )
       check_eq(results, { false })
       check_eq(#notified, 2)
       check_eq(notified[2], 'dsh-nvim: boom')
@@ -804,8 +827,7 @@ describe('init flow', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -820,9 +842,7 @@ describe('init flow', function()
   it('壊れた通知を捨てる', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       bridge_options.on_notification('session.items', nil)
       bridge_options.on_notification('session.items', { sessionId = 's1' })
@@ -844,8 +864,7 @@ describe('init flow', function()
             callback(nil, {})
           end
         end,
-        close = function()
-        end,
+        close = function() end,
       }
       local fresh = fresh_init()
       bridge_responses = { { err = nil, handle = fake_handle } }
@@ -874,8 +893,7 @@ describe('init flow', function()
             callback(nil, { accepted = true })
           end
         end,
-        close = function()
-        end,
+        close = function() end,
       }
       local fresh = fresh_init()
       bridge_responses = { { err = nil, handle = fake_handle } }
@@ -930,8 +948,7 @@ describe('model and permission pickers', function()
               end
             end
           end,
-          close = function()
-          end,
+          close = function() end,
         },
       },
     }
@@ -1258,8 +1275,7 @@ describe('model and permission pickers', function()
                 pending = callback
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1453,8 +1469,7 @@ describe('model and permission pickers', function()
                 callback(nil, { done = true })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1531,14 +1546,15 @@ describe('init sessions', function()
             request = function(method, params, callback)
               requests[#requests + 1] = { method = method, params = params }
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
-                  { id = 's2', title = 'U', status = 'busy' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
+                    { id = 's2', title = 'U', status = 'busy' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1565,8 +1581,7 @@ describe('init sessions', function()
             request = function(method, params, callback)
               callback({ code = -32002, message = 'boom' }, nil)
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1596,8 +1611,7 @@ describe('init sessions', function()
   it('配送の有無を返す', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      check_eq(fresh.sessions(function(entries)
-      end), false)
+      check_eq(fresh.sessions(function(entries) end), false)
       bridge_responses = {
         {
           err = nil,
@@ -1607,16 +1621,18 @@ describe('init sessions', function()
                 callback(nil, { sessions = {} })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
       local got = nil
-      check_eq(fresh.sessions(function(entries)
-        got = entries
-      end), true)
+      check_eq(
+        fresh.sessions(function(entries)
+          got = entries
+        end),
+        true
+      )
       check_eq(got, {})
     end)
   end)
@@ -1629,14 +1645,15 @@ describe('init sessions', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = '親', status = 'idle' },
-                  { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = '親', status = 'idle' },
+                    { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1660,15 +1677,16 @@ describe('init sessions', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = '根', status = 'idle' },
-                  { id = 's2', title = '中', status = 'idle', origin = 'subagent', parentId = 's1' },
-                  { id = 's3', title = '葉', status = 'busy', origin = 'subagent', parentId = 's2' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = '根', status = 'idle' },
+                    { id = 's2', title = '中', status = 'idle', origin = 'subagent', parentId = 's1' },
+                    { id = 's3', title = '葉', status = 'busy', origin = 'subagent', parentId = 's2' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1692,15 +1710,16 @@ describe('init sessions', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = '親', status = 'idle' },
-                  { id = 's2', title = '子', status = 'busy', parentId = 's1' },
-                  { id = 's3', title = '孫', status = 'idle', origin = 'subagent', parentId = 's1' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = '親', status = 'idle' },
+                    { id = 's2', title = '子', status = 'busy', parentId = 's1' },
+                    { id = 's3', title = '孫', status = 'idle', origin = 'subagent', parentId = 's1' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1724,17 +1743,18 @@ describe('init sessions', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'A', status = 'idle', parentId = 'missing' },
-                  { id = 's2', title = 'B', status = 'busy', origin = 'subagent', parentId = 's3' },
-                  { id = 's3', title = 'C', status = 'idle', origin = 'subagent', parentId = 's2' },
-                  { id = 's4', title = 'D', status = 'busy', origin = 'subagent', parentId = 's4' },
-                  { id = 's5', title = 'E', status = 'busy', origin = 'subagent', parentId = 'missing' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'A', status = 'idle', parentId = 'missing' },
+                    { id = 's2', title = 'B', status = 'busy', origin = 'subagent', parentId = 's3' },
+                    { id = 's3', title = 'C', status = 'idle', origin = 'subagent', parentId = 's2' },
+                    { id = 's4', title = 'D', status = 'busy', origin = 'subagent', parentId = 's4' },
+                    { id = 's5', title = 'E', status = 'busy', origin = 'subagent', parentId = 'missing' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1765,10 +1785,12 @@ describe('init sessions', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = '親', status = 'idle' },
-                  { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = '親', status = 'idle' },
+                    { id = 's2', title = '子', status = 'busy', origin = 'subagent', parentId = 's1' },
+                  },
+                })
               elseif method == 'session.open' then
                 callback(nil, {
                   sessionId = 's1',
@@ -1778,8 +1800,7 @@ describe('init sessions', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -1788,6 +1809,168 @@ describe('init sessions', function()
       check_true(shown ~= nil)
       check_eq(#shown, 1)
       check_eq(shown[1].id, 's1')
+    end)
+  end)
+end)
+
+describe('init new_session', function()
+  local function connect_creating(fresh, create_err)
+    local requests = {}
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            requests[#requests + 1] = { method = method, params = params }
+            if method == 'sessions.create' then
+              if create_err ~= nil then
+                callback(create_err, nil)
+              else
+                callback(nil, { sessionId = 's-new' })
+              end
+            elseif method == 'session.open' then
+              callback(nil, {
+                sessionId = params.sessionId,
+                state = { status = 'idle', hasMore = false },
+                items = {},
+                revision = 0,
+              })
+            end
+          end,
+          close = function() end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    return requests
+  end
+
+  it('引数なしでは{}でsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session()
+      check_eq(requests[1], { method = 'sessions.create', params = {} })
+      check_eq(requests[2], { method = 'session.open', params = { sessionId = 's-new' } })
+    end)
+  end)
+  it('空文字列では{}でsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('')
+      fresh.new_session('  ')
+      local creates = {}
+      for _, request in ipairs(requests) do
+        if request.method == 'sessions.create' then
+          creates[#creates + 1] = request
+        end
+      end
+      check_eq(creates, {
+        { method = 'sessions.create', params = {} },
+        { method = 'sessions.create', params = {} },
+      })
+    end)
+  end)
+  it('相対パスでは絶対パスに直してcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('.')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = vim.fn.getcwd() } })
+    end)
+  end)
+  it('末尾スラッシュは除いてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      fresh.new_session(dir .. '/')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = dir } })
+      vim.fn.delete(dir, 'd')
+    end)
+  end)
+  it('存在しないディレクトリではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local missing = vim.fn.tempname() .. '-missing'
+      local before = #notified
+      fresh.new_session(missing)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリがありません: ' .. missing, 1, true) ~= nil)
+    end)
+  end)
+  it('ファイルのパスではリクエストせずにディレクトリではありませんと出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local file = vim.fn.tempname() .. '-file'
+      vim.fn.writefile({ 'x' }, file)
+      local before = #notified
+      fresh.new_session(file)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('ディレクトリではありません: ' .. file, 1, true) ~= nil)
+      vim.fn.delete(file)
+    end)
+  end)
+  it('ルートのパスではルートのままcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('/')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = '/' } })
+    end)
+  end)
+  it('前後に空白のある実在パスではトリムしてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      fresh.new_session('  ' .. vim.fn.getcwd() .. '  ')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = vim.fn.getcwd() } })
+    end)
+  end)
+  it('末尾スラッシュが複数でも除いてcwd付きでsessions.createを呼ぶ', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      fresh.new_session(dir .. '//')
+      check_eq(requests[1], { method = 'sessions.create', params = { cwd = dir } })
+      vim.fn.delete(dir, 'd')
+    end)
+  end)
+  it('文字列でない引数ではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh)
+      local before = #notified
+      fresh.new_session(123)
+      check_eq(requests, {})
+      check_eq(#notified, before + 1)
+      check_true(notified[#notified]:find('文字列ではありません', 1, true) ~= nil)
+    end)
+  end)
+  it('ホスト応答の失敗では理由を表示する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local requests = connect_creating(fresh, { code = -32002, message = 'boom' })
+      fresh.new_session(vim.fn.getcwd())
+      check_eq(#requests, 1)
+      check_eq(requests[1].method, 'sessions.create')
+      check_eq(notified[#notified], 'dsh-nvim: boom')
+    end)
+  end)
+  it('未接続ではリクエストせずにエラーを出す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.new_session(vim.fn.getcwd())
+      check_eq(#notified, 1)
+      check_true(notified[1]:find('未接続', 1, true) ~= nil)
     end)
   end)
 end)
@@ -1815,10 +1998,8 @@ describe('init module identity', function()
         {
           err = nil,
           handle = {
-            request = function()
-            end,
-            close = function()
-            end,
+            request = function() end,
+            close = function() end,
           },
         },
       }
@@ -1843,8 +2024,7 @@ local function connected_open_handle(sent)
         callback(nil, { accepted = true })
       end
     end,
-    close = function()
-    end,
+    close = function() end,
   }
 end
 
@@ -1885,9 +2065,12 @@ describe('init submit', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
       local results = {}
-      check_eq(fresh.submit('x', function(ok)
-        results[#results + 1] = ok
-      end), false)
+      check_eq(
+        fresh.submit('x', function(ok)
+          results[#results + 1] = ok
+        end),
+        false
+      )
       check_eq(results, { false })
     end)
   end)
@@ -1910,23 +2093,28 @@ describe('init submit', function()
             callback(nil, { accepted = true })
           end
         end,
-        close = function()
-        end,
+        close = function() end,
       }
       local fresh = fresh_init()
       bridge_responses = { { err = nil, handle = handle } }
       fresh.connect('http://x/?token=t')
       fresh.open('s1')
       local results = {}
-      check_eq(fresh.submit('次', function(ok)
-        results[#results + 1] = ok
-      end), true)
+      check_eq(
+        fresh.submit('次', function(ok)
+          results[#results + 1] = ok
+        end),
+        true
+      )
       check_eq(results, {})
       prompt_cb(nil, { accepted = true })
       check_eq(results, { true })
-      check_eq(fresh.submit('次2', function(ok)
-        results[#results + 1] = ok
-      end), true)
+      check_eq(
+        fresh.submit('次2', function(ok)
+          results[#results + 1] = ok
+        end),
+        true
+      )
       prompt_cb({ message = 'boom' })
       check_eq(results, { true, false })
       check_true(notified[#notified]:find('boom', 1, true) ~= nil)
@@ -2019,14 +2207,12 @@ describe('init open_session_title', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
-      fresh.sessions(function()
-      end)
+      fresh.sessions(function() end)
       fresh.open('s1')
       check_eq(fresh.open_session_title(), '仕事')
     end)
@@ -2064,14 +2250,12 @@ describe('init open_session_title', function()
                 callback(nil, { title = params.title })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
-      fresh.sessions(function()
-      end)
+      fresh.sessions(function() end)
       fresh.open('s1')
       fresh.rename('新名前')
       check_eq(fresh.open_session_title(), '新名前')
@@ -2097,8 +2281,7 @@ describe('init open_session_meta', function()
               })
             end
           end,
-          close = function()
-          end,
+          close = function() end,
         },
       },
     }
@@ -2196,14 +2379,12 @@ describe('init open_session_meta', function()
                 callback(nil, { title = params.title })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
-      fresh.sessions(function()
-      end)
+      fresh.sessions(function() end)
       fresh.open('s1')
       local title = winbars()
       check_eq(title, '旧名前')
@@ -2244,9 +2425,7 @@ describe('init pending と neo-tree 読み直し', function()
       }
       local ok, err = pcall(function()
         local fresh = fresh_init()
-        bridge_responses = { { err = nil, handle = { request = function()
-        end, close = function()
-        end } } }
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         bridge_options.on_notification('interaction', {
           request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
@@ -2277,8 +2456,7 @@ describe('init disconnect', function()
           callback(nil, {})
         end
       end,
-      close = function()
-      end,
+      close = function() end,
     }
   end
 
@@ -2355,8 +2533,7 @@ describe('init disconnect', function()
               callback(nil, { sessions = {} })
             end
           end,
-          close = function()
-          end,
+          close = function() end,
         }
       end
       bridge_responses = {
@@ -2383,8 +2560,7 @@ describe('init disconnect', function()
       check_eq(#notified, before)
       stale_ready('遅れた失敗', nil)
       check_eq(#notified, before)
-      fresh.sessions(function()
-      end)
+      fresh.sessions(function() end)
       check_eq(new_requests, { 'sessions.list' })
       check_eq(old_requests, {})
     end)
@@ -2398,10 +2574,8 @@ describe('init disconnect', function()
         {
           err = nil,
           handle = {
-            request = function()
-            end,
-            close = function()
-            end,
+            request = function() end,
+            close = function() end,
           },
         },
       }
@@ -2452,8 +2626,7 @@ describe('init disconnect', function()
                 callback(nil, { sessions = {} })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -2475,8 +2648,7 @@ describe('init disconnect', function()
                 callback(nil, { sessions = { { id = 's2', title = '子', status = 'busy', origin = 'subagent' } } })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
@@ -2489,9 +2661,7 @@ describe('init disconnect', function()
   it('空の検索ワードで知らせる', function()
     with_stubs({}, '', function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       fresh.search('')
       check_true(notified[#notified]:find('検索ワードがありません', 1, true) ~= nil)
@@ -2501,9 +2671,7 @@ describe('init disconnect', function()
   it('検索入力のキャンセルでは知らせない', function()
     with_stubs({}, nil, function()
       local fresh = fresh_init()
-      bridge_responses = { { err = nil, handle = { request = function()
-      end, close = function()
-      end } } }
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
       fresh.connect('http://x/?token=t')
       local before = #notified
       fresh.search('')
@@ -2566,21 +2734,21 @@ describe('init status', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'A', status = 'idle' },
-                  { id = 's2', title = 'B', status = 'busy' },
-                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'A', status = 'idle' },
+                    { id = 's2', title = 'B', status = 'busy' },
+                    { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                  },
+                })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
-      fresh.sessions(function(entries)
-      end)
+      fresh.sessions(function(entries) end)
       check_eq(fresh.status(), 'dsh:idle busy:1')
     end)
   end)
@@ -2593,11 +2761,13 @@ describe('init status', function()
           handle = {
             request = function(method, params, callback)
               if method == 'sessions.list' then
-                callback(nil, { sessions = {
-                  { id = 's1', title = 'A', status = 'idle' },
-                  { id = 's2', title = 'B', status = 'idle' },
-                  { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
-                } })
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'A', status = 'idle' },
+                    { id = 's2', title = 'B', status = 'idle' },
+                    { id = 's3', title = 'C', status = 'busy', origin = 'subagent', parentId = 's2' },
+                  },
+                })
               elseif method == 'session.open' then
                 callback(nil, {
                   sessionId = 's1',
@@ -2607,14 +2777,12 @@ describe('init status', function()
                 })
               end
             end,
-            close = function()
-            end,
+            close = function() end,
           },
         },
       }
       fresh.connect('http://x/?token=t')
-      fresh.sessions(function(entries)
-      end)
+      fresh.sessions(function(entries) end)
       fresh.open('s1')
       check_eq(fresh.status(), 'dsh:idle busy:1')
     end)
@@ -2639,8 +2807,7 @@ describe('init rename cancel', function()
           callback(nil, { accepted = true })
         end
       end,
-      close = function()
-      end,
+      close = function() end,
     }
   end
 

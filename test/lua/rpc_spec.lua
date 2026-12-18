@@ -91,7 +91,7 @@ describe('rpc roundtrip', function()
     check_eq(got_result, { sessions = {} })
   end)
   it('壊れた行を捨てて続ける', function()
-    local handle, _, captured, notifications = start_fake()
+    local _, _, captured, notifications = start_fake()
     captured.callbacks.on_data('oops\n{"kind":"notification","method":"log","params":{}}\n')
     check_eq(#notifications, 1)
     check_eq(notifications[1].method, 'log')
@@ -138,9 +138,11 @@ describe('rpc close', function()
   end)
   it('終了で待機を落とす', function()
     local got_exits = {}
-    local handle, _, captured = start_fake({ on_exit = function(code)
-      got_exits[#got_exits + 1] = code
-    end })
+    local handle, _, captured = start_fake({
+      on_exit = function(code)
+        got_exits[#got_exits + 1] = code
+      end,
+    })
     local got_err = nil
     handle.request('sessions.list', nil, function(call_err)
       got_err = call_err

@@ -3,11 +3,9 @@ package.loaded['dsh_nvim.bridge'] = nil
 
 local fake_responses = {}
 local closed_count = 0
-local started_options = nil
 
 package.loaded['dsh_nvim.rpc'] = {
   start = function(options)
-    started_options = options
     if fake_responses.start_error ~= nil then
       return nil, fake_responses.start_error
     end
@@ -35,7 +33,6 @@ local bridge = require('dsh_nvim.bridge')
 local function reset_fake(responses)
   fake_responses = responses or {}
   closed_count = 0
-  started_options = nil
 end
 
 describe('build_command', function()

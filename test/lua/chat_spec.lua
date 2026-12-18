@@ -4,9 +4,6 @@ local defer_submit
 local pending_submit_cb
 local cancel_calls
 local transcript_buf
-local panel_request
-local defer_respond
-local pending_respond_cb
 local chat_notified
 local chat_notified_levels
 local run_command_lines
@@ -46,7 +43,6 @@ local function fresh_chat()
   package.loaded['dsh_nvim.chat'] = nil
   submitted = {}
   submit_result = true
-  panel_request = nil
   defer_submit = false
   pending_submit_cb = nil
   run_command_lines = {}
@@ -61,8 +57,6 @@ local function fresh_chat()
     { name = 'permission', description = '権限を選ぶ (local picker)', local_command = true },
     { name = 'compact', description = '会話を圧縮する' },
   }
-  defer_respond = false
-  pending_respond_cb = nil
   cancel_calls = 0
   transcript_buf = nil
   chat_notified = {}
@@ -148,10 +142,12 @@ end
 local function empty_unnamed_loaded_count()
   local count = 0
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(bufnr)
+    if
+      vim.api.nvim_buf_is_valid(bufnr)
       and vim.api.nvim_buf_get_name(bufnr) == ''
       and vim.api.nvim_buf_is_loaded(bufnr)
-      and not vim.api.nvim_get_option_value('modified', { buf = bufnr }) then
+      and not vim.api.nvim_get_option_value('modified', { buf = bufnr })
+    then
       local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
       if #lines == 1 and lines[1] == '' then
         count = count + 1
@@ -212,10 +208,8 @@ describe('chat window', function()
   end)
 
   it('エフォートが無ければ省略する', function()
-    local _, _, input = open_with(
-      { provider = 'deepseek', model = 'chat', permission = 'workspace-write' },
-      '仕事のセッション'
-    )
+    local _, _, input =
+      open_with({ provider = 'deepseek', model = 'chat', permission = 'workspace-write' }, '仕事のセッション')
     check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
   end)
 
@@ -225,10 +219,8 @@ describe('chat window', function()
   end)
 
   it('権限が欠ければ -- にする', function()
-    local _, _, input = open_with(
-      { provider = 'deepseek', model = 'chat', effort = 'high' },
-      '仕事のセッション'
-    )
+    local _, _, input =
+      open_with({ provider = 'deepseek', model = 'chat', effort = 'high' }, '仕事のセッション')
     check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/--')
   end)
 
@@ -238,10 +230,8 @@ describe('chat window', function()
   end)
 
   it('空文字は -- に落とす', function()
-    local _, _, input = open_with(
-      { provider = '', model = '', effort = '', permission = '' },
-      '仕事のセッション'
-    )
+    local _, _, input =
+      open_with({ provider = '', model = '', effort = '', permission = '' }, '仕事のセッション')
     check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
   end)
 
@@ -286,10 +276,7 @@ describe('chat window', function()
   end)
 
   it('見出しの % をエスケープする', function()
-    local _, hist, input = open_with(
-      { provider = 'p%', model = 'm', effort = 'h%', permission = '100%' },
-      '100%'
-    )
+    local _, hist, input = open_with({ provider = 'p%', model = 'm', effort = 'h%', permission = '100%' }, '100%')
     check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '100%%')
     check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'p%%/m:h%%/100%%')
   end)
@@ -497,7 +484,7 @@ describe('chat window', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     chat.open()
-    local hist, input = chat_wins()
+    local hist = chat_wins()
     vim.api.nvim_win_close(hist, true)
     check_true(not chat.is_open())
     chat.open()
@@ -809,7 +796,9 @@ describe('chat pending panel', function()
 
   it('質問を表示してjで移動しEnterで単一選択を送る', function()
     panel_request = {
-      kind = 'question', id = 'q1', sessionId = 's1',
+      kind = 'question',
+      id = 'q1',
+      sessionId = 's1',
       questions = { { id = 'qq', question = 'どれ?', options = { { label = 'A' }, { label = 'B' } } } },
     }
     responded = {}
@@ -830,14 +819,21 @@ describe('chat pending panel', function()
     check_true(press('n', 'j'))
     check_eq(vim.api.nvim_win_get_cursor(panel_wins())[1], 3)
     check_true(press('n', '<CR>'))
-    check_eq(responded, { { id = 'q1', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'B' } } } } })
+    check_eq(
+      responded,
+      { { id = 'q1', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'B' } } } } }
+    )
     check_eq(panel_wins(), nil)
   end)
 
   it('複数選択はトグルして完了で送る', function()
     panel_request = {
-      kind = 'question', id = 'q2', sessionId = 's1',
-      questions = { { id = 'qq', question = 'いくつ?', multiSelect = true, options = { { label = 'A' }, { label = 'B' } } } },
+      kind = 'question',
+      id = 'q2',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq', question = 'いくつ?', multiSelect = true, options = { { label = 'A' }, { label = 'B' } } },
+      },
     }
     responded = {}
     respond_ok = true
@@ -854,13 +850,18 @@ describe('chat pending panel', function()
     check_true(press('n', '<CR>'))
     check_true(press('n', 'j'))
     check_true(press('n', '<CR>'))
-    check_eq(responded, { { id = 'q2', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'A', 'B' } } } } })
+    check_eq(
+      responded,
+      { { id = 'q2', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'A', 'B' } } } } }
+    )
     check_eq(panel_wins(), nil)
   end)
 
   it('自由入力を選ぶと入力欄へ移って:wでcustomを送る', function()
     panel_request = {
-      kind = 'question', id = 'q3', sessionId = 's1',
+      kind = 'question',
+      id = 'q3',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '自由?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -877,14 +878,19 @@ describe('chat pending panel', function()
     check_true(vim.api.nvim_buf_get_name(input_buf):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
     vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { 'ほか' })
     vim.cmd('write')
-    check_eq(responded, { { id = 'q3', outcome = 'answered', answers = { { questionId = 'qq', selected = {}, custom = 'ほか' } } } })
+    check_eq(
+      responded,
+      { { id = 'q3', outcome = 'answered', answers = { { questionId = 'qq', selected = {}, custom = 'ほか' } } } }
+    )
     check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '' })
     check_eq(panel_wins(), nil)
   end)
 
   it('Escで保留に戻し未送信のままにする', function()
     panel_request = {
-      kind = 'question', id = 'q4', sessionId = 's1',
+      kind = 'question',
+      id = 'q4',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '後で?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -902,7 +908,9 @@ describe('chat pending panel', function()
 
   it('パネル表示中はダブルEscでも生成を止めずパネルも残す', function()
     panel_request = {
-      kind = 'question', id = 'qesc', sessionId = 's1',
+      kind = 'question',
+      id = 'qesc',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '止めない?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -924,7 +932,9 @@ describe('chat pending panel', function()
 
   it('パネル表示中のEscは時刻を残さず閉じた直後の単独Escで止めない', function()
     panel_request = {
-      kind = 'question', id = 'qescreset', sessionId = 's1',
+      kind = 'question',
+      id = 'qescreset',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '数えない?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -955,7 +965,9 @@ describe('chat pending panel', function()
     check_eq(chat._escape_cancel(1000), false)
     check_eq(cancel_calls, 0)
     panel_request = {
-      kind = 'question', id = 'qescbefore', sessionId = 's1',
+      kind = 'question',
+      id = 'qescbefore',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '挟む?', options = { { label = 'A' } } } },
     }
     chat.on_pending()
@@ -971,7 +983,9 @@ describe('chat pending panel', function()
 
   it('セッションを切り替えると保留に戻り戻ると再表示する', function()
     panel_request = {
-      kind = 'question', id = 'q5', sessionId = 's1',
+      kind = 'question',
+      id = 'q5',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '戻る?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -995,7 +1009,9 @@ describe('chat pending panel', function()
 
   it('表示中のリクエストが閉じたらパネルを閉じる', function()
     panel_request = {
-      kind = 'question', id = 'q6', sessionId = 's1',
+      kind = 'question',
+      id = 'q6',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '消える?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1039,7 +1055,9 @@ describe('chat pending panel', function()
 
   it('複数質問の途中項目を自由入力しても送らず次の質問へ進む', function()
     panel_request = {
-      kind = 'question', id = 'qm', sessionId = 's1',
+      kind = 'question',
+      id = 'qm',
+      sessionId = 's1',
       questions = {
         { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
         { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
@@ -1066,12 +1084,23 @@ describe('chat pending panel', function()
     check_eq(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), { '' })
     check_true(press('n', 'j'))
     check_true(press('n', '<CR>'))
-    check_eq(responded, { { id = 'qm', outcome = 'answered', answers = { { questionId = 'qq1', selected = {}, custom = '自由1' }, { questionId = 'qq2', selected = { 'B' } } } } })
+    check_eq(responded, {
+      {
+        id = 'qm',
+        outcome = 'answered',
+        answers = {
+          { questionId = 'qq1', selected = {}, custom = '自由1' },
+          { questionId = 'qq2', selected = { 'B' } },
+        },
+      },
+    })
   end)
 
   it('送信成功でも次の質問のパネル窓が残る', function()
     panel_request = {
-      kind = 'question', id = 'qm2', sessionId = 's1',
+      kind = 'question',
+      id = 'qm2',
+      sessionId = 's1',
       questions = {
         { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
         { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
@@ -1093,7 +1122,9 @@ describe('chat pending panel', function()
 
   it('送信失敗後のリトライで回答が重複しない', function()
     panel_request = {
-      kind = 'question', id = 'qf', sessionId = 's1',
+      kind = 'question',
+      id = 'qf',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '失敗?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1115,7 +1146,9 @@ describe('chat pending panel', function()
 
   it('自由入力を選んでいなければ:wは通常promptとして送る', function()
     panel_request = {
-      kind = 'question', id = 'qp', sessionId = 's1',
+      kind = 'question',
+      id = 'qp',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '答え?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1162,7 +1195,9 @@ describe('chat pending panel', function()
 
   it('パネル窓を手で閉じると保留に戻り:wが横取りされない', function()
     panel_request = {
-      kind = 'question', id = 'qc', sessionId = 's1',
+      kind = 'question',
+      id = 'qc',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '閉じる?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1194,7 +1229,9 @@ describe('chat pending panel', function()
 
   it('チャットタブが裏にある時の通知でタブもフォーカスも移らない', function()
     panel_request = {
-      kind = 'question', id = 'qb', sessionId = 's1',
+      kind = 'question',
+      id = 'qb',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '裏側?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1219,7 +1256,9 @@ describe('chat pending panel', function()
 
   it('Escで後回しにした同じ質問は保留通知で再表示しない', function()
     panel_request = {
-      kind = 'question', id = 'qe', sessionId = 's1',
+      kind = 'question',
+      id = 'qe',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '保留?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1239,7 +1278,9 @@ describe('chat pending panel', function()
 
   it('自由入力は成功するまで入力欄に残る', function()
     panel_request = {
-      kind = 'question', id = 'qkeep', sessionId = 's1',
+      kind = 'question',
+      id = 'qkeep',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '残す?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1262,7 +1303,9 @@ describe('chat pending panel', function()
 
   it('同じバッファを再度表示しても進行中のパネルを捨てない', function()
     panel_request = {
-      kind = 'question', id = 'qsame', sessionId = 's1',
+      kind = 'question',
+      id = 'qsame',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '残る?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1281,7 +1324,9 @@ describe('chat pending panel', function()
 
   it('送信中は選択確定を二重に送らない', function()
     panel_request = {
-      kind = 'question', id = 'qg', sessionId = 's1',
+      kind = 'question',
+      id = 'qg',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '一度だけ?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1308,7 +1353,9 @@ describe('chat pending panel', function()
 
   it('送信中にパネルを手で閉じても成功コールバックが窓を作り直さない', function()
     panel_request = {
-      kind = 'question', id = 'qfc', sessionId = 's1',
+      kind = 'question',
+      id = 'qfc',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '閉じる?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1368,7 +1415,9 @@ describe('chat pending panel', function()
 
   it('他のセッションの質問ではパネルを出さない', function()
     panel_request = {
-      kind = 'question', id = 'q9', sessionId = 's2',
+      kind = 'question',
+      id = 'q9',
+      sessionId = 's2',
       questions = { { id = 'qq', question = '他?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1383,7 +1432,9 @@ describe('chat pending panel', function()
 
   it('Escで後回しにした質問をチャットタブへ戻ると再表示する', function()
     panel_request = {
-      kind = 'question', id = 'qret1', sessionId = 's1',
+      kind = 'question',
+      id = 'qret1',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '戻す?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1408,7 +1459,9 @@ describe('chat pending panel', function()
 
   it('手で閉じたパネルをチャットタブへ戻ると再表示する', function()
     panel_request = {
-      kind = 'question', id = 'qret2', sessionId = 's1',
+      kind = 'question',
+      id = 'qret2',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '戻す2?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1432,7 +1485,9 @@ describe('chat pending panel', function()
 
   it('セッション切替でも途中回答と自由入力下書きを保持する', function()
     panel_request = {
-      kind = 'question', id = 'qkeepstate', sessionId = 's1',
+      kind = 'question',
+      id = 'qkeepstate',
+      sessionId = 's1',
       questions = {
         { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
         { id = 'qq2', question = '二つ目?', multiSelect = true, options = { { label = 'B' }, { label = 'C' } } },
@@ -1489,7 +1544,9 @@ describe('chat pending panel', function()
 
   it('飛行中の後回し後に成功しても入力欄の下書きを消さない', function()
     panel_request = {
-      kind = 'question', id = 'qflight', sessionId = 's1',
+      kind = 'question',
+      id = 'qflight',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '飛行?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1517,7 +1574,9 @@ describe('chat pending panel', function()
 
   it('前リクエストの失敗表示を別リクエストへ残さない', function()
     panel_request = {
-      kind = 'question', id = 'qerr1', sessionId = 's1',
+      kind = 'question',
+      id = 'qerr1',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '一つ目?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1531,7 +1590,9 @@ describe('chat pending panel', function()
     check_true(press('n', '<CR>'))
     check_true(panel_lines()[#panel_lines()]:find('応答を送れませんでした', 1, true) ~= nil)
     panel_request = {
-      kind = 'question', id = 'qerr2', sessionId = 's1',
+      kind = 'question',
+      id = 'qerr2',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '二つ目?', options = { { label = 'B' } } } },
     }
     chat.on_pending()
@@ -1545,7 +1606,9 @@ describe('chat pending panel', function()
 
   it('送信中にEnterとwを押しても通知して弾く', function()
     panel_request = {
-      kind = 'question', id = 'qbusy', sessionId = 's1',
+      kind = 'question',
+      id = 'qbusy',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '忙しい?', options = { { label = 'A' } } } },
     }
     responded = {}
@@ -1597,7 +1660,9 @@ describe('chat pending panel', function()
 
   it('送信中の再送通知はエラーではなく警告にする', function()
     panel_request = {
-      kind = 'question', id = 'qbusy2', sessionId = 's1',
+      kind = 'question',
+      id = 'qbusy2',
+      sessionId = 's1',
       questions = { { id = 'qq', question = '忙しい?', options = { { label = 'A' } } } },
     }
     responded = {}

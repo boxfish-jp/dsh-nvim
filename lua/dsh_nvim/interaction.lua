@@ -9,7 +9,8 @@ function interaction.is_approval(request)
 end
 
 function interaction.is_question(request)
-  if type(request) ~= 'table'
+  if
+    type(request) ~= 'table'
     or request.kind ~= 'question'
     or type(request.id) ~= 'string'
     or type(request.sessionId) ~= 'string'
@@ -19,7 +20,8 @@ function interaction.is_question(request)
     return false
   end
   for _, question in ipairs(request.questions) do
-    if type(question) ~= 'table'
+    if
+      type(question) ~= 'table'
       or type(question.id) ~= 'string'
       or type(question.question) ~= 'string'
       or type(question.options) ~= 'table'

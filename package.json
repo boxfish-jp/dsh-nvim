@@ -8,7 +8,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "npm run typecheck && node --test test/*/*_test.ts",
+    "test": "npm run typecheck && vitest run",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
     "doctor": "node src/doctor.ts"
   },
   "dshVersion": "0.3.0-rc.1",
@@ -18,6 +20,7 @@
     "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-settings-controller": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-rc.1",
     "@deepseek-ai/dsh-brand": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-file-upload": "0.3.0-rc.1",
@@ -35,10 +38,12 @@
     "zustand": "4.5.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.8",
     "@deepseek-ai/dsh-session-log-export": "0.3.0-rc.1",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "@deepseek-ai/cordis-plugin-group": "1.2.0",

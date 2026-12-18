@@ -140,8 +140,10 @@ function ui.apply_folds(winid)
   if type(winid) ~= 'number' or not vim.api.nvim_win_is_valid(winid) then
     return
   end
-  if vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR
-    and vim.api.nvim_get_option_value('foldtext', { win = winid }) == FOLDTEXT then
+  if
+    vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR
+    and vim.api.nvim_get_option_value('foldtext', { win = winid }) == FOLDTEXT
+  then
     return
   end
   vim.api.nvim_set_option_value('foldmethod', 'expr', { win = winid })
@@ -192,7 +194,7 @@ local KEY_LINES = {
   ':DshConnect [url] — 接続する（省略時は token_url）',
   ':DshList — セッションを選んで開く',
   ':DshRefresh — 一覧を更新して選び直す',
-  ':DshNew — 新規セッションを作って開く',
+  ':DshNew [path] — 新規セッションを作って開く',
   ':DshSearch [q] — セッションを検索して開く',
   ':DshOpen [id] — 指定セッションを開く',
   ':DshRelease — 開いているセッションを閉じる',
@@ -214,6 +216,7 @@ local KEY_LINES = {
   'パネル j/k — 選択を移動する',
   'パネル <CR> — 決定する',
   'パネル <Esc> — 後回しにする',
+  'neo-tree a — 選んだ作業場所で空のセッションを作って開く',
   '※ <leader>e / <leader>c 等は nix run .#full の設定です',
 }
 

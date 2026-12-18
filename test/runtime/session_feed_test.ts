@@ -1,8 +1,8 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionItemsParams, SessionStateView } from '../../src/wire/protocol.ts';
-import { create_session_feed, window_status } from '../../src/runtime/session_feed.ts';
+import { describe, it } from 'vitest'
+import assert from 'node:assert/strict'
+import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionItemsParams, SessionStateView } from '../../src/wire/protocol.ts'
+import { create_session_feed, window_status } from '../../src/runtime/session_feed.ts'
 import {
   assistant_event,
   durable,
@@ -13,205 +13,199 @@ import {
   turn_end,
   turn_start,
   user_event,
-} from '../support/events.ts';
+} from '../support/events.ts'
 
 const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1, has_more = false) => {
-  let entries_value = entries;
-  let revision_value = revision;
-  let has_more_value = has_more;
-  const listeners = new Set<() => void>();
+  let entries_value = entries
+  let revision_value = revision
+  let has_more_value = has_more
+  const listeners = new Set<() => void>()
   return {
     source: {
       getSnapshot: () => ({ entries: entries_value, hasMore: has_more_value, revision: revision_value }),
       subscribe: (listener: () => void) => {
-        listeners.add(listener);
+        listeners.add(listener)
         return () => {
-          listeners.delete(listener);
-        };
+          listeners.delete(listener)
+        }
       },
     },
     publish: (next: readonly SessionEventLikeEntry[], next_revision: number, next_has_more = has_more_value) => {
-      entries_value = next;
-      revision_value = next_revision;
-      has_more_value = next_has_more;
-      for (const listener of [...listeners]) listener();
+      entries_value = next
+      revision_value = next_revision
+      has_more_value = next_has_more
+      for (const listener of [...listeners]) listener()
     },
     count: () => listeners.size,
-  };
-};
+  }
+}
 
 const sinks_with = () => {
-  const items: SessionItemsParams[] = [];
-  const states: SessionStateView[] = [];
+  const items: SessionItemsParams[] = []
+  const states: SessionStateView[] = []
   return {
     items,
     states,
     sinks: {
       items: (params: SessionItemsParams) => {
-        items.push(params);
+        items.push(params)
       },
       state: (state: SessionStateView) => {
-        states.push(state);
+        states.push(state)
       },
     },
-  };
-};
+  }
+}
 
 describe('create_session_feedの初期読み', () => {
   it('初回窓を投影する', () => {
-    const entries = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
-    const { source } = source_with(entries, 7);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', source, seen.sinks);
-    const read = feed.read();
-    assert.equal(read.revision, 7);
-    assert.deepEqual(read.items, [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }]);
-    assert.deepEqual(seen.items, []);
-    feed.dispose();
-  });
-});
+    const entries = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const { source } = source_with(entries, 7)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', source, seen.sinks)
+    const read = feed.read()
+    assert.equal(read.revision, 7)
+    assert.deepEqual(read.items, [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }])
+    assert.deepEqual(seen.items, [])
+    feed.dispose()
+  })
+})
 
 describe('create_session_feedの追従', () => {
   it('末尾追加をappendで送る', () => {
-    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
-    assert.equal(seen.items.length, 1);
-    const first = seen.items[0];
-    assert.ok(first !== undefined);
-    assert.equal(first.sessionId, 's1');
-    assert.equal(first.revision, 2);
-    assert.equal(first.change.kind, 'append');
-    assert.equal(first.change.kind === 'append' && first.change.items.length, 1);
-    feed.dispose();
-  });
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2)
+    assert.equal(seen.items.length, 1)
+    const first = seen.items[0]
+    assert.ok(first !== undefined)
+    assert.equal(first.sessionId, 's1')
+    assert.equal(first.revision, 2)
+    assert.equal(first.change.kind, 'append')
+    assert.equal(first.change.kind === 'append' && first.change.items.length, 1)
+    feed.dispose()
+  })
 
   it('行の無い先頭追加は空のappendで送る', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([durable(turn_start(1, 0)), ...base], 2);
-    assert.equal(seen.items.length, 1);
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] });
-    feed.dispose();
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([durable(turn_start(1, 0)), ...base], 2)
+    assert.equal(seen.items.length, 1)
+    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    feed.dispose()
+  })
 
   it('行の増える先頭追加をreplaceで送る', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([durable(user_event(1, 'old')), ...base], 2);
-    assert.equal(seen.items.length, 1);
-    assert.equal(seen.items[0]?.change.kind, 'replace');
-    feed.dispose();
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([durable(user_event(1, 'old')), ...base], 2)
+    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items[0]?.change.kind, 'replace')
+    feed.dispose()
+  })
 
   it('確定でlive行を落とす', () => {
-    const base = [
-      durable(turn_start(1, 0)),
-      live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' }),
-    ];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish(
-      [durable(turn_start(1, 0)), durable(assistant_event(3, [text_block('half done')]))],
-      2,
-    );
-    assert.equal(seen.items.length, 1);
-    assert.equal(seen.items[0]?.change.kind, 'replace');
-    feed.dispose();
-  });
+    const base = [durable(turn_start(1, 0)), live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' })]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([durable(turn_start(1, 0)), durable(assistant_event(3, [text_block('half done')]))], 2)
+    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items[0]?.change.kind, 'replace')
+    feed.dispose()
+  })
 
   it('変化が無くても版を送る', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([...base], 2);
-    assert.equal(seen.items.length, 1);
-    assert.equal(seen.items[0]?.revision, 2);
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] });
-    feed.dispose();
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base], 2)
+    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items[0]?.revision, 2)
+    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    feed.dispose()
+  })
 
   it('破棄後は送らない', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    assert.equal(feeder.count(), 1);
-    feed.dispose();
-    assert.equal(feeder.count(), 0);
-    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
-    assert.deepEqual(seen.items, []);
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    assert.equal(feeder.count(), 1)
+    feed.dispose()
+    assert.equal(feeder.count(), 0)
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2)
+    assert.deepEqual(seen.items, [])
+  })
 
   it('tool結果の確定をreplaceで送る', () => {
-    const base = [durable(tool_call_event(4, 'c1', 'bash', '{}'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([...base, durable(tool_result_event(5, 'c1', 'out'))], 2);
-    assert.equal(seen.items.length, 1);
-    assert.equal(seen.items[0]?.change.kind, 'replace');
-    const items = seen.items[0]?.change.kind === 'replace' ? seen.items[0]?.change.items : [];
-    assert.equal(items?.length, 1);
-    assert.equal(items?.[0]?.kind, 'tool');
-    feed.dispose();
-  });
-});
+    const base = [durable(tool_call_event(4, 'c1', 'bash', '{}'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, durable(tool_result_event(5, 'c1', 'out'))], 2)
+    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items[0]?.change.kind, 'replace')
+    const items = seen.items[0]?.change.kind === 'replace' ? seen.items[0]?.change.items : []
+    assert.equal(items?.length, 1)
+    assert.equal(items?.[0]?.kind, 'tool')
+    feed.dispose()
+  })
+})
 
 describe('create_session_feedの遅延読み', () => {
   it('構築時には窓を読まない', () => {
-    let calls = 0;
+    let calls = 0
     const source = {
       getSnapshot: () => {
-        calls += 1;
-        return { entries: [], hasMore: false, revision: 1 };
+        calls += 1
+        return { entries: [], hasMore: false, revision: 1 }
       },
       subscribe: (_listener: () => void) => () => {},
-    };
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', source, seen.sinks);
-    assert.equal(calls, 0);
-    const read = feed.read();
-    assert.equal(calls, 1);
-    assert.deepEqual(read.items, []);
-    feed.dispose();
-  });
+    }
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', source, seen.sinks)
+    assert.equal(calls, 0)
+    const read = feed.read()
+    assert.equal(calls, 1)
+    assert.deepEqual(read.items, [])
+    feed.dispose()
+  })
 
   it('初回通知の前は全体を追加で送る', () => {
-    const feeder = source_with([], 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feeder.publish([durable(user_event(2, 'hi'))], 2);
-    assert.equal(seen.items.length, 1);
+    const feeder = source_with([], 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feeder.publish([durable(user_event(2, 'hi'))], 2)
+    assert.equal(seen.items.length, 1)
     assert.deepEqual(seen.items[0]?.change, {
       kind: 'append',
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
-    });
-    feed.dispose();
-  });
-});
+    })
+    feed.dispose()
+  })
+})
 
 describe('window_statusの判定', () => {
   it('空の窓は待機にする', () => {
-    assert.equal(window_status([]), 'idle');
-  });
+    assert.equal(window_status([]), 'idle')
+  })
 
   it('閉じていないturnがあると作業中にする', () => {
-    assert.equal(window_status([durable(turn_start(1, 0))]), 'busy');
+    assert.equal(window_status([durable(turn_start(1, 0))]), 'busy')
     assert.equal(
       window_status([
         durable(turn_start(1, 0)),
@@ -220,8 +214,8 @@ describe('window_statusの判定', () => {
         durable(turn_start(4, 1)),
       ]),
       'busy',
-    );
-  });
+    )
+  })
 
   it('閉じたturnだけなら待機にする', () => {
     assert.equal(
@@ -231,8 +225,8 @@ describe('window_statusの判定', () => {
         durable(turn_end(3, 0, { kind: 'completed' })),
       ]),
       'idle',
-    );
-  });
+    )
+  })
 
   it('失敗で閉じたturnがあると異常にする', () => {
     assert.equal(
@@ -241,8 +235,8 @@ describe('window_statusの判定', () => {
         durable(turn_end(2, 0, { kind: 'error', error: { message: 'nope', code: 'E' } })),
       ]),
       'error',
-    );
-  });
+    )
+  })
 
   it('失敗の後は完了しても異常のままにする', () => {
     assert.equal(
@@ -253,8 +247,8 @@ describe('window_statusの判定', () => {
         durable(turn_end(4, 1, { kind: 'completed' })),
       ]),
       'error',
-    );
-  });
+    )
+  })
 
   it('失敗の後の新しいturnは作業中にする', () => {
     assert.equal(
@@ -264,18 +258,12 @@ describe('window_statusの判定', () => {
         durable(turn_start(3, 1)),
       ]),
       'busy',
-    );
-  });
+    )
+  })
 
   it('中断や上限の終了は待機にする', () => {
-    assert.equal(
-      window_status([
-        durable(turn_start(1, 0)),
-        durable(turn_end(2, 0, { kind: 'blocked' })),
-      ]),
-      'idle',
-    );
-  });
+    assert.equal(window_status([durable(turn_start(1, 0)), durable(turn_end(2, 0, { kind: 'blocked' }))]), 'idle')
+  })
 
   it('中止の終了は待機にする', () => {
     assert.equal(
@@ -284,103 +272,97 @@ describe('window_statusの判定', () => {
         durable(turn_end(2, 0, { kind: 'aborted', reason: { kind: 'user' } })),
       ]),
       'idle',
-    );
-  });
+    )
+  })
 
   it('知らないturnの終了は無視する', () => {
-    assert.equal(window_status([durable(turn_end(2, 9, { kind: 'completed' }))]), 'idle');
-  });
+    assert.equal(window_status([durable(turn_end(2, 9, { kind: 'completed' }))]), 'idle')
+  })
 
   it('live塊があると作業中にする', () => {
-    assert.equal(
-      window_status([live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' })]),
-      'busy',
-    );
-  });
-});
+    assert.equal(window_status([live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' })]), 'busy')
+  })
+})
 
 describe('create_session_feedの状態通知', () => {
   it('初回読みでは送らない', () => {
-    const feeder = source_with([durable(turn_start(1, 0))], 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    const read = feed.read();
-    assert.equal(read.state.status, 'busy');
-    assert.deepEqual(seen.states, []);
-    feed.dispose();
-  });
+    const feeder = source_with([durable(turn_start(1, 0))], 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    const read = feed.read()
+    assert.equal(read.state.status, 'busy')
+    assert.deepEqual(seen.states, [])
+    feed.dispose()
+  })
 
   it('状態が変わると送る', () => {
-    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([...base, durable(turn_end(3, 0, { kind: 'completed' }))], 2);
-    assert.equal(seen.states.length, 1);
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, durable(turn_end(3, 0, { kind: 'completed' }))], 2)
+    assert.equal(seen.states.length, 1)
     assert.deepEqual(seen.states[0], {
       sessionId: 's1',
       status: 'idle',
       hasMore: false,
       revision: 2,
-    });
-    feed.dispose();
-  });
+    })
+    feed.dispose()
+  })
 
   it('失敗で閉じると異常を送る', () => {
-    const base = [durable(turn_start(1, 0))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    assert.equal(seen.states.length, 0);
-    feeder.publish(
-      [...base, durable(turn_end(2, 0, { kind: 'error', error: { message: 'nope', code: 'E' } }))],
-      2,
-    );
-    assert.equal(seen.states.length, 1);
-    assert.equal(seen.states[0]?.status, 'error');
-    feed.dispose();
-  });
+    const base = [durable(turn_start(1, 0))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    assert.equal(seen.states.length, 0)
+    feeder.publish([...base, durable(turn_end(2, 0, { kind: 'error', error: { message: 'nope', code: 'E' } }))], 2)
+    assert.equal(seen.states.length, 1)
+    assert.equal(seen.states[0]?.status, 'error')
+    feed.dispose()
+  })
 
   it('版のみの更新では送らない', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feeder.publish([...base], 2);
-    assert.equal(seen.items.length, 1);
-    assert.deepEqual(seen.states, []);
-    feed.dispose();
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base], 2)
+    assert.equal(seen.items.length, 1)
+    assert.deepEqual(seen.states, [])
+    feed.dispose()
+  })
 
   it('hasMoreのみの変化で送る', () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    assert.deepEqual(seen.states, []);
-    feeder.publish([...base], 2, true);
-    assert.equal(seen.states.length, 1);
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    assert.deepEqual(seen.states, [])
+    feeder.publish([...base], 2, true)
+    assert.equal(seen.states.length, 1)
     assert.deepEqual(seen.states[0], {
       sessionId: 's1',
       status: 'idle',
       hasMore: true,
       revision: 2,
-    });
-    feed.dispose();
-  });
+    })
+    feed.dispose()
+  })
 
   it('破棄後は送らない', () => {
-    const base = [durable(turn_start(1, 0))];
-    const feeder = source_with(base, 1);
-    const seen = sinks_with();
-    const feed = create_session_feed('s1', feeder.source, seen.sinks);
-    feed.read();
-    feed.dispose();
-    feeder.publish([...base, durable(turn_end(2, 0, { kind: 'completed' }))], 2);
-    assert.deepEqual(seen.states, []);
-  });
-});
+    const base = [durable(turn_start(1, 0))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feed.dispose()
+    feeder.publish([...base, durable(turn_end(2, 0, { kind: 'completed' }))], 2)
+    assert.deepEqual(seen.states, [])
+  })
+})

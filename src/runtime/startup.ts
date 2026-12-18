@@ -1,12 +1,14 @@
-import { Context } from '@deepseek-ai/cordis';
-import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts';
-import { attach_interaction_broker, type ApprovalListener, type QuestionListener } from '../interactions/broker.ts';
-import { create_interaction_handlers } from '../interactions/handlers.ts';
-import { encode_line } from '../wire/framing.ts';
-import { make_notification } from '../wire/protocol.ts';
-import { log_failure, start, type BridgeVersions, type LineWriter, type StdinLike } from '../main.ts';
-import { resolve } from 'node:path';
-import manifest from '../../package.json' with { type: 'json' };
+import { Context } from '@deepseek-ai/cordis'
+import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts'
+import { attach_interaction_broker, type ApprovalListener, type QuestionListener } from '../interactions/broker.ts'
+import { create_interaction_handlers } from '../interactions/handlers.ts'
+import { encode_line } from '../wire/framing.ts'
+import { make_notification } from '../wire/protocol.ts'
+import { log_failure, start, type BridgeVersions, type LineWriter, type StdinLike } from '../main.ts'
+import { resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import manifest from '../../package.json' with { type: 'json' }
+import type { IWorkspaces, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import {
   boot_runtime,
   cookie_fetch,
@@ -14,80 +16,110 @@ import {
   type BootOptions,
   type DshRuntime,
   type RuntimeFetch,
-} from './dsh_client.ts';
-import { create_session_handlers, type SessionCatalog, type SessionHandlerSet } from './session_handlers.ts';
-import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types';
-import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types';
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
-import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client';
+} from './dsh_client.ts'
+import {
+  create_session_handlers,
+  type SessionCatalog,
+  type SessionHandlerSet,
+  type WorkspaceIdResolver,
+} from './session_handlers.ts'
+import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types'
+import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client'
 
 export type StartupArgs =
   | { readonly ok: true; readonly endpoint: TokenEndpoint }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string }
 
 export const resolve_startup = (argv: readonly string[]): StartupArgs => {
-  if (argv.length !== 3) return { ok: false, message: 'usage: dsh-nvim <token-url>' };
-  const raw = argv[2];
-  if (raw === undefined || raw === '') return { ok: false, message: 'usage: dsh-nvim <token-url>' };
+  if (argv.length !== 3) return { ok: false, message: 'usage: dsh-nvim <token-url>' }
+  const raw = argv[2]
+  if (raw === undefined || raw === '') return { ok: false, message: 'usage: dsh-nvim <token-url>' }
   try {
-    return { ok: true, endpoint: parse_token_url(raw) };
+    return { ok: true, endpoint: parse_token_url(raw) }
   } catch {
-    return { ok: false, message: 'usage: dsh-nvim <token-url>' };
+    return { ok: false, message: 'usage: dsh-nvim <token-url>' }
   }
-};
+}
 
 export type BridgeHooks = {
-  readonly exchange: (fetch_impl: RuntimeFetch, endpoint: TokenEndpoint) => Promise<string>;
-  readonly boot: (options: BootOptions) => Promise<BridgeRuntime>;
-};
+  readonly exchange: (fetch_impl: RuntimeFetch, endpoint: TokenEndpoint) => Promise<string>
+  readonly boot: (options: BootOptions) => Promise<BridgeRuntime>
+}
 
 export type BridgeRemote = {
   readonly $on: {
-    (event: 'approval/request', listener: ApprovalListener): () => void;
-    (event: 'user-questions/request', listener: QuestionListener): () => void;
-  };
-};
+    (event: 'approval/request', listener: ApprovalListener): () => void
+    (event: 'user-questions/request', listener: QuestionListener): () => void
+  }
+}
 
 export type BridgeRuntime = {
-  readonly sessions: SessionCatalog;
-  readonly remote: BridgeRemote;
-  readonly close: () => Promise<void>;
-  readonly ready: () => Promise<void>;
-};
+  readonly sessions: SessionCatalog
+  readonly workspaces?: IWorkspaces
+  readonly remote: BridgeRemote
+  readonly close: () => Promise<void>
+  readonly ready: () => Promise<void>
+}
 
 const remote_member = (owner: unknown, name: string): unknown => {
-  if (typeof owner !== 'object' || owner === null) throw new Error(`runtime remote is missing ${name}`);
-  return Reflect.get(owner, name);
-};
+  if (typeof owner !== 'object' || owner === null) throw new Error(`runtime remote is missing ${name}`)
+  return Reflect.get(owner, name)
+}
 
 const call_remote = async (namespace: unknown, method: string, args: readonly unknown[]): Promise<unknown> => {
-  const fn = typeof namespace === 'object' && namespace !== null ? Reflect.get(namespace, method) : undefined;
-  if (typeof fn !== 'function') throw new Error(`runtime remote is missing ${method}`);
-  return Reflect.apply(fn, namespace, args);
-};
+  const fn = typeof namespace === 'object' && namespace !== null ? Reflect.get(namespace, method) : undefined
+  if (typeof fn !== 'function') throw new Error(`runtime remote is missing ${method}`)
+  return Reflect.apply(fn, namespace, args)
+}
 
 const unwrap_remote = <T>(value: unknown): T => {
-  if (typeof value !== 'object' || value === null) throw new Error('remote call returned no result');
+  if (typeof value !== 'object' || value === null) throw new Error('remote call returned no result')
   if (Reflect.get(value, 'ok') !== true) {
-    const error = Reflect.get(value, 'error');
-    const message = typeof error === 'object' && error !== null && typeof Reflect.get(error, 'message') === 'string'
-      ? String(Reflect.get(error, 'message'))
-      : 'remote call failed';
-    throw new Error(message);
+    const error = Reflect.get(value, 'error')
+    const message =
+      typeof error === 'object' && error !== null && typeof Reflect.get(error, 'message') === 'string'
+        ? String(Reflect.get(error, 'message'))
+        : 'remote call failed'
+    throw new Error(message)
   }
-  return Reflect.get(value, 'value') as T;
-};
+  return Reflect.get(value, 'value') as T
+}
+
+export type WorkspaceListSnapshot = Pick<WorkspaceSnapshot, 'items' | 'phase' | 'error'>
+
+export const workspace_id_at_canonical_path = (
+  view: WorkspaceListSnapshot,
+  canonical_cwd: string,
+): WorkspaceId | undefined =>
+  view.phase === 'ready' && view.error === null
+    ? view.items.find((item) => item.path === canonical_cwd)?.workspaceId
+    : undefined
+
+export const create_workspace_resolver =
+  (workspaces: IWorkspaces): WorkspaceIdResolver =>
+  async (cwd) => {
+    const view = workspaces.list.getSnapshot()
+    if (view.phase !== 'ready' || view.error !== null) return undefined
+    let canonical_cwd: string
+    try {
+      canonical_cwd = await realpath(cwd)
+    } catch {
+      return undefined
+    }
+    return workspace_id_at_canonical_path(view, canonical_cwd)
+  }
 
 const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
-  const remote_value: unknown = Reflect.get(runtime.ctx, 'remote');
-  const on_value: unknown = typeof remote_value === 'object' && remote_value !== null
-    ? Reflect.get(remote_value, '$on')
-    : undefined;
-  if (typeof on_value !== 'function') throw new Error('runtime remote is missing $on');
+  const remote_value: unknown = Reflect.get(runtime.ctx, 'remote')
+  const on_value: unknown =
+    typeof remote_value === 'object' && remote_value !== null ? Reflect.get(remote_value, '$on') : undefined
+  if (typeof on_value !== 'function') throw new Error('runtime remote is missing $on')
   const remote: BridgeRemote = {
     $on: (event, listener) => Reflect.apply(on_value, remote_value, [event, listener]),
-  };
-  const sessions = runtime.sessions;
+  }
+  const sessions = runtime.sessions
   const catalog: SessionCatalog = {
     list: sessions.list,
     retain: (target, options) => sessions.retain(target, options),
@@ -95,90 +127,94 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
     create: (opts) => sessions.create(opts),
     search: (query, signal) => sessions.search(query, signal),
     scopeOf: (owner) => sessions.scopeOf(owner),
-    listCommands: async (session_id) => unwrap_remote<readonly CommandDescriptor[]>(
-      await call_remote(remote_member(remote_value, 'commands'), 'list', [session_id]),
-    ),
-    modelCatalog: async () => unwrap_remote<ModelCatalog>(
-      await call_remote(remote_member(remote_value, 'models'), 'catalog', []),
-    ),
-    permissionCatalog: async () => unwrap_remote<PermissionCatalog>(
-      await call_remote(remote_member(remote_value, 'permissionPresets'), 'catalog', []),
-    ),
-    selectModel: async (request) => unwrap_remote<SessionSelectModelValue>(
-      await call_remote(remote_member(remote_value, 'session'), 'selectModel', [request]),
-    ),
-  };
+    listCommands: async (session_id) =>
+      unwrap_remote<readonly CommandDescriptor[]>(
+        await call_remote(remote_member(remote_value, 'commands'), 'list', [session_id]),
+      ),
+    modelCatalog: async () =>
+      unwrap_remote<ModelCatalog>(await call_remote(remote_member(remote_value, 'models'), 'catalog', [])),
+    permissionCatalog: async () =>
+      unwrap_remote<PermissionCatalog>(
+        await call_remote(remote_member(remote_value, 'permissionPresets'), 'catalog', []),
+      ),
+    selectModel: async (request) =>
+      unwrap_remote<SessionSelectModelValue>(
+        await call_remote(remote_member(remote_value, 'session'), 'selectModel', [request]),
+      ),
+  }
   return {
     sessions: catalog,
+    ...(runtime.workspaces === undefined ? {} : { workspaces: runtime.workspaces }),
     remote,
     close: () => runtime.close(),
     ready: () => wait_ready(runtime),
-  };
-};
+  }
+}
 
 export const default_hooks = (): BridgeHooks => ({
   exchange: (impl, endpoint) => exchange_cookie(cookie_fetch(impl), endpoint),
   boot: async (options) => to_bridge(await boot_runtime(options)),
-});
+})
 
 export type BridgeIO = {
-  readonly stdin: StdinLike;
-  readonly write_stdout: LineWriter;
-  readonly write_log: LineWriter;
-  readonly set_exit: (code: number) => void;
-  readonly versions: BridgeVersions;
-  readonly argv: readonly string[];
-};
+  readonly stdin: StdinLike
+  readonly write_stdout: LineWriter
+  readonly write_log: LineWriter
+  readonly set_exit: (code: number) => void
+  readonly versions: BridgeVersions
+  readonly argv: readonly string[]
+}
 
 export const tracked_stop = (stops: Array<() => void>, stop: () => void): (() => void) => {
-  stops.push(stop);
-  let done = false;
+  stops.push(stop)
+  let done = false
   return () => {
-    if (done) return;
-    done = true;
-    const at = stops.indexOf(stop);
-    if (at >= 0) stops.splice(at, 1);
-    stop();
-  };
-};
+    if (done) return
+    done = true
+    const at = stops.indexOf(stop)
+    if (at >= 0) stops.splice(at, 1)
+    stop()
+  }
+}
 
 export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<BridgeControl> => {
-  const resolved = resolve_startup(io.argv);
+  const resolved = resolve_startup(io.argv)
   if (!resolved.ok) {
-    io.write_log(resolved.message);
-    io.set_exit(2);
-    io.stdin.destroy();
-    return { teardown: () => {} };
+    io.write_log(resolved.message)
+    io.set_exit(2)
+    io.stdin.destroy()
+    return { teardown: () => {} }
   }
-  let torn = false;
-  let attached: ReturnType<typeof attach_interaction_broker> | undefined;
-  let session_set: SessionHandlerSet | undefined;
-  let runtime: BridgeRuntime | undefined;
-  const stops: Array<() => void> = [];
+  let torn = false
+  let attached: ReturnType<typeof attach_interaction_broker> | undefined
+  let session_set: SessionHandlerSet | undefined
+  let runtime: BridgeRuntime | undefined
+  const stops: Array<() => void> = []
   const teardown = (code: number): void => {
-    if (torn) return;
-    torn = true;
-    attached?.detach();
-    while (stops.length > 0) stops.pop()?.();
-    session_set?.dispose();
+    if (torn) return
+    torn = true
+    attached?.detach()
+    while (stops.length > 0) stops.pop()?.()
+    session_set?.dispose()
     if (runtime !== undefined) {
-      const closing = runtime;
-      void closing.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause));
+      const closing = runtime
+      void closing.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause))
     }
-    io.set_exit(code);
-  };
+    io.set_exit(code)
+  }
   try {
-    const cookie = await hooks.exchange(fetch, resolved.endpoint);
-    runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie });
-    const live: BridgeRuntime = runtime;
-    await live.ready();
+    const cookie = await hooks.exchange(fetch, resolved.endpoint)
+    runtime = await hooks.boot({ endpoint: resolved.endpoint, cookie })
+    const live: BridgeRuntime = runtime
+    await live.ready()
     const emit = (method: string, params: unknown): void => {
       try {
-        io.write_stdout(encode_line(make_notification(method, params)));
+        io.write_stdout(encode_line(make_notification(method, params)))
       } catch (cause) {
-        log_failure(io.write_log, 'notify failed', cause);
+        log_failure(io.write_log, 'notify failed', cause)
       }
-    };
+    }
+    const resolve_workspace_id = live.workspaces === undefined ? undefined : create_workspace_resolver(live.workspaces)
     const session = create_session_handlers(
       live.sessions,
       {
@@ -186,74 +222,75 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         state: (state) => emit('session.state', state),
         meta: (params) => emit('session.meta', params),
       },
-    );
-    session_set = session;
+      resolve_workspace_id,
+    )
+    session_set = session
     attached = attach_interaction_broker(
       (listener: ApprovalListener) => tracked_stop(stops, live.remote.$on('approval/request', listener)),
       (listener: QuestionListener) => tracked_stop(stops, live.remote.$on('user-questions/request', listener)),
       (owner) => {
-        if (!(owner instanceof Context)) return undefined;
-        return live.sessions.scopeOf(owner);
+        if (!(owner instanceof Context)) return undefined
+        return live.sessions.scopeOf(owner)
       },
       {
         notify: (params) => emit('interaction', params),
         closed: (params) => emit('interaction.closed', params),
         log: io.write_log,
       },
-    );
-    const interaction = create_interaction_handlers(attached);
-    const handlers = { ...session.handlers, ...interaction };
-    start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers);
-    return { teardown };
+    )
+    const interaction = create_interaction_handlers(attached)
+    const handlers = { ...session.handlers, ...interaction }
+    start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers)
+    return { teardown }
   } catch (cause) {
-    log_failure(io.write_log, 'bridge startup failed', cause);
-    teardown(1);
-    io.stdin.destroy();
-    return { teardown: () => {} };
+    log_failure(io.write_log, 'bridge startup failed', cause)
+    teardown(1)
+    io.stdin.destroy()
+    return { teardown: () => {} }
   }
-};
+}
 
 export type BridgeControl = {
-  readonly teardown: (code: number) => void;
-};
+  readonly teardown: (code: number) => void
+}
 
 const start_real = (): void => {
   const io: BridgeIO = {
     stdin: process.stdin,
     write_stdout: (line) => {
-      process.stdout.write(line);
+      process.stdout.write(line)
     },
     write_log: (line) => {
-      process.stderr.write(`${line}\n`);
+      process.stderr.write(`${line}\n`)
     },
     set_exit: (code) => {
-      process.exitCode = code;
+      process.exitCode = code
     },
     versions: {
       bridge: String(manifest['version'] ?? '0.0.0'),
       dsh: String(manifest['dshVersion'] ?? 'unknown'),
     },
     argv: process.argv,
-  };
+  }
   let finish = (code: number): void => {
-    process.exitCode = code;
-    process.stdin.destroy();
-  };
+    process.exitCode = code
+    process.stdin.destroy()
+  }
   process.stdout.on('error', () => {
-    finish(1);
-  });
+    finish(1)
+  })
   void start_bridge(io, default_hooks()).then(
     (control) => {
       finish = (code) => {
-        control.teardown(code);
-        process.stdin.destroy();
-      };
+        control.teardown(code)
+        process.stdin.destroy()
+      }
     },
     (cause) => {
-      log_failure(io.write_log, 'bridge startup failed', cause);
-      finish(1);
+      log_failure(io.write_log, 'bridge startup failed', cause)
+      finish(1)
     },
-  );
-};
+  )
+}
 
-if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real();
+if (process.argv[1] !== undefined && import.meta.url === `file://${resolve(process.argv[1])}`) start_real()

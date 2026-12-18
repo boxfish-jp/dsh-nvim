@@ -24,24 +24,26 @@ local function encode_unicode(code)
 end
 
 local function encode_string(text)
-  return '"' .. text:gsub('[%z\1-\31\\"]', function(char)
-    if char == '"' then
-      return '\\"'
-    elseif char == '\\' then
-      return '\\\\'
-    elseif char == '\n' then
-      return '\\n'
-    elseif char == '\r' then
-      return '\\r'
-    elseif char == '\t' then
-      return '\\t'
-    elseif char == '\b' then
-      return '\\b'
-    elseif char == '\f' then
-      return '\\f'
-    end
-    return string.format('\\u%04x', string.byte(char))
-  end) .. '"'
+  return '"'
+    .. text:gsub('[%z\1-\31\\"]', function(char)
+      if char == '"' then
+        return '\\"'
+      elseif char == '\\' then
+        return '\\\\'
+      elseif char == '\n' then
+        return '\\n'
+      elseif char == '\r' then
+        return '\\r'
+      elseif char == '\t' then
+        return '\\t'
+      elseif char == '\b' then
+        return '\\b'
+      elseif char == '\f' then
+        return '\\f'
+      end
+      return string.format('\\u%04x', string.byte(char))
+    end)
+    .. '"'
 end
 
 local function is_array(value)

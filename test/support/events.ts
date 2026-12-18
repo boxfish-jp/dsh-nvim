@@ -1,15 +1,12 @@
-import { brandNumber } from '@deepseek-ai/dsh-brand';
-import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
-import type { SessionEvent, SessionSeq, SurfaceOp } from '@deepseek-ai/dsh-session/types';
-import type {
-  AssistantLiveChunkEvent,
-  SessionEventLikeEntry,
-} from '@deepseek-ai/dsh-api-session-controller/client';
-import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm';
+import { brandNumber } from '@deepseek-ai/dsh-brand'
+import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent, SessionSeq, SurfaceOp } from '@deepseek-ai/dsh-session/types'
+import type { AssistantLiveChunkEvent, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 
-export const seq_of = (n: number): SessionSeq => brandNumber<SessionSeq>(n);
+export const seq_of = (n: number): SessionSeq => brandNumber<SessionSeq>(n)
 
-export const durable = (event: SessionEvent): SessionEventLikeEntry => ({ type: 'event', event });
+export const durable = (event: SessionEvent): SessionEventLikeEntry => ({ type: 'event', event })
 
 export const live_chunk = (
   seq: number,
@@ -30,13 +27,12 @@ export const live_chunk = (
       chunk,
     },
   } satisfies AssistantLiveChunkEvent,
-});
+})
 
-export const text_block = (text: string): ContentBlock => ({ type: 'text', text });
+export const text_block = (text: string): ContentBlock => ({ type: 'text', text })
 
-export const replace_op = (pair: readonly [number, number] | undefined): SurfaceOp => pair === undefined
-  ? 'append'
-  : { op: 'replace', startSeq: seq_of(pair[0]), endSeq: seq_of(pair[1]) };
+export const replace_op = (pair: readonly [number, number] | undefined): SurfaceOp =>
+  pair === undefined ? 'append' : { op: 'replace', startSeq: seq_of(pair[0]), endSeq: seq_of(pair[1]) }
 
 export const user_event = (
   seq: number,
@@ -54,14 +50,14 @@ export const user_event = (
     source: human ? { kind: 'user' } : { kind: 'model', provider: 'p', model: 'm' },
   },
   surfaceOp: replace_op(replace),
-});
+})
 
 export const tool_call_block = (id: string, name: string, args: string): ContentBlock => ({
   type: 'tool-call',
   id: ToolCallId(id),
   name,
   arguments: args,
-});
+})
 
 export const assistant_event = (
   seq: number,
@@ -85,14 +81,14 @@ export const assistant_event = (
     stream: [],
   },
   surfaceOp: replace_op(replace),
-});
+})
 
 export const tool_call_event = (seq: number, call: string, name: string, args: string): SessionEvent => ({
   type: 'tool/call',
   seq: seq_of(seq),
   time: seq,
   data: { turn: 0, step: 0, callId: ToolCallId(call), name, arguments: args },
-});
+})
 
 export const tool_result_event = (
   seq: number,
@@ -119,14 +115,14 @@ export const tool_result_event = (
     ...(reason === undefined ? {} : { error: { name: 'error', code: 'error', reason } }),
   },
   surfaceOp: replace_op(replace),
-});
+})
 
 export const turn_start = (seq: number, turn: number): SessionEvent => ({
   type: 'turn/start',
   seq: seq_of(seq),
   time: seq,
   data: { turn },
-});
+})
 
 export const turn_end = (
   seq: number,
@@ -141,11 +137,11 @@ export const turn_end = (
   seq: seq_of(seq),
   time: seq,
   data: { turn, reason },
-});
+})
 
 export const attempt_event = (seq: number, step: number): SessionEvent => ({
   type: 'assistant/attempt',
   seq: seq_of(seq),
   time: seq,
   data: { turn: 0, step, stream: [] },
-});
+})

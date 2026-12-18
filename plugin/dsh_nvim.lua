@@ -19,9 +19,9 @@ vim.api.nvim_create_user_command('DshRefresh', function()
   init().refresh()
 end, { nargs = 0, desc = 'セッション一覧を更新して選び開く' })
 
-vim.api.nvim_create_user_command('DshNew', function()
-  init().new_session()
-end, { nargs = 0, desc = '新規セッションを作って開く' })
+vim.api.nvim_create_user_command('DshNew', function(options)
+  init().new_session(options.args)
+end, { nargs = '?', desc = '新規セッションを作って開く（[path]で作業場所を指定）' })
 
 vim.api.nvim_create_user_command('DshSearch', function(options)
   init().search(options.args)

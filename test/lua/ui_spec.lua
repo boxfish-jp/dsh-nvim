@@ -368,6 +368,10 @@ describe('ui.key_lines', function()
   it('一致しなければ空を返す', function()
     check_eq(ui.key_lines('存在しない語xyz'), {})
   end)
+
+  it('neo-tree aの行を含む', function()
+    check_true(contains(ui.key_lines(nil), 'neo-tree a'))
+  end)
 end)
 
 describe('ui.show_keys', function()

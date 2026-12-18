@@ -16,9 +16,14 @@ describe('interaction 組み立て', function()
   end)
 
   it('質問の回答一式でansweredを組み立てる', function()
-    local request = { kind = 'question', id = 'q1', sessionId = 's', questions = {
-      { id = 'qq', question = 'どれ?', options = { { label = 'A' }, { label = 'B' } } },
-    } }
+    local request = {
+      kind = 'question',
+      id = 'q1',
+      sessionId = 's',
+      questions = {
+        { id = 'qq', question = 'どれ?', options = { { label = 'A' }, { label = 'B' } } },
+      },
+    }
     check_eq(interaction.answer_params(request, { { questionId = 'qq', selected = { 'A' } } }), {
       id = 'q1',
       outcome = 'answered',
@@ -34,7 +39,23 @@ describe('interaction 組み立て', function()
   it('不正な質問要求を見抜く', function()
     check_eq(interaction.is_question({ kind = 'question', id = 'q1', sessionId = 's' }), false)
     check_eq(interaction.is_question({ kind = 'question', id = 'q1', sessionId = 's', questions = {} }), false)
-    check_eq(interaction.is_question({ kind = 'question', id = 'q1', sessionId = 's', questions = { { id = 'qq', question = '?' } } }), false)
-    check_eq(interaction.is_question({ kind = 'question', id = 'q1', sessionId = 's', questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } } }), true)
+    check_eq(
+      interaction.is_question({
+        kind = 'question',
+        id = 'q1',
+        sessionId = 's',
+        questions = { { id = 'qq', question = '?' } },
+      }),
+      false
+    )
+    check_eq(
+      interaction.is_question({
+        kind = 'question',
+        id = 'q1',
+        sessionId = 's',
+        questions = { { id = 'qq', question = '?', options = { { label = 'A' } } } },
+      }),
+      true
+    )
   end)
 end)

@@ -31,6 +31,37 @@
               ];
             };
           };
+          nodeDeps = ''
+            export npm_config_cache="''${npm_config_cache:-$PWD/.npm-cache}"
+            if [ ! -d node_modules ]; then
+              npm ci
+            fi
+          '';
+          testApp = pkgsUnstable.writeShellApplication {
+            name = "test";
+            runtimeInputs = [ pkgsUnstable.nodejs_24 pkgsUnstable.neovim ];
+            text = ''
+              ${nodeDeps}
+              npm test
+              nvim --headless --clean -l test/lua/run.lua
+            '';
+          };
+          lintApp = pkgsUnstable.writeShellApplication {
+            name = "lint";
+            runtimeInputs = [ pkgsUnstable.biome pkgsUnstable.lua5_1.pkgs.luacheck ];
+            text = ''
+              biome lint .
+              luacheck lua plugin test/lua
+            '';
+          };
+          formatApp = pkgsUnstable.writeShellApplication {
+            name = "format";
+            runtimeInputs = [ pkgsUnstable.biome pkgsUnstable.stylua ];
+            text = ''
+              biome format --write .
+              stylua lua plugin test/lua
+            '';
+          };
         in
         {
           packages.bridge = bridge;
@@ -47,8 +78,20 @@
             type = "app";
             program = pkgsUnstable.lib.getExe dshTui;
           };
+          apps.test = {
+            type = "app";
+            program = "${testApp}/bin/test";
+          };
+          apps.lint = {
+            type = "app";
+            program = "${lintApp}/bin/lint";
+          };
+          apps.format = {
+            type = "app";
+            program = "${formatApp}/bin/format";
+          };
           devShells.default = pkgsUnstable.mkShell {
-            packages = [ pkgsUnstable.nodejs_24 dsh ];
+            packages = [ pkgsUnstable.nodejs_24 pkgsUnstable.neovim pkgsUnstable.stylua pkgsUnstable.lua5_1.pkgs.luacheck pkgsUnstable.biome dsh ];
           };
         };
       column = attr: builtins.listToAttrs (map
