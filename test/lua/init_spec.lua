@@ -2558,6 +2558,48 @@ describe('init open_session_state', function()
       check_eq(updates, 1)
     end)
   end)
+
+  it('切断後にwinbarとstatuslineへ古い状態を出さない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                callback(nil, {
+                  sessionId = 's1',
+                  state = { status = 'busy', hasMore = false, turnStartedAt = os.time() * 1000 - 125000 },
+                  items = {},
+                  revision = 1,
+                  meta = { sessionId = 's1', provider = 'deepseek', model = 'chat', permission = 'workspace-write' },
+                })
+              elseif method == 'commands.list' then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local input = nil
+      for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+        if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+          input = winid
+        end
+      end
+      check_true(input ~= nil)
+      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
+      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分')
+      bridge_options.on_exit()
+      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
+      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+    end)
+  end)
 end)
 
 describe('init pending と neo-tree 読み直し', function()

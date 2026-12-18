@@ -65,12 +65,25 @@ local function refresh_chat_statusline()
   end
 end
 
+local function refresh_chat_decorations()
+  local chat = chat_module()
+  if chat == nil then
+    return
+  end
+  if type(chat.update_winbar) == 'function' then
+    pcall(chat.update_winbar)
+  end
+  if type(chat.update_statusline) == 'function' then
+    pcall(chat.update_statusline)
+  end
+end
+
 local function drop_open_session()
   if mirror.open == nil then
     return
   end
   state.release(mirror)
-  refresh_chat_statusline()
+  refresh_chat_decorations()
 end
 
 local function refresh_current()
