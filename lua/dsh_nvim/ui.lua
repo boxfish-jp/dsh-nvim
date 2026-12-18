@@ -156,11 +156,11 @@ local function tool_variant(name)
   return TOOL_VARIANTS[name] or 'others'
 end
 
-local function first_line(text)
-  return text:match('^[^\n]*')
+local function summary_line(text)
+  return (text:match('^[^\n]*'):gsub('%c', ' '))
 end
 
-local function tool_args(text)
+local function decoded_object(text)
   if type(text) ~= 'string' then
     return nil
   end
@@ -169,6 +169,16 @@ local function tool_args(text)
     return nil
   end
   return decoded.value
+end
+
+local function tool_args(item)
+  if type(item.args) == 'string' then
+    return decoded_object(item.args)
+  end
+  if item.status ~= 'running' then
+    return nil
+  end
+  return decoded_object(item.text)
 end
 
 local function pick_string(args, keys)
@@ -182,6 +192,11 @@ local function pick_string(args, keys)
 end
 
 local function first_string_argument(args)
+  for _, value in ipairs(args) do
+    if type(value) == 'string' and value ~= '' then
+      return value
+    end
+  end
   local keys = {}
   for key, value in pairs(args) do
     if type(key) == 'string' and type(value) == 'string' and value ~= '' then
@@ -202,7 +217,7 @@ local function queries_summary(args)
   local queries = {}
   for _, query in ipairs(args.queries) do
     if type(query) == 'string' and query ~= '' then
-      queries[#queries + 1] = first_line(query)
+      queries[#queries + 1] = summary_line(query)
     end
   end
   if #queries == 0 then
@@ -211,7 +226,30 @@ local function queries_summary(args)
   return table.concat(queries, ', ')
 end
 
-local function argument_summary(variant, args)
+local function patch_summary(args)
+  if type(args.input) ~= 'string' then
+    return nil
+  end
+  local paths = {}
+  for line in args.input:gmatch('[^\n]+') do
+    local path = line:match('^%*%*%* .-File: (.+)$') or line:match('^%*%*%* Move to: (.+)$')
+    if path ~= nil then
+      paths[#paths + 1] = path
+    end
+  end
+  if #paths == 0 then
+    return nil
+  end
+  return summary_line(table.concat(paths, ', '))
+end
+
+local function argument_summary(name, variant, args)
+  if name == 'apply_patch' then
+    local patch = patch_summary(args)
+    if patch ~= nil then
+      return patch
+    end
+  end
   if variant == 'search' then
     local queries = queries_summary(args)
     if queries ~= nil then
@@ -220,9 +258,13 @@ local function argument_summary(variant, args)
   end
   local picked = pick_string(args, TOOL_SUMMARY_KEYS[variant] or {})
   if picked ~= nil then
-    return first_line(picked)
+    return summary_line(picked)
   end
-  return first_string_argument(args)
+  local fallback = first_string_argument(args)
+  if fallback ~= nil then
+    return summary_line(fallback)
+  end
+  return nil
 end
 
 local function tool_label(name, variant)
@@ -236,15 +278,15 @@ local function tool_label(name, variant)
 end
 
 local function tool_summary(item, variant)
-  local args = tool_args(item.text)
+  local args = tool_args(item)
   if args ~= nil then
-    local summary = argument_summary(variant, args)
+    local summary = argument_summary(item.name, variant, args)
     if summary ~= nil and summary ~= '' then
       return summary
     end
   end
   if type(item.title) == 'string' and item.title:find('%S') ~= nil then
-    return first_line(item.title)
+    return summary_line(item.title)
   end
   return nil
 end

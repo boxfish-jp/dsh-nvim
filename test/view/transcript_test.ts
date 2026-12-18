@@ -263,6 +263,7 @@ describe('project_entriesのtool行', () => {
         seq: 4,
         name: 'bash',
         status: 'running',
+        args: '{"cmd":"ls"}',
         text: '{"cmd":"ls"}',
       },
     ])
@@ -273,7 +274,9 @@ describe('project_entriesのtool行', () => {
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
       durable(tool_result_event(5, 'c1', 'a.txt')),
     ])
-    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt' }])
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', args: '{}', text: 'a.txt' },
+    ])
   })
 
   it('失敗結果をerrorにして理由を残す', () => {
@@ -288,6 +291,7 @@ describe('project_entriesのtool行', () => {
         seq: 4,
         name: 'bash',
         status: 'error',
+        args: '{}',
         text: 'Error: nope',
       },
     ])
@@ -305,6 +309,7 @@ describe('project_entriesのtool行', () => {
         seq: 4,
         name: 'bash',
         status: 'error',
+        args: '{}',
         text: 'partial\n\nError: nope',
       },
     ])
@@ -312,21 +317,23 @@ describe('project_entriesのtool行', () => {
 
   it('呼び出しの無い結果をunknownで拾う', () => {
     const items = project_entries([durable(tool_result_event(5, 'c9', 'out'))])
-    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c9', seq: 5, name: 'unknown', status: 'done', text: 'out' }])
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c9', seq: 5, name: 'unknown', status: 'done', args: '', text: 'out' },
+    ])
   })
 
   it('descriptionをtitleにして結果の後も保持する', () => {
     const args = '{"description":"list files","cmd":"ls"}'
     const called = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(called, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'list files' },
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args, text: args, title: 'list files' },
     ])
     const done = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', args)),
       durable(tool_result_event(5, 'c1', 'a.txt')),
     ])
     assert.deepEqual(done, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt', title: 'list files' },
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', args, text: 'a.txt', title: 'list files' },
     ])
   })
 
@@ -334,7 +341,7 @@ describe('project_entriesのtool行', () => {
     const args = '{"description":"  run   ls\\n -la\\t "}'
     const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls -la' },
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args, text: args, title: 'run ls -la' },
     ])
   })
 
@@ -342,29 +349,51 @@ describe('project_entriesのtool行', () => {
     const args = '{"description":"run\\u0007ls\\u001b[31m\\u007f done"}'
     const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls [31m done' },
+      {
+        kind: 'tool',
+        id: 'tool:c1',
+        seq: 4,
+        name: 'bash',
+        status: 'running',
+        args,
+        text: args,
+        title: 'run ls [31m done',
+      },
     ])
     const control_only = '{"description":"\\u0000\\u0007"}'
     const control_items = project_entries([durable(tool_call_event(4, 'c1', 'bash', control_only))])
     assert.deepEqual(control_items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: control_only },
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args: control_only, text: control_only },
     ])
     const c1_control = '{"description":"a\\u0085b"}'
     const c1_items = project_entries([durable(tool_call_event(5, 'c2', 'bash', c1_control))])
     assert.deepEqual(c1_items, [
-      { kind: 'tool', id: 'tool:c2', seq: 5, name: 'bash', status: 'running', text: c1_control, title: 'a b' },
+      {
+        kind: 'tool',
+        id: 'tool:c2',
+        seq: 5,
+        name: 'bash',
+        status: 'running',
+        args: c1_control,
+        text: c1_control,
+        title: 'a b',
+      },
     ])
   })
 
   it('壊れたJSONの引数にはtitleを付けない', () => {
     const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{broken'))])
-    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{broken' }])
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args: '{broken', text: '{broken' },
+    ])
   })
 
   it('argumentsがrecordでない場合はtitleを付けない', () => {
     for (const args of ['["description"]', '"text"', 'null']) {
       const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
-      assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
+      assert.deepEqual(items, [
+        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args, text: args },
+      ])
     }
   })
 
@@ -372,14 +401,18 @@ describe('project_entriesのtool行', () => {
     for (const value of ['42', 'null', '{}', '[]', 'true']) {
       const args = `{"description":${value}}`
       const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
-      assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
+      assert.deepEqual(items, [
+        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args, text: args },
+      ])
     }
   })
 
   it('空白だけのdescriptionにはtitleを付けない', () => {
     const args = '{"description":"  \\n "}'
     const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
-    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args, text: args },
+    ])
   })
 
   it('tool/callの更新でtitleを付け外しする', () => {
@@ -394,6 +427,7 @@ describe('project_entriesのtool行', () => {
         seq: 4,
         name: 'bash',
         status: 'running',
+        args: '{"description":"now"}',
         text: '{"description":"now"}',
         title: 'now',
       },
@@ -403,7 +437,7 @@ describe('project_entriesのtool行', () => {
       durable(tool_call_event(5, 'c1', 'bash', '{}')),
     ])
     assert.deepEqual(without_title, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{}' },
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args: '{}', text: '{}' },
     ])
   })
 
@@ -418,7 +452,15 @@ describe('project_entriesのtool行', () => {
       }),
     ])
     assert.deepEqual(partial, [
-      { kind: 'tool', id: 'live:a1:c1', seq: 2.5, name: 'bash', status: 'running', text: '{"desc' },
+      {
+        kind: 'tool',
+        id: 'live:a1:c1',
+        seq: 2.5,
+        name: 'bash',
+        status: 'running',
+        args: '{"desc',
+        text: '{"desc',
+      },
     ])
     const completed = project_entries([
       live_chunk(2.5, 'a1', {
@@ -441,6 +483,7 @@ describe('project_entriesのtool行', () => {
         seq: 2.6,
         name: 'bash',
         status: 'running',
+        args: '{"description":"do it"}',
         text: '{"description":"do it"}',
         title: 'do it',
       },
@@ -614,6 +657,7 @@ describe('project_entriesのlive行', () => {
         seq: 2.5,
         name: 'bash',
         status: 'running',
+        args: '{"cmd"}',
         text: '{"cmd"}',
       },
     ])
@@ -696,6 +740,7 @@ describe('diff_items', () => {
       seq: 4,
       name: 'bash',
       status: 'running',
+      args: '{}',
       text: '{}',
     }
     const done: TranscriptItem = { ...running, status: 'done', text: 'out' }
@@ -731,6 +776,7 @@ describe('公式投影との対応', () => {
         seq: 4,
         name: 'bash',
         status: 'done',
+        args: '{"cmd":"ls"}',
         text: 'a.txt\nb.txt',
       },
       {

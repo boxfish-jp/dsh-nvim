@@ -304,6 +304,7 @@ export type TranscriptToolItem = {
   readonly name: string
   readonly status: 'running' | 'done' | 'error'
   readonly text: string
+  readonly args: string
   readonly title?: string
 }
 
@@ -561,6 +562,7 @@ export const is_transcript_item = (value: unknown): value is TranscriptItem => {
       return (
         is_non_empty_string(value['name']) &&
         (value['status'] === 'running' || value['status'] === 'done' || value['status'] === 'error') &&
+        typeof value['args'] === 'string' &&
         (value['title'] === undefined || typeof value['title'] === 'string')
       )
     case 'notice':

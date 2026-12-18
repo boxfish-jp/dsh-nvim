@@ -335,7 +335,10 @@ describe('is_transcript_item', () => {
   it('5種のitemを通す', () => {
     assert.equal(is_transcript_item({ kind: 'user', id: 'u1', seq: 2, text: 'hi' }), true)
     assert.equal(is_transcript_item({ kind: 'assistant', id: 'a1', seq: 3, text: 'yo', streaming: false }), true)
-    assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok' }), true)
+    assert.equal(
+      is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', args: '{}' }),
+      true,
+    )
     assert.equal(is_transcript_item({ kind: 'notice', id: 'n1', seq: 5, level: 'warn', text: 'careful' }), true)
     assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm', streaming: true }), true)
   })
@@ -347,11 +350,29 @@ describe('is_transcript_item', () => {
 
   it('toolのtitleは文字列なら通し非文字列を落とす', () => {
     assert.equal(
-      is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', title: 'lsする' }),
+      is_transcript_item({
+        kind: 'tool',
+        id: 't1',
+        seq: 4,
+        name: 'bash',
+        status: 'done',
+        text: 'ok',
+        args: '{}',
+        title: 'lsする',
+      }),
       true,
     )
     assert.equal(
-      is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', title: 42 }),
+      is_transcript_item({
+        kind: 'tool',
+        id: 't1',
+        seq: 4,
+        name: 'bash',
+        status: 'done',
+        text: 'ok',
+        args: '{}',
+        title: 42,
+      }),
       false,
     )
   })
@@ -364,6 +385,7 @@ describe('is_transcript_item', () => {
     assert.equal(is_transcript_item({ kind: 'user', id: 'u1', text: 'hi' }), false)
     assert.equal(is_transcript_item({ kind: 'assistant', id: 'a1', seq: 1, text: 't' }), false)
     assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 1, status: 'done', text: 't' }), false)
+    assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 1, name: 'bash', status: 'done', text: 't' }), false)
   })
 })
 

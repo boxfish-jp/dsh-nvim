@@ -161,15 +161,24 @@ describe('ui.render', function()
 
   it('toolの見出しにtitleを出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = 'list files', text = 'out' },
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'done',
+        args = '{}',
+        title = 'list files',
+        text = 'out',
+      },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { ' - bash: list files (done)', '   out' })
   end)
 
   it('titleの無いtoolは種別名だけ出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', text = 'out' },
-      { kind = 'tool', id = 'tool:c2', seq = 5, name = 'bash', status = 'done', title = '', text = 'out' },
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', args = '{}', text = 'out' },
+      { kind = 'tool', id = 'tool:c2', seq = 5, name = 'bash', status = 'done', args = '{}', title = '', text = 'out' },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
       ' - bash (done)',
@@ -181,12 +190,22 @@ describe('ui.render', function()
 
   it('空白だけのtitleは名前で出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', title = '  \t ', text = 'out' },
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'done',
+        args = '{}',
+        title = '  \t ',
+        text = 'out',
+      },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { ' - bash (done)', '   out' })
   end)
 
   it('bashの引数のdescriptionをcommandより先に出す', function()
+    local args = '{"command":"ls -la","description":"list files"}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -194,22 +213,32 @@ describe('ui.render', function()
         seq = 4,
         name = 'bash',
         status = 'running',
-        text = '{"command":"ls -la","description":"list files"}',
+        args = args,
+        text = args,
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: list files (running)' })
   end)
 
   it('bashのdescriptionが無ければcommandを出す', function()
+    local args = '{"command":"ls -la"}'
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', text = '{"command":"ls -la"}' },
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls -la (running)' })
   end)
 
   it('pwshもbashの種別で出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'pwsh', status = 'done', text = '{"command":"dir"}' },
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'pwsh',
+        status = 'done',
+        args = '{"command":"dir"}',
+        text = 'out',
+      },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: dir (done)' })
   end)
@@ -222,13 +251,15 @@ describe('ui.render', function()
         seq = 4,
         name = 'edit',
         status = 'done',
-        text = '{"file_path":"lua/dsh_nvim/ui.lua","old_string":"a","new_string":"b"}',
+        args = '{"file_path":"lua/dsh_nvim/ui.lua","old_string":"a","new_string":"b"}',
+        text = 'applied',
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - edit: lua/dsh_nvim/ui.lua (done)' })
   end)
 
   it('apply_patchもeditの種別でpathを出す', function()
+    local args = '{"input":"*** Begin Patch\\n*** Update File: lua/dsh_nvim/state.lua\\n@@\\n-a\\n+b\\n*** End Patch"}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -236,7 +267,8 @@ describe('ui.render', function()
         seq = 4,
         name = 'apply_patch',
         status = 'done',
-        text = '{"path":"lua/dsh_nvim/state.lua"}',
+        args = args,
+        text = 'Done!',
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - edit: lua/dsh_nvim/state.lua (done)' })
@@ -250,7 +282,8 @@ describe('ui.render', function()
         seq = 4,
         name = 'read',
         status = 'done',
-        text = '{"file_path":"README.md"}',
+        args = '{"file_path":"README.md"}',
+        text = 'content',
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - read: README.md (done)' })
@@ -264,13 +297,15 @@ describe('ui.render', function()
         seq = 4,
         name = 'web_fetch',
         status = 'done',
-        text = '{"url":"https://example.com/page"}',
+        args = '{"url":"https://example.com/page"}',
+        text = 'page',
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - read: https://example.com/page (done)' })
   end)
 
   it('searchのqueriesを連結して出す', function()
+    local args = '{"queries":["tool labels","fold header"]}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -278,13 +313,15 @@ describe('ui.render', function()
         seq = 4,
         name = 'web_search',
         status = 'running',
-        text = '{"queries":["tool labels","fold header"]}',
+        args = args,
+        text = args,
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - search: tool labels, fold header (running)' })
   end)
 
   it('searchのqueriesが空ならqueryを出す', function()
+    local args = '{"queries":[],"query":"push_tool"}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -292,13 +329,15 @@ describe('ui.render', function()
         seq = 4,
         name = 'grep',
         status = 'running',
-        text = '{"queries":[],"query":"push_tool"}',
+        args = args,
+        text = args,
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - search: push_tool (running)' })
   end)
 
   it('引数の要約は最初の行だけ出す', function()
+    local args = '{"command":"ls\\n-la"}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -306,13 +345,15 @@ describe('ui.render', function()
         seq = 4,
         name = 'bash',
         status = 'running',
-        text = '{"command":"ls\\n-la"}',
+        args = args,
+        text = args,
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls (running)' })
   end)
 
   it('othersはツール名を出し引数の最初の文字列を添える', function()
+    local args = '{"prompt":"テストを調査する"}'
     local bufnr = rendered({
       {
         kind = 'tool',
@@ -320,7 +361,8 @@ describe('ui.render', function()
         seq = 4,
         name = 'subagent',
         status = 'running',
-        text = '{"prompt":"テストを調査する"}',
+        args = args,
+        text = args,
       },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - subagent: テストを調査する (running)' })
@@ -328,32 +370,133 @@ describe('ui.render', function()
 
   it('othersで引数が無ければツール名だけ出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'list_agents', status = 'done', text = '' },
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'list_agents', status = 'done', args = '{}', text = '' },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - list_agents (done)' })
   end)
 
   it('複数のtoolを種別ごとのラベルで区別する', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', text = '{"command":"ls"}' },
-      { kind = 'tool', id = 'tool:c2', seq = 5, name = 'edit', status = 'done', text = '{"path":"a.lua"}' },
-      { kind = 'tool', id = 'tool:c3', seq = 6, name = 'read', status = 'done', text = '{"path":"b.txt"}' },
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'done',
+        args = '{"command":"ls"}',
+        text = 'a.txt',
+      },
+      {
+        kind = 'tool',
+        id = 'tool:c2',
+        seq = 5,
+        name = 'edit',
+        status = 'done',
+        args = '{"path":"a.lua"}',
+        text = 'ok',
+      },
+      {
+        kind = 'tool',
+        id = 'tool:c3',
+        seq = 6,
+        name = 'read',
+        status = 'done',
+        args = '{"path":"b.txt"}',
+        text = 'body',
+      },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
       ' - bash: ls (done)',
-      '   {"command":"ls"}',
+      '   a.txt',
       ' - edit: a.lua (done)',
-      '   {"path":"a.lua"}',
+      '   ok',
       ' - read: b.txt (done)',
-      '   {"path":"b.txt"}',
+      '   body',
     })
   end)
 
   it('errorの状態も見出しに出す', function()
     local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'error', text = '{"command":"false"}' },
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'error',
+        args = '{"command":"false"}',
+        text = 'Error: exit 1',
+      },
     })
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: false (error)' })
+  end)
+
+  it('完了したtoolは出力を引数として解析しない', function()
+    local bufnr = rendered({
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'done',
+        args = '{}',
+        text = '{"path":"output.json","command":"not args"}',
+      },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash (done)' })
+  end)
+
+  it('argsの無い実行中のtoolはtextを引数として解析する', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', text = '{"command":"ls"}' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls (running)' })
+  end)
+
+  it('argsの無い完了したtoolはtextを引数として解析しない', function()
+    local bufnr = rendered({
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'done',
+        text = '{"path":"output.json"}',
+      },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash (done)' })
+  end)
+
+  it('titleより引数の要約を優先する', function()
+    local bufnr = rendered({
+      {
+        kind = 'tool',
+        id = 'tool:c1',
+        seq = 4,
+        name = 'bash',
+        status = 'running',
+        args = '{"command":"ls"}',
+        title = 'list files',
+        text = '{"command":"ls"}',
+      },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls (running)' })
+  end)
+
+  it('引数の要約から制御文字を除く', function()
+    local args = '{"command":"ls\\u0007-la"}'
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - bash: ls -la (running)' })
+  end)
+
+  it('apply_patchは複数の対象pathを並べる', function()
+    local args =
+      '{"input":"*** Begin Patch\\n*** Update File: a.lua\\n*** Add File: b.lua\\n*** Move to: c.lua\\n*** End Patch"}'
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'apply_patch', status = 'done', args = args, text = 'Done!' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false), { ' - edit: a.lua, b.lua, c.lua (done)' })
   end)
 
   it('ユーザー行にだけサインを置く', function()
