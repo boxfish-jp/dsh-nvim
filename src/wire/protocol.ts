@@ -39,6 +39,7 @@ export const KNOWN_METHODS = [
   'connection',
   'sessions',
   'session.state',
+  'session.meta',
   'session.items',
   'session.stream',
   'interaction',
@@ -263,6 +264,14 @@ export type SessionStateView = {
   readonly status: SessionStatus;
   readonly hasMore: boolean;
   readonly revision: number;
+};
+
+export type SessionMetaParams = {
+  readonly sessionId: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly permission?: string;
 };
 
 export type TranscriptUserItem = {

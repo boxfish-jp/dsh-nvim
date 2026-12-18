@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ERROR_CODES, type SessionItemsParams, type SessionStateView, type WireResponse } from '../../src/wire/protocol.ts';
-import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { ProjectionsFace, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
 import {
   create_session_handlers,
   type SessionCatalog,
@@ -71,6 +72,44 @@ const reference_with = (binding: SessionLink, ready?: Promise<SessionLink>) => {
       },
     } satisfies SessionRetainer,
     released: () => released,
+  };
+};
+
+const projections_with = (values: Record<string, unknown>) => {
+  const current = { ...values };
+  const faces = new Map<string, ObservableSnapshot<unknown>>();
+  const listeners = new Map<string, Set<() => void>>();
+  const faceOf = (key: string): ObservableSnapshot<unknown> => {
+    const existing = faces.get(key);
+    if (existing !== undefined) return existing;
+    const face: ObservableSnapshot<unknown> = {
+      getSnapshot: () => current[key],
+      subscribe: (listener: () => void) => {
+        const set = listeners.get(key) ?? new Set();
+        set.add(listener);
+        listeners.set(key, set);
+        return () => {
+          set.delete(listener);
+        };
+      },
+    };
+    faces.set(key, face);
+    return face;
+  };
+  const reader: ProjectionsFace = { faceOf };
+  return {
+    reader,
+    set: (key: string, value: unknown): void => {
+      current[key] = value;
+      for (const listener of listeners.get(key) ?? []) listener();
+    },
+    set_all: (next: Record<string, unknown>): void => {
+      for (const [key, value] of Object.entries(next)) current[key] = value;
+      for (const set of listeners.values()) {
+        for (const listener of set) listener();
+      }
+    },
+    listenerCount: (key: string): number => listeners.get(key)?.size ?? 0,
   };
 };
 
@@ -325,7 +364,210 @@ describe('session.open', () => {
       state: { sessionId: 's1', status: 'idle', hasMore: true, revision: 7 },
       items: [],
       revision: 7,
+      meta: { sessionId: 's1' },
     });
+  });
+
+  it('モデルと権限のprojectionをメタに載せる', async () => {
+    const projections = projections_with({
+      modelSelection: {
+        lastUsed: { provider: 'deepseek', model: 'old' },
+        next: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+      },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
+    assert.deepEqual(result.meta, {
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'chat',
+      effort: 'high',
+      permission: 'workspace-write',
+    });
+  });
+
+  it('projectionの変更を通知する', async () => {
+    const metas: unknown[] = [];
+    const projections = projections_with({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
+    );
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    projections.set('permissions', { currentValue: 'danger-full-access' });
+    assert.deepEqual(metas, [{
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'chat',
+      permission: 'danger-full-access',
+    }]);
+  });
+
+  it('解放で購読を止める', async () => {
+    const projections = projections_with({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    assert.equal(projections.listenerCount('modelSelection'), 1);
+    assert.equal(projections.listenerCount('permissions'), 1);
+    await handlers['session.release']!('2', { sessionId: 's1' });
+    assert.equal(projections.listenerCount('modelSelection'), 0);
+    assert.equal(projections.listenerCount('permissions'), 0);
+  });
+
+  it('破棄で購読を止める', async () => {
+    const projections = projections_with({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers, dispose } = create_session_handlers(sessions_with({ retain: () => reference }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    dispose();
+    assert.equal(projections.listenerCount('modelSelection'), 0);
+    assert.equal(projections.listenerCount('permissions'), 0);
+  });
+
+  it('想定外の形は落とす', async () => {
+    const projections = projections_with({
+      modelSelection: { lastUsed: { provider: 'deepseek', model: 'fallback' }, next: { provider: '', model: 3 } },
+      permissions: { currentValue: 42 },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
+    assert.deepEqual(result.meta, { sessionId: 's1' });
+  });
+
+  it('同じセッションを開き直しても購読を増やさない', async () => {
+    const projections = projections_with({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    await handlers['session.open']!('2', { sessionId: 's1' });
+    assert.equal(projections.listenerCount('modelSelection'), 1);
+    assert.equal(projections.listenerCount('permissions'), 1);
+  });
+
+  it('projectionが無ければメタ通知を送らない', async () => {
+    const metas: unknown[] = [];
+    const { reference } = reference_with(binding_with(face_with({})));
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
+    );
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
+    assert.deepEqual(result.meta, { sessionId: 's1' });
+    assert.deepEqual(metas, []);
+  });
+
+  it('projection設定の失敗で解放し購読を残さない', async () => {
+    const stopped: string[] = [];
+    const faces = new Map<string, ObservableSnapshot<unknown>>();
+    const projections: ProjectionsFace = {
+      faceOf: (key: string) => {
+        const existing = faces.get(key);
+        if (existing !== undefined) return existing;
+        const face: ObservableSnapshot<unknown> = {
+          getSnapshot: () => undefined,
+          subscribe: () => {
+            if (key === 'permissions') throw new Error('subscribe failed');
+            return () => {
+              stopped.push(key);
+            };
+          },
+        };
+        faces.set(key, face);
+        return face;
+      },
+    };
+    const { reference, released } = reference_with(binding_with(face_with({ projections })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.equal(failure.code, ERROR_CODES.host_error);
+    assert.equal(failure.message, 'subscribe failed');
+    assert.deepEqual(stopped, ['modelSelection']);
+    assert.equal(released(), true);
+    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
+  });
+
+  it('projectionの読み出しが失敗しても解放する', async () => {
+    const model_face: ObservableSnapshot<unknown> = {
+      getSnapshot: () => undefined,
+      subscribe: () => () => {},
+    };
+    const projections: ProjectionsFace = {
+      faceOf: (key: string) => {
+        if (key === 'permissions') throw new Error('face failed');
+        return model_face;
+      },
+    };
+    const { reference, released } = reference_with(binding_with(face_with({ projections })));
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.equal(failure.code, ERROR_CODES.host_error);
+    assert.equal(failure.message, 'face failed');
+    assert.equal(released(), true);
+    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
+  });
+
+  it('初回窓の読み出しが失敗しても解放する', async () => {
+    const binding: SessionLink = {
+      sessionId: 's1',
+      session: face_with({}),
+      eventSource: {
+        getSnapshot: () => {
+          throw new Error('snapshot failed');
+        },
+        subscribe: () => () => {},
+      },
+    };
+    const { reference, released } = reference_with(binding);
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    assert.equal(failure.code, ERROR_CODES.host_error);
+    assert.equal(failure.message, 'snapshot failed');
+    assert.equal(released(), true);
+    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
+  });
+
+  it('変わった値が同じなら一度だけ通知する', async () => {
+    const metas: unknown[] = [];
+    const projections = projections_with({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
+      permissions: { currentValue: 'workspace-write' },
+    });
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
+    );
+    await handlers['session.open']!('1', { sessionId: 's1' });
+    projections.set_all({
+      modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'other' } },
+      permissions: { currentValue: 'danger-full-access' },
+    });
+    assert.deepEqual(metas, [{
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'other',
+      permission: 'danger-full-access',
+    }]);
   });
 
   it('開いた窓に閉じていないturnがあると作業中にする', async () => {
@@ -1063,6 +1305,7 @@ describe('session.openの初回窓', () => {
       state: { sessionId: 's1', status: 'busy', hasMore: false, revision: 7 },
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
       revision: 7,
+      meta: { sessionId: 's1' },
     });
   });
 });
@@ -1104,6 +1347,7 @@ describe('窓購読の通知', () => {
           seen.push(params);
         },
         state: () => {},
+        meta: () => {},
       },
     );
     await handlers['session.open']!('1', { sessionId: 's1' });
@@ -1130,6 +1374,7 @@ describe('窓購読の通知', () => {
           seen.push(params);
         },
         state: () => {},
+        meta: () => {},
       },
     );
     await handlers['session.open']!('1', { sessionId: 's1' });
@@ -1153,6 +1398,7 @@ describe('窓購読の状態通知', () => {
         state: (state: SessionStateView) => {
           states.push(state);
         },
+        meta: () => {},
       },
     };
   };

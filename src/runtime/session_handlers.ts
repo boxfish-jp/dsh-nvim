@@ -3,6 +3,7 @@ import {
   ERROR_CODES,
   make_error_response,
   make_response,
+  type SessionMetaParams,
   type CommandSummaryView,
   type ModelEffortView,
   type ModelFailureView,
@@ -132,6 +133,48 @@ const string_field = (value: unknown, key: string): string | undefined => {
   if (!is_record(value)) return undefined;
   const field = value[key];
   return non_empty(field) ? field : undefined;
+};
+
+const selection_of = (value: unknown): {
+  readonly provider: string | undefined;
+  readonly model: string | undefined;
+  readonly effort: string | undefined;
+} => {
+  if (!is_record(value)) return { provider: undefined, model: undefined, effort: undefined };
+  const chosen = value['next'] ?? value['lastUsed'];
+  return {
+    provider: string_field(chosen, 'provider'),
+    model: string_field(chosen, 'model'),
+    effort: string_field(chosen, 'reasoningEffort'),
+  };
+};
+
+const session_meta = (session_id: string, projections: ProjectionsFace): SessionMetaParams => {
+  const chosen = selection_of(projections?.faceOf('modelSelection').getSnapshot());
+  const permission = string_field(projections?.faceOf('permissions').getSnapshot(), 'currentValue');
+  return {
+    sessionId: session_id,
+    ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
+    ...(chosen.model === undefined ? {} : { model: chosen.model }),
+    ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
+    ...(permission === undefined ? {} : { permission }),
+  };
+};
+
+const same_meta = (left: SessionMetaParams, right: SessionMetaParams): boolean =>
+  left.sessionId === right.sessionId
+  && left.provider === right.provider
+  && left.model === right.model
+  && left.effort === right.effort
+  && left.permission === right.permission;
+
+const run_all_settled = (steps: readonly (() => void)[]): void => {
+  for (const step of steps) {
+    try {
+      step();
+    } catch {
+    }
+  }
 };
 
 const selection_view = (value: unknown): ModelSelectionView | undefined => {
@@ -277,17 +320,24 @@ export type SessionHandlerSet = {
   readonly dispose: () => void;
 };
 
+export type SessionHandlerSinks = SessionSinks & {
+  readonly meta: (params: SessionMetaParams) => void;
+};
+
 export const create_session_handlers = (
   sessions: SessionCatalog,
-  sinks: SessionSinks = { items: () => {}, state: () => {} },
+  sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {} },
 ): SessionHandlerSet => {
-  const retained = new Map<string, { readonly reference: SessionRetainer; readonly feed: SessionFeed }>();
+  const retained = new Map<string, {
+    readonly reference: SessionRetainer;
+    readonly feed: SessionFeed;
+    readonly stop_meta: () => void;
+  }>();
   const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session;
 
   const dispose = (): void => {
     for (const entry of retained.values()) {
-      entry.feed.dispose();
-      entry.reference.release();
+      run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()]);
     }
     retained.clear();
   };
@@ -343,6 +393,7 @@ export const create_session_handlers = (
           state: read.state,
           items: read.items,
           revision: read.revision,
+          meta: session_meta(session_id, existing.reference.binding.session.projections),
         });
       }
       let reference: SessionRetainer | undefined;
@@ -353,15 +404,44 @@ export const create_session_handlers = (
         reference?.release();
         return host_failure(id, cause);
       }
-      const feed = create_session_feed(session_id, reference.binding.eventSource, sinks);
-      retained.set(session_id, { reference, feed });
-      const read = feed.read();
-      return make_response(id, {
-        sessionId: session_id,
-        state: read.state,
-        items: read.items,
-        revision: read.revision,
-      });
+      const opened = reference;
+      const stops: Array<() => void> = [];
+      const stop_meta = (): void => {
+        while (stops.length > 0) {
+          try {
+            stops.pop()?.();
+          } catch {
+          }
+        }
+      };
+      let feed: SessionFeed | undefined;
+      try {
+        feed = create_session_feed(session_id, opened.binding.eventSource, sinks);
+        const projections = opened.binding.session.projections;
+        const meta = session_meta(session_id, projections);
+        let previous = meta;
+        const notify = (): void => {
+          const next = session_meta(session_id, projections);
+          if (same_meta(previous, next)) return;
+          previous = next;
+          sinks.meta(next);
+        };
+        stops.push(projections.faceOf('modelSelection').subscribe(notify));
+        stops.push(projections.faceOf('permissions').subscribe(notify));
+        retained.set(session_id, { reference: opened, feed, stop_meta });
+        const read = feed.read();
+        return make_response(id, {
+          sessionId: session_id,
+          state: read.state,
+          items: read.items,
+          revision: read.revision,
+          meta,
+        });
+      } catch (cause) {
+        if (retained.get(session_id)?.reference === opened) retained.delete(session_id);
+        run_all_settled([stop_meta, () => feed?.dispose(), () => opened.release()]);
+        return host_failure(id, cause);
+      }
     },
     'session.release': async (id, params) => {
       const session_id = field_of(params, 'sessionId');
@@ -369,8 +449,7 @@ export const create_session_handlers = (
       const entry = retained.get(session_id);
       if (entry === undefined) return missing_session(id, session_id);
       retained.delete(session_id);
-      entry.feed.dispose();
-      entry.reference.release();
+      run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()]);
       return make_response(id, { done: true });
     },
     'session.prompt': async (id, params) => {
