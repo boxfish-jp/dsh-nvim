@@ -2531,6 +2531,33 @@ describe('init open_session_state', function()
       check_eq(updates, 1)
     end)
   end)
+
+  it('再接続後に前の接続の状態を出さない', function()
+    with_stubs({}, nil, function()
+      local updates = 0
+      local fresh = connect_open({ status = 'busy', hasMore = false, turnStartedAt = 1234 }, {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+        update_statusline = function()
+          updates = updates + 1
+        end,
+      })
+      bridge_options.on_exit()
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
+      fresh.connect('http://y/?token=t')
+      check_eq(fresh.open_session_state(), nil)
+      bridge_options.on_notification('session.state', {
+        sessionId = 's1',
+        status = 'busy',
+        hasMore = false,
+        revision = 9,
+        turnStartedAt = 1234,
+      })
+      check_eq(fresh.open_session_state(), nil)
+      check_eq(updates, 1)
+    end)
+  end)
 end)
 
 describe('init pending と neo-tree 読み直し', function()

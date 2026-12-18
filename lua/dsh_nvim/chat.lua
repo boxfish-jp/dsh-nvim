@@ -1083,7 +1083,11 @@ local function apply_statusline()
   if status_timer ~= nil then
     return
   end
-  status_timer = vim.uv.new_timer()
+  local timer = vim.uv.new_timer()
+  if timer == nil then
+    return
+  end
+  status_timer = timer
   status_timer:start(STATUS_INTERVAL_MS, STATUS_INTERVAL_MS, function()
     vim.schedule(apply_statusline)
   end)

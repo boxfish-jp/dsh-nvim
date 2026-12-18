@@ -65,6 +65,14 @@ local function refresh_chat_statusline()
   end
 end
 
+local function drop_open_session()
+  if mirror.open == nil then
+    return
+  end
+  state.release(mirror)
+  refresh_chat_statusline()
+end
+
 local function refresh_current()
   if mirror.open == nil then
     return
@@ -427,7 +435,7 @@ function init.connect(url)
       command_list_warned = false
       if handle ~= nil then
         handle = nil
-        refresh_chat_statusline()
+        drop_open_session()
         ui.show_error('切断されました。:DshConnect <url> で再接続してください')
       end
     end,
@@ -1351,7 +1359,7 @@ function init.shutdown()
     connection_generation = connection_generation + 1
     rpc_handle.close()
     handle = nil
-    refresh_chat_statusline()
+    drop_open_session()
     command_cache = { sessionId = nil, commands = {} }
     pending_commands = {}
     command_list_warned = false

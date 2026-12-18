@@ -40,10 +40,9 @@ export type SessionFeed = {
   readonly dispose: () => void
 }
 
-export type WindowTurnState = {
-  readonly status: SessionStatus
-  readonly startedAt?: number
-}
+export type WindowTurnState =
+  | { readonly status: 'busy'; readonly startedAt?: number }
+  | { readonly status: 'idle' | 'error' }
 
 export const window_turn_state = (entries: readonly SessionEventLikeEntry[]): WindowTurnState => {
   const open = new Map<number, number | undefined>()
@@ -76,6 +75,17 @@ const same_state = (left: SessionStateView, right: SessionStateView): boolean =>
 
 export type TurnClock = () => number
 
+const turn_started_at = (
+  turn: WindowTurnState,
+  previous: SessionStateView | undefined,
+  now: TurnClock,
+): number | undefined => {
+  if (turn.status !== 'busy') return undefined
+  if (turn.startedAt !== undefined) return turn.startedAt
+  if (previous !== undefined && previous.status === 'busy') return previous.turnStartedAt ?? now()
+  return now()
+}
+
 export const create_session_feed = (
   session_id: string,
   source: SessionEventFeed,
@@ -84,17 +94,9 @@ export const create_session_feed = (
 ): SessionFeed => {
   let previous: readonly TranscriptItem[] | undefined
   let previous_state: SessionStateView | undefined
-  let fallback_started_at: number | undefined
   const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {
     const turn = window_turn_state(snapshot.entries)
-    if (turn.status !== 'busy') {
-      fallback_started_at = undefined
-    } else if (turn.startedAt !== undefined) {
-      fallback_started_at = turn.startedAt
-    } else if (fallback_started_at === undefined) {
-      fallback_started_at = now()
-    }
-    const started_at = turn.status === 'busy' ? (turn.startedAt ?? fallback_started_at) : undefined
+    const started_at = turn_started_at(turn, previous_state, now)
     return {
       sessionId: session_id,
       status: turn.status,
