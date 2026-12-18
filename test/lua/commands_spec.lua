@@ -9,9 +9,7 @@ local notified
 
 package.loaded['dsh_nvim.bridge'] = {
   open = function(options, on_ready)
-    on_ready(nil, { request = function()
-    end, close = function()
-    end })
+    on_ready(nil, { request = function() end, close = function() end })
   end,
 }
 
@@ -59,9 +57,22 @@ describe('plugin commands', function()
       dofile('plugin/dsh_nvim.lua')
       local commands = vim.api.nvim_get_commands({})
       for _, name in ipairs({
-        'DshConnect', 'DshList', 'DshRefresh', 'DshNew', 'DshSearch', 'DshOpen',
-        'DshRelease', 'DshPrompt', 'DshChat', 'DshCancel', 'DshOlder', 'DshRename', 'DshShutdown',
-        'DshCommand', 'DshModel', 'DshPermission',
+        'DshConnect',
+        'DshList',
+        'DshRefresh',
+        'DshNew',
+        'DshSearch',
+        'DshOpen',
+        'DshRelease',
+        'DshPrompt',
+        'DshChat',
+        'DshCancel',
+        'DshOlder',
+        'DshRename',
+        'DshShutdown',
+        'DshCommand',
+        'DshModel',
+        'DshPermission',
       }) do
         check_true(commands[name] ~= nil)
         check_true(type(commands[name].definition) == 'string' and commands[name].definition ~= '')

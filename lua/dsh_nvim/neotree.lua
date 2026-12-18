@@ -123,8 +123,8 @@ local function session_node(entry, cwd)
   }
 end
 
-local function dir_limit(limits, cwd)
-  local value = limits and limits[cwd]
+local function dir_limit(overrides, cwd)
+  local value = overrides and overrides[cwd]
   if type(value) == 'number' and value > 0 then
     return value
   end
@@ -139,7 +139,7 @@ local function more_node(cwd, hidden)
   }
 end
 
-local function to_nodes(entries, empty_name, limits)
+local function to_nodes(entries, empty_name, limit_overrides)
   local by_cwd = {}
   local dirs = {}
   for _, entry in ipairs(entries) do
@@ -162,7 +162,7 @@ local function to_nodes(entries, empty_name, limits)
     end
   end
   for _, dir in ipairs(dirs) do
-    local limit = dir_limit(limits, dir.cwd)
+    local limit = dir_limit(limit_overrides, dir.cwd)
     local total = #dir.children
     if total > limit then
       local kept = {}
@@ -324,7 +324,11 @@ neotree.commands = {
 }
 
 local common_commands_ok, common_commands = pcall(require, 'neo-tree.sources.common.commands')
-if common_commands_ok and type(common_commands) == 'table' and type(common_commands._add_common_commands) == 'function' then
+if
+  common_commands_ok
+  and type(common_commands) == 'table'
+  and type(common_commands._add_common_commands) == 'function'
+then
   common_commands._add_common_commands(neotree.commands, '^close_window$')
   common_commands._add_common_commands(neotree.commands, '^cancel$')
   common_commands._add_common_commands(neotree.commands, '^show_help$')
@@ -356,7 +360,7 @@ local function on_buffer_enter()
   end
 end
 
-neotree.setup = function(config, global_config)
+neotree.setup = function(_config, _global_config)
   if not pcall(require, 'neo-tree.sources.manager') then
     ui.show_error('neo-tree がありません')
     return
@@ -384,7 +388,7 @@ function neotree.refresh()
   end
 end
 
-neotree.navigate = function(state, path, path_to_reveal, callback, async)
+neotree.navigate = function(state, _path, _path_to_reveal, callback, _async)
   local renderer = require('neo-tree.ui.renderer')
   local function done()
     if type(callback) == 'function' then

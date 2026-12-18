@@ -1,10 +1,10 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
-import { AttachmentId } from '@deepseek-ai/dsh-attachment';
-import type { SessionEvent } from '@deepseek-ai/dsh-session/types';
-import { brandString } from '@deepseek-ai/dsh-brand';
-import type { CommandId } from '@deepseek-ai/dsh-commands';
+import { describe, it } from 'vitest'
+import assert from 'node:assert/strict'
+import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { CommandId } from '@deepseek-ai/dsh-commands'
 import {
   assistant_event,
   attempt_event,
@@ -18,55 +18,47 @@ import {
   turn_end,
   turn_start,
   user_event,
-} from '../support/events.ts';
-import { diff_items, project_entries } from '../../src/view/transcript.ts';
-import type { TranscriptItem } from '../../src/wire/protocol.ts';
-import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export';
+} from '../support/events.ts'
+import { diff_items, project_entries } from '../../src/view/transcript.ts'
+import type { TranscriptItem } from '../../src/wire/protocol.ts'
+import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export'
 
-const item_kinds = (items: readonly TranscriptItem[]): readonly string[] =>
-  items.map((item) => item.kind);
+const item_kinds = (items: readonly TranscriptItem[]): readonly string[] => items.map((item) => item.kind)
 
 const command_run = (seq: number, command_id: CommandId, name: string): SessionEvent => ({
   type: 'command/run',
   seq: seq_of(seq),
   time: seq,
   data: { commandId: command_id, name, source: { kind: 'user' } },
-});
+})
 
-const command_done = (
-  seq: number,
-  command_id: CommandId,
-  kind: 'success' | 'error',
-  text?: string,
-): SessionEvent => ({
+const command_done = (seq: number, command_id: CommandId, kind: 'success' | 'error', text?: string): SessionEvent => ({
   type: 'command/done',
   seq: seq_of(seq),
   time: seq,
   data: { commandId: command_id, kind, ...(text === undefined ? {} : { text }) },
-});
+})
 
 describe('project_entriesのuser行', () => {
   it('人間の発話を行にする', () => {
-    const items = project_entries([durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]);
-    assert.deepEqual(items, [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }]);
-  });
+    const items = project_entries([durable(turn_start(1, 0)), durable(user_event(2, 'hi'))])
+    assert.deepEqual(items, [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }])
+  })
 
   it('人間以外のuserメッセージを落とす', () => {
-    const items = project_entries([durable(user_event(2, 'ctx', false))]);
-    assert.deepEqual(items, []);
-  });
+    const items = project_entries([durable(user_event(2, 'ctx', false))])
+    assert.deepEqual(items, [])
+  })
 
   it('空の発話を落とす', () => {
-    const items = project_entries([durable(user_event(2, '  \n  '))]);
-    assert.deepEqual(items, []);
-  });
+    const items = project_entries([durable(user_event(2, '  \n  '))])
+    assert.deepEqual(items, [])
+  })
 
   it('置換された発話を縮約通知にする', () => {
-    const items = project_entries([durable(user_event(2, 'hi', true, [2, 2]))]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e2', seq: 2, level: 'info', text: 'context compacted' },
-    ]);
-  });
+    const items = project_entries([durable(user_event(2, 'hi', true, [2, 2]))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e2', seq: 2, level: 'info', text: 'context compacted' }])
+  })
 
   it('添付の表示名を行に入れる', () => {
     const event: SessionEvent = {
@@ -93,102 +85,93 @@ describe('project_entriesのuser行', () => {
         source: { kind: 'user' },
       },
       surfaceOp: 'append',
-    };
-    const items = project_entries([durable(event)]);
-    assert.equal(items.length, 1);
-    const row = items[0];
-    assert.ok(row !== undefined && row.kind === 'user');
-    assert.ok(row.kind === 'user' && row.text.includes('[Image: pic.png (10×20, 30 bytes)]'));
-  });
-});
+    }
+    const items = project_entries([durable(event)])
+    assert.equal(items.length, 1)
+    const row = items[0]
+    assert.ok(row !== undefined && row.kind === 'user')
+    assert.ok(row.kind === 'user' && row.text.includes('[Image: pic.png (10×20, 30 bytes)]'))
+  })
+})
 
 describe('project_entriesのassistant行', () => {
   it('応答文を行にする', () => {
-    const items = project_entries([durable(assistant_event(3, [text_block('hello')]))]);
-    assert.deepEqual(items, [
-      { kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false },
-    ]);
-  });
+    const items = project_entries([durable(assistant_event(3, [text_block('hello')]))])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false }])
+  })
 
   it('推論だけの応答をthinking行にする', () => {
-    const items = project_entries([
-      durable(assistant_event(3, [{ type: 'reasoning', text: 'hmm' }])),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'hmm', streaming: false },
-    ]);
-  });
+    const items = project_entries([durable(assistant_event(3, [{ type: 'reasoning', text: 'hmm' }]))])
+    assert.deepEqual(items, [{ kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'hmm', streaming: false }])
+  })
 
   it('本文のない応答を落とす', () => {
-    const items = project_entries([durable(assistant_event(3, []))]);
-    assert.deepEqual(items, []);
-  });
+    const items = project_entries([durable(assistant_event(3, []))])
+    assert.deepEqual(items, [])
+  })
 
   it('置換された応答を縮約通知にする', () => {
-    const items = project_entries([durable(assistant_event(3, [text_block('hello')], [3, 3]))]);
-    assert.deepEqual(item_kinds(items), ['notice']);
-  });
-});
+    const items = project_entries([durable(assistant_event(3, [text_block('hello')], [3, 3]))])
+    assert.deepEqual(item_kinds(items), ['notice'])
+  })
+})
 
 describe('project_entriesのthinking行', () => {
   it('推論は本文より前にまとめる', () => {
     const items = project_entries([
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: 'why' },
-        text_block('done'),
-      ])),
-    ]);
+      durable(assistant_event(3, [{ type: 'reasoning', text: 'why' }, text_block('done')])),
+    ])
     assert.deepEqual(items, [
       { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'why', streaming: false },
       { kind: 'assistant', id: 'e3', seq: 3, text: 'done', streaming: false },
-    ]);
-  });
+    ])
+  })
 
   it('複数の推論ブロックを本文より前にまとめる', () => {
     const items = project_entries([
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: 'first' },
-        { type: 'reasoning', text: ' \n ' },
-        text_block('mid'),
-        { type: 'reasoning', text: 'second' },
-      ])),
-    ]);
+      durable(
+        assistant_event(3, [
+          { type: 'reasoning', text: 'first' },
+          { type: 'reasoning', text: ' \n ' },
+          text_block('mid'),
+          { type: 'reasoning', text: 'second' },
+        ]),
+      ),
+    ])
     assert.deepEqual(items, [
       { kind: 'thinking', id: 'e3:thinking:0', seq: 3, text: 'first', streaming: false },
       { kind: 'thinking', id: 'e3:thinking:2', seq: 3, text: 'second', streaming: false },
       { kind: 'assistant', id: 'e3', seq: 3, text: 'mid', streaming: false },
-    ]);
-  });
+    ])
+  })
 
   it('空白だけの推論を落とす', () => {
     const items = project_entries([
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: '  \n ' },
-        { type: 'reasoning', text: '' },
-        text_block('done'),
-      ])),
-    ]);
-    assert.deepEqual(item_kinds(items), ['assistant']);
-  });
+      durable(
+        assistant_event(3, [{ type: 'reasoning', text: '  \n ' }, { type: 'reasoning', text: '' }, text_block('done')]),
+      ),
+    ])
+    assert.deepEqual(item_kinds(items), ['assistant'])
+  })
 
   it('reasoning-deltaをstreamingなthinking行にする', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'part ' }),
       live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'whole' }),
-    ]);
+    ])
     assert.deepEqual(items, [
       { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'part whole', streaming: true },
-    ]);
-  });
+    ])
+  })
 
   it('空白だけのreasoning-deltaを落とす', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: '  \n ' }),
-    ]);
-    assert.deepEqual(items, []);
-  });
+    ])
+    assert.deepEqual(items, [])
+  })
 
   it('block-endのreasoningでliveなthinking行を確定する', () => {
     const items = project_entries([
@@ -199,11 +182,9 @@ describe('project_entriesのthinking行', () => {
         index: 0,
         block: { type: 'reasoning', text: 'final' },
       }),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'final', streaming: true },
-    ]);
-  });
+    ])
+    assert.deepEqual(items, [{ kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'final', streaming: true }])
+  })
 
   it('block-endで閉じたindexへの追随と二重のblock-endを無視する', () => {
     const items = project_entries([
@@ -219,11 +200,9 @@ describe('project_entriesのthinking行', () => {
         index: 0,
         block: { type: 'reasoning', text: 'second' },
       }),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'locked', streaming: true },
-    ]);
-  });
+    ])
+    assert.deepEqual(items, [{ kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'locked', streaming: true }])
+  })
 
   it('複数のreasoningブロックを初出順に保持する', () => {
     const items = project_entries([
@@ -235,55 +214,48 @@ describe('project_entriesのthinking行', () => {
         index: 1,
         block: { type: 'reasoning', text: 'Bfinal' },
       }),
-    ]);
+    ])
     assert.deepEqual(items, [
       { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'Bfinal\n\nA', streaming: true },
-    ]);
-  });
+    ])
+  })
 
   it('確定した推論がある場合はliveなthinking行を出さない', () => {
     const before = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'thinking' }),
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: 'thinking done' },
-        text_block('answer'),
-      ])),
-    ]);
+      durable(assistant_event(3, [{ type: 'reasoning', text: 'thinking done' }, text_block('answer')])),
+    ])
     assert.deepEqual(
       before.map((item) => item.id),
       ['e3:thinking:0', 'e3'],
-    );
+    )
     const after = project_entries([
       durable(turn_start(1, 0)),
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: 'thinking done' },
-        text_block('answer'),
-      ])),
-    ]);
-    assert.deepEqual(item_kinds(after), ['thinking', 'assistant']);
-    assert.deepEqual(diff_items(before, after), { kind: 'append', items: [] });
-  });
+      durable(assistant_event(3, [{ type: 'reasoning', text: 'thinking done' }, text_block('answer')])),
+    ])
+    assert.deepEqual(item_kinds(after), ['thinking', 'assistant'])
+    assert.deepEqual(diff_items(before, after), { kind: 'append', items: [] })
+  })
 
   it('別stepの確定した推論はliveなthinking行を消さない', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
-      durable(assistant_event(3, [
-        { type: 'reasoning', text: 'done thinking' },
-        text_block('answer'),
-      ], undefined, 0, 0)),
+      durable(
+        assistant_event(3, [{ type: 'reasoning', text: 'done thinking' }, text_block('answer')], undefined, 0, 0),
+      ),
       live_chunk(4.5, 'a2', { type: 'reasoning-delta', index: 0, text: 'still thinking' }, 0, 1),
-    ]);
+    ])
     assert.deepEqual(
       items.map((item) => item.id),
       ['e3:thinking:0', 'e3', 'live-thinking:a2'],
-    );
-  });
-});
+    )
+  })
+})
 
 describe('project_entriesのtool行', () => {
   it('呼び出しを実行中カードにする', () => {
-    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{"cmd":"ls"}'))]);
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{"cmd":"ls"}'))])
     assert.deepEqual(items, [
       {
         kind: 'tool',
@@ -293,24 +265,22 @@ describe('project_entriesのtool行', () => {
         status: 'running',
         text: '{"cmd":"ls"}',
       },
-    ]);
-  });
+    ])
+  })
 
   it('結果でカードを完了にする', () => {
     const items = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
       durable(tool_result_event(5, 'c1', 'a.txt')),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt' },
-    ]);
-  });
+    ])
+    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt' }])
+  })
 
   it('失敗結果をerrorにして理由を残す', () => {
     const items = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
       durable(tool_result_event(5, 'c1', '', true, undefined, 'nope')),
-    ]);
+    ])
     assert.deepEqual(items, [
       {
         kind: 'tool',
@@ -320,14 +290,14 @@ describe('project_entriesのtool行', () => {
         status: 'error',
         text: 'Error: nope',
       },
-    ]);
-  });
+    ])
+  })
 
   it('本文と理由がある失敗は両方残す', () => {
     const items = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
       durable(tool_result_event(5, 'c1', 'partial', true, undefined, 'nope')),
-    ]);
+    ])
     assert.deepEqual(items, [
       {
         kind: 'tool',
@@ -337,102 +307,105 @@ describe('project_entriesのtool行', () => {
         status: 'error',
         text: 'partial\n\nError: nope',
       },
-    ]);
-  });
+    ])
+  })
 
   it('呼び出しの無い結果をunknownで拾う', () => {
-    const items = project_entries([durable(tool_result_event(5, 'c9', 'out'))]);
-    assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c9', seq: 5, name: 'unknown', status: 'done', text: 'out' },
-    ]);
-  });
+    const items = project_entries([durable(tool_result_event(5, 'c9', 'out'))])
+    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c9', seq: 5, name: 'unknown', status: 'done', text: 'out' }])
+  })
 
   it('descriptionをtitleにして結果の後も保持する', () => {
-    const args = '{"description":"list files","cmd":"ls"}';
-    const called = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    const args = '{"description":"list files","cmd":"ls"}'
+    const called = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(called, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'list files' },
-    ]);
+    ])
     const done = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', args)),
       durable(tool_result_event(5, 'c1', 'a.txt')),
-    ]);
+    ])
     assert.deepEqual(done, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'done', text: 'a.txt', title: 'list files' },
-    ]);
-  });
+    ])
+  })
 
   it('descriptionの空白を畳んでtitleにする', () => {
-    const args = '{"description":"  run   ls\\n -la\\t "}';
-    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    const args = '{"description":"  run   ls\\n -la\\t "}'
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(items, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls -la' },
-    ]);
-  });
+    ])
+  })
 
   it('descriptionの制御文字を空白にしてtitleにする', () => {
-    const args = '{"description":"run\\u0007ls\\u001b[31m\\u007f done"}';
-    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
+    const args = '{"description":"run\\u0007ls\\u001b[31m\\u007f done"}'
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
     assert.deepEqual(items, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args, title: 'run ls [31m done' },
-    ]);
-    const control_only = '{"description":"\\u0000\\u0007"}';
-    const control_items = project_entries([durable(tool_call_event(4, 'c1', 'bash', control_only))]);
+    ])
+    const control_only = '{"description":"\\u0000\\u0007"}'
+    const control_items = project_entries([durable(tool_call_event(4, 'c1', 'bash', control_only))])
     assert.deepEqual(control_items, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: control_only },
-    ]);
-  });
+    ])
+    const c1_control = '{"description":"a\\u0085b"}'
+    const c1_items = project_entries([durable(tool_call_event(5, 'c2', 'bash', c1_control))])
+    assert.deepEqual(c1_items, [
+      { kind: 'tool', id: 'tool:c2', seq: 5, name: 'bash', status: 'running', text: c1_control, title: 'a b' },
+    ])
+  })
 
   it('壊れたJSONの引数にはtitleを付けない', () => {
-    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{broken'))]);
-    assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{broken' },
-    ]);
-  });
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', '{broken'))])
+    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{broken' }])
+  })
 
   it('argumentsがrecordでない場合はtitleを付けない', () => {
     for (const args of ['["description"]', '"text"', 'null']) {
-      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
-      assert.deepEqual(items, [
-        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
-      ]);
+      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
+      assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
     }
-  });
+  })
 
   it('descriptionが文字列でない場合はtitleを付けない', () => {
     for (const value of ['42', 'null', '{}', '[]', 'true']) {
-      const args = `{"description":${value}}`;
-      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
-      assert.deepEqual(items, [
-        { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
-      ]);
+      const args = `{"description":${value}}`
+      const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
+      assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
     }
-  });
+  })
 
   it('空白だけのdescriptionにはtitleを付けない', () => {
-    const args = '{"description":"  \\n "}';
-    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))]);
-    assert.deepEqual(items, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args },
-    ]);
-  });
+    const args = '{"description":"  \\n "}'
+    const items = project_entries([durable(tool_call_event(4, 'c1', 'bash', args))])
+    assert.deepEqual(items, [{ kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: args }])
+  })
 
   it('tool/callの更新でtitleを付け外しする', () => {
     const with_title = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{}')),
       durable(tool_call_event(5, 'c1', 'bash', '{"description":"now"}')),
-    ]);
+    ])
     assert.deepEqual(with_title, [
-      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{"description":"now"}', title: 'now' },
-    ]);
+      {
+        kind: 'tool',
+        id: 'tool:c1',
+        seq: 4,
+        name: 'bash',
+        status: 'running',
+        text: '{"description":"now"}',
+        title: 'now',
+      },
+    ])
     const without_title = project_entries([
       durable(tool_call_event(4, 'c1', 'bash', '{"description":"first"}')),
       durable(tool_call_event(5, 'c1', 'bash', '{}')),
-    ]);
+    ])
     assert.deepEqual(without_title, [
       { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', text: '{}' },
-    ]);
-  });
+    ])
+  })
 
   it('壊れた断片の引数にはtitleを付けず揃えば付ける', () => {
     const partial = project_entries([
@@ -443,10 +416,10 @@ describe('project_entriesのtool行', () => {
         name: 'bash',
         argumentsDelta: '{"desc',
       }),
-    ]);
+    ])
     assert.deepEqual(partial, [
       { kind: 'tool', id: 'live:a1:c1', seq: 2.5, name: 'bash', status: 'running', text: '{"desc' },
-    ]);
+    ])
     const completed = project_entries([
       live_chunk(2.5, 'a1', {
         type: 'tool-call-delta',
@@ -460,136 +433,115 @@ describe('project_entriesのtool行', () => {
         index: 0,
         block: tool_call_block('c1', 'bash', '{"description":"do it"}'),
       }),
-    ]);
+    ])
     assert.deepEqual(completed, [
-      { kind: 'tool', id: 'live:a1:c1', seq: 2.6, name: 'bash', status: 'running', text: '{"description":"do it"}', title: 'do it' },
-    ]);
-  });
+      {
+        kind: 'tool',
+        id: 'live:a1:c1',
+        seq: 2.6,
+        name: 'bash',
+        status: 'running',
+        text: '{"description":"do it"}',
+        title: 'do it',
+      },
+    ])
+  })
 
   it('置換された結果を縮約通知にする', () => {
-    const items = project_entries([durable(tool_result_event(5, 'c1', 'out', false, [5, 5]))]);
-    assert.deepEqual(item_kinds(items), ['notice']);
-  });
+    const items = project_entries([durable(tool_result_event(5, 'c1', 'out', false, [5, 5]))])
+    assert.deepEqual(item_kinds(items), ['notice'])
+  })
 
   it('tool/callイベントを正としassistantのblockより優先する', () => {
     const items = project_entries([
-      durable(assistant_event(3, [
-        text_block('run it'),
-        tool_call_block('c1', 'echo-block', '{"x":1}'),
-      ])),
+      durable(assistant_event(3, [text_block('run it'), tool_call_block('c1', 'echo-block', '{"x":1}')])),
       durable(tool_call_event(4, 'c1', 'bash-event', '{"y":2}')),
       durable(tool_result_event(5, 'c1', 'done')),
-    ]);
-    const tool = items.find((item) => item.kind === 'tool');
-    assert.ok(tool !== undefined && tool.kind === 'tool');
-    assert.equal(tool.kind === 'tool' && tool.name, 'bash-event');
-    assert.equal(tool.kind === 'tool' && tool.text, 'done');
-  });
-});
+    ])
+    const tool = items.find((item) => item.kind === 'tool')
+    assert.ok(tool !== undefined && tool.kind === 'tool')
+    assert.equal(tool.kind === 'tool' && tool.name, 'bash-event')
+    assert.equal(tool.kind === 'tool' && tool.text, 'done')
+  })
+})
 
 describe('project_entriesのturn通知', () => {
   it('中断をwarnにする', () => {
-    const items = project_entries([
-      durable(turn_end(9, 0, { kind: 'aborted', reason: { kind: 'user' } })),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e9', seq: 9, level: 'warn', text: 'turn interrupted' },
-    ]);
-  });
+    const items = project_entries([durable(turn_end(9, 0, { kind: 'aborted', reason: { kind: 'user' } }))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e9', seq: 9, level: 'warn', text: 'turn interrupted' }])
+  })
 
   it('失敗をerrorにして文言を残す', () => {
-    const items = project_entries([
-      durable(turn_end(9, 0, { kind: 'error', error: { message: 'boom', code: 'E1' } })),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e9', seq: 9, level: 'error', text: 'turn failed: boom' },
-    ]);
-  });
+    const items = project_entries([durable(turn_end(9, 0, { kind: 'error', error: { message: 'boom', code: 'E1' } }))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e9', seq: 9, level: 'error', text: 'turn failed: boom' }])
+  })
 
   it('完了と停止では行を作らない', () => {
     const items = project_entries([
       durable(turn_end(9, 0, { kind: 'completed' })),
       durable(turn_end(10, 1, { kind: 'blocked' })),
-    ]);
-    assert.deepEqual(items, []);
-  });
+    ])
+    assert.deepEqual(items, [])
+  })
 
   it('再試行をinfoにする', () => {
-    const items = project_entries([durable(attempt_event(6, 2))]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'model retried (step 2)' },
-    ]);
-  });
-});
+    const items = project_entries([durable(attempt_event(6, 2))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'model retried (step 2)' }])
+  })
+})
 
 describe('project_entriesのcommand通知', () => {
   it('runとdoneを対応させてnoticeにする', () => {
-    const id = brandString<CommandId>('cmd-1');
+    const id = brandString<CommandId>('cmd-1')
     const items = project_entries([
       durable(command_run(5, id, 'compact')),
       durable(command_done(6, id, 'success', '12 items condensed')),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/compact: 12 items condensed' },
-    ]);
-  });
+    ])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/compact: 12 items condensed' }])
+  })
 
   it('runが無ければdoneの文言だけにする', () => {
-    const id = brandString<CommandId>('cmd-1');
-    const items = project_entries([durable(command_done(6, id, 'success', 'done'))]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'done' },
-    ]);
-  });
+    const id = brandString<CommandId>('cmd-1')
+    const items = project_entries([durable(command_done(6, id, 'success', 'done'))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'info', text: 'done' }])
+  })
 
   it('失敗をerrorにする', () => {
-    const id = brandString<CommandId>('cmd-1');
+    const id = brandString<CommandId>('cmd-1')
     const items = project_entries([
       durable(command_run(5, id, 'permission')),
       durable(command_done(6, id, 'error', 'unknown preset')),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'error', text: '/permission: unknown preset' },
-    ]);
-  });
+    ])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'error', text: '/permission: unknown preset' }])
+  })
 
   it('文言が無ければkindにする', () => {
-    const id = brandString<CommandId>('cmd-1');
-    const items = project_entries([
-      durable(command_run(5, id, 'goal')),
-      durable(command_done(6, id, 'success')),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' },
-    ]);
-  });
+    const id = brandString<CommandId>('cmd-1')
+    const items = project_entries([durable(command_run(5, id, 'goal')), durable(command_done(6, id, 'success'))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' }])
+  })
 
   it('空の文言はkindにする', () => {
-    const id = brandString<CommandId>('cmd-1');
-    const items = project_entries([
-      durable(command_run(5, id, 'goal')),
-      durable(command_done(6, id, 'success', '')),
-    ]);
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' },
-    ]);
-  });
+    const id = brandString<CommandId>('cmd-1')
+    const items = project_entries([durable(command_run(5, id, 'goal')), durable(command_done(6, id, 'success', ''))])
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e6', seq: 6, level: 'info', text: '/goal: success' }])
+  })
 
   it('commandIdごとに対応させる', () => {
-    const first = brandString<CommandId>('cmd-1');
-    const second = brandString<CommandId>('cmd-2');
+    const first = brandString<CommandId>('cmd-1')
+    const second = brandString<CommandId>('cmd-2')
     const items = project_entries([
       durable(command_run(5, first, 'compact')),
       durable(command_run(6, second, 'permission')),
       durable(command_done(7, second, 'success', 'workspace-write')),
       durable(command_done(8, first, 'success', 'saved')),
-    ]);
+    ])
     assert.deepEqual(items, [
       { kind: 'notice', id: 'e7', seq: 7, level: 'info', text: '/permission: workspace-write' },
       { kind: 'notice', id: 'e8', seq: 8, level: 'info', text: '/compact: saved' },
-    ]);
-  });
-});
+    ])
+  })
+})
 
 describe('project_entriesのlive行', () => {
   it('到着順に文を畳む', () => {
@@ -597,7 +549,7 @@ describe('project_entriesのlive行', () => {
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half ' }),
       live_chunk(2.6, 'a1', { type: 'text-delta', index: 1, text: 'done' }),
-    ]);
+    ])
     assert.deepEqual(items, [
       {
         kind: 'assistant',
@@ -606,15 +558,15 @@ describe('project_entriesのlive行', () => {
         text: 'half done',
         streaming: true,
       },
-    ]);
-  });
+    ])
+  })
 
   it('推論をthinking行に分ける', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'reasoning-delta', index: 0, text: 'think ' }),
       live_chunk(2.6, 'a1', { type: 'text-delta', index: 1, text: 'answer' }),
-    ]);
+    ])
     assert.deepEqual(items, [
       { kind: 'thinking', id: 'live-thinking:a1', seq: 2.5, text: 'think ', streaming: true },
       {
@@ -624,20 +576,20 @@ describe('project_entriesのlive行', () => {
         text: 'answer',
         streaming: true,
       },
-    ]);
-  });
+    ])
+  })
 
   it('本文が先に届いた場合はassistant行を先にする', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'text-delta', index: 1, text: 'answer' }),
       live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'think' }),
-    ]);
+    ])
     assert.deepEqual(
       items.map((item) => item.id),
       ['live:a1', 'live-thinking:a1'],
-    );
-  });
+    )
+  })
 
   it('tool呼び出しを実行中カードにする', () => {
     const items = project_entries([
@@ -654,7 +606,7 @@ describe('project_entriesのlive行', () => {
         id: ToolCallId('c1'),
         argumentsDelta: 'd"}',
       }),
-    ]);
+    ])
     assert.deepEqual(items, [
       {
         kind: 'tool',
@@ -664,26 +616,23 @@ describe('project_entriesのlive行', () => {
         status: 'running',
         text: '{"cmd"}',
       },
-    ]);
-  });
+    ])
+  })
 
   it('確定文でlive行を置き換える', () => {
     const before = project_entries([
       durable(turn_start(1, 0)),
       live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' }),
       durable(assistant_event(3, [text_block('half done')])),
-    ]);
+    ])
     assert.deepEqual(
       before.map((item) => item.id),
       ['live:a1', 'e3'],
-    );
-    const after = project_entries([
-      durable(turn_start(1, 0)),
-      durable(assistant_event(3, [text_block('half done')])),
-    ]);
-    assert.deepEqual(item_kinds(after), ['assistant']);
-    assert.equal(diff_items(before, after).kind, 'replace');
-  });
+    )
+    const after = project_entries([durable(turn_start(1, 0)), durable(assistant_event(3, [text_block('half done')]))])
+    assert.deepEqual(item_kinds(after), ['assistant'])
+    assert.equal(diff_items(before, after).kind, 'replace')
+  })
 
   it('live行をseq順に混ぜる', () => {
     const items = project_entries([
@@ -691,25 +640,25 @@ describe('project_entriesのlive行', () => {
       durable(user_event(2, 'hi')),
       live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'typing' }),
       durable(assistant_event(4, [text_block('done')])),
-    ]);
+    ])
     assert.deepEqual(
       items.map((item) => item.id),
       ['e2', 'live:a1', 'e4'],
-    );
-  });
+    )
+  })
 
   it('同値seqは確定行を先にする', () => {
     const items = project_entries([
       durable(turn_start(1, 0)),
       durable(assistant_event(3, [text_block('done')])),
       live_chunk(3, 'a1', { type: 'text-delta', index: 0, text: 'typing' }),
-    ]);
+    ])
     assert.deepEqual(
       items.map((item) => item.id),
       ['e3', 'live:a1'],
-    );
-  });
-});
+    )
+  })
+})
 
 describe('diff_items', () => {
   const row = (id: string, text: string): TranscriptItem => ({
@@ -717,28 +666,28 @@ describe('diff_items', () => {
     id,
     seq: 1,
     text,
-  });
+  })
 
   it('末尾の追加をappendにする', () => {
     assert.deepEqual(diff_items([row('e1', 'a')], [row('e1', 'a'), row('e2', 'b')]), {
       kind: 'append',
       items: [row('e2', 'b')],
-    });
-  });
+    })
+  })
 
   it('同一なら空のappendにする', () => {
     assert.deepEqual(diff_items([row('e1', 'a')], [row('e1', 'a')]), {
       kind: 'append',
       items: [],
-    });
-  });
+    })
+  })
 
   it('途中の変化をreplaceにする', () => {
     assert.deepEqual(diff_items([row('e1', 'a')], [row('e1', 'changed')]), {
       kind: 'replace',
       items: [row('e1', 'changed')],
-    });
-  });
+    })
+  })
 
   it('実行中から完了への変化をreplaceにする', () => {
     const running: TranscriptItem = {
@@ -748,11 +697,11 @@ describe('diff_items', () => {
       name: 'bash',
       status: 'running',
       text: '{}',
-    };
-    const done: TranscriptItem = { ...running, status: 'done', text: 'out' };
-    assert.deepEqual(diff_items([running], [done]), { kind: 'replace', items: [done] });
-  });
-});
+    }
+    const done: TranscriptItem = { ...running, status: 'done', text: 'out' }
+    assert.deepEqual(diff_items([running], [done]), { kind: 'replace', items: [done] })
+  })
+})
 
 describe('公式投影との対応', () => {
   const happy_log: SessionEvent[] = [
@@ -763,10 +712,10 @@ describe('公式投影との対応', () => {
     tool_result_event(5, 'c1', 'a.txt\nb.txt'),
     assistant_event(6, [text_block('Two files.')]),
     turn_end(7, 0, { kind: 'completed' }),
-  ];
+  ]
 
   it('行列全体が期待通りになる', () => {
-    const items = project_entries(happy_log.map(durable));
+    const items = project_entries(happy_log.map(durable))
     assert.deepEqual(items, [
       { kind: 'user', id: 'e2', seq: 2, text: 'list files' },
       {
@@ -791,18 +740,18 @@ describe('公式投影との対応', () => {
         text: 'Two files.',
         streaming: false,
       },
-    ]);
-  });
+    ])
+  })
 
   it('投影の文言が公式Markdownに含まれる', () => {
-    const items = project_entries(happy_log.map(durable));
-    const markdown = formatSessionMarkdown(happy_log);
+    const items = project_entries(happy_log.map(durable))
+    const markdown = formatSessionMarkdown(happy_log)
     for (const item of items) {
-      if (item.kind === 'notice' || item.text === '') continue;
-      assert.ok(markdown.includes(item.text), `markdownに${item.text}が含まれる`);
+      if (item.kind === 'notice' || item.text === '') continue
+      assert.ok(markdown.includes(item.text), `markdownに${item.text}が含まれる`)
     }
-    assert.ok(markdown.includes('Two files.'));
-  });
+    assert.ok(markdown.includes('Two files.'))
+  })
 
   it('失敗文の順序は公式と逆でも両文言が公式Markdownに含まれる', () => {
     const log: SessionEvent[] = [
@@ -811,51 +760,46 @@ describe('公式投影との対応', () => {
       tool_call_event(3, 'c1', 'bash', '{}'),
       tool_result_event(4, 'c1', 'partial', true, undefined, 'nope'),
       turn_end(5, 0, { kind: 'completed' }),
-    ];
-    const items = project_entries(log.map(durable));
-    const tool = items.find((item) => item.kind === 'tool');
-    assert.ok(tool !== undefined && tool.kind === 'tool');
-    assert.equal(tool.kind === 'tool' && tool.text, 'partial\n\nError: nope');
-    const markdown = formatSessionMarkdown(log);
-    assert.ok(markdown.includes('partial'));
-    assert.ok(markdown.includes('Error: nope'));
-  });
+    ]
+    const items = project_entries(log.map(durable))
+    const tool = items.find((item) => item.kind === 'tool')
+    assert.ok(tool !== undefined && tool.kind === 'tool')
+    assert.equal(tool.kind === 'tool' && tool.text, 'partial\n\nError: nope')
+    const markdown = formatSessionMarkdown(log)
+    assert.ok(markdown.includes('partial'))
+    assert.ok(markdown.includes('Error: nope'))
+  })
 
   it('通知行は公式Markdownに出ない', () => {
     const log: SessionEvent[] = [
       turn_start(1, 0),
       user_event(2, 'stop now'),
       turn_end(3, 0, { kind: 'aborted', reason: { kind: 'user' } }),
-    ];
-    const items = project_entries(log.map(durable));
-    assert.deepEqual(item_kinds(items), ['user', 'notice']);
-    const markdown = formatSessionMarkdown(log);
-    assert.ok(!markdown.includes('turn interrupted'));
-  });
+    ]
+    const items = project_entries(log.map(durable))
+    assert.deepEqual(item_kinds(items), ['user', 'notice'])
+    const markdown = formatSessionMarkdown(log)
+    assert.ok(!markdown.includes('turn interrupted'))
+  })
 
   it('推論は公式Markdownに出ない', () => {
     const log: SessionEvent[] = [
       turn_start(1, 0),
       user_event(2, 'hi'),
-      assistant_event(3, [
-        { type: 'reasoning', text: 'secret think' },
-        text_block('visible answer'),
-      ]),
-    ];
-    const items = project_entries(log.map(durable));
-    assert.deepEqual(item_kinds(items), ['user', 'thinking', 'assistant']);
-    const markdown = formatSessionMarkdown(log);
-    assert.ok(markdown.includes('visible answer'));
-    assert.ok(!markdown.includes('secret think'));
-  });
+      assistant_event(3, [{ type: 'reasoning', text: 'secret think' }, text_block('visible answer')]),
+    ]
+    const items = project_entries(log.map(durable))
+    assert.deepEqual(item_kinds(items), ['user', 'thinking', 'assistant'])
+    const markdown = formatSessionMarkdown(log)
+    assert.ok(markdown.includes('visible answer'))
+    assert.ok(!markdown.includes('secret think'))
+  })
 
   it('置換は縮約通知になり本文はMarkdownに出ない', () => {
-    const log: SessionEvent[] = [user_event(2, 'hi', true, [2, 2])];
-    const items = project_entries(log.map(durable));
-    assert.deepEqual(items, [
-      { kind: 'notice', id: 'e2', seq: 2, level: 'info', text: 'context compacted' },
-    ]);
-    const markdown = formatSessionMarkdown(log);
-    assert.ok(!markdown.includes('hi\n'));
-  });
-});
+    const log: SessionEvent[] = [user_event(2, 'hi', true, [2, 2])]
+    const items = project_entries(log.map(durable))
+    assert.deepEqual(items, [{ kind: 'notice', id: 'e2', seq: 2, level: 'info', text: 'context compacted' }])
+    const markdown = formatSessionMarkdown(log)
+    assert.ok(!markdown.includes('hi\n'))
+  })
+})

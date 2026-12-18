@@ -222,7 +222,8 @@ local function meaningful_log_lines(text)
   end
   for line in tostring(text):gmatch('[^\n]+') do
     local trimmed = trimmed_line(line)
-    if trimmed ~= ''
+    if
+      trimmed ~= ''
       and trimmed ~= 'Error'
       and trimmed ~= 'Error:'
       and trimmed:match('^[A-Z][A-Za-z]+Error:$') == nil
@@ -235,7 +236,8 @@ local function meaningful_log_lines(text)
       and trimmed:match('^Node%.js v') == nil
       and trimmed:match('^%S+:%d+:%d+') == nil
       and trimmed:match('^%S+:%d+$') == nil
-      and trimmed:match('^file://[^%s]+:%d+') == nil then
+      and trimmed:match('^file://[^%s]+:%d+') == nil
+    then
       lines[#lines + 1] = trimmed
     end
   end
@@ -289,14 +291,18 @@ local function connection_failure_text(err, startup_reason)
   if candidate == nil or candidate == '' then
     return '接続できませんでした（URL・サーバ・tokenを確認してください）'
   end
-  if candidate:find('node が見つかりません', 1, true) ~= nil
+  if
+    candidate:find('node が見つかりません', 1, true) ~= nil
     or candidate:find('wire version', 1, true) ~= nil
-    or candidate:find('bridge を起動できませんでした', 1, true) ~= nil then
+    or candidate:find('bridge を起動できませんでした', 1, true) ~= nil
+  then
     return candidate
   end
-  if candidate:find('usage:', 1, true) ~= nil
+  if
+    candidate:find('usage:', 1, true) ~= nil
     or candidate:find('token-url', 1, true) ~= nil
-    or candidate:find('token url must carry', 1, true) ~= nil then
+    or candidate:find('token url must carry', 1, true) ~= nil
+  then
     return '接続できませんでした: 接続URLの形式が違います（token付きのURLを確認してください）'
   end
   if candidate:find('接続できませんでした', 1, true) ~= nil then
@@ -330,7 +336,9 @@ function init.connect(url)
     init.setup()
   end
   if config.bridge_entry == nil then
-    ui.show_error('setup が呼ばれていません。setup({ node_cmd = ..., bridge_entry = ... }) か環境変数 DSH_NVIM_NODE / DSH_NVIM_BRIDGE を設定してください（--clean を外すと同梱ラッパーの setup が走ります）')
+    ui.show_error(
+      'setup が呼ばれていません。setup({ node_cmd = ..., bridge_entry = ... }) か環境変数 DSH_NVIM_NODE / DSH_NVIM_BRIDGE を設定してください（--clean を外すと同梱ラッパーの setup が走ります）'
+    )
     return
   end
   if connected() or connecting then
@@ -342,11 +350,17 @@ function init.connect(url)
     token_url = config.token_url
   end
   if token_url == nil or token_url == '' then
-    ui.show_error('接続先がありません。:DshConnect <url> で指定するか、setup({ token_url = ... }) を設定してください')
+    ui.show_error(
+      '接続先がありません。:DshConnect <url> で指定するか、setup({ token_url = ... }) を設定してください'
+    )
     return
   end
   if vim.fn.filereadable(config.bridge_entry) == 0 then
-    ui.show_error('bridge が見つかりません: ' .. config.bridge_entry .. '（bridge_entry / DSH_NVIM_BRIDGE を確認してください）')
+    ui.show_error(
+      'bridge が見つかりません: '
+        .. config.bridge_entry
+        .. '（bridge_entry / DSH_NVIM_BRIDGE を確認してください）'
+    )
     return
   end
   connecting = true
@@ -1183,9 +1197,11 @@ function init.select_model(spec)
       return
     end
     local prompt = 'model:'
-    if type(catalog.default) == 'table'
+    if
+      type(catalog.default) == 'table'
       and type(catalog.default.provider) == 'string'
-      and type(catalog.default.model) == 'string' then
+      and type(catalog.default.model) == 'string'
+    then
       prompt = 'model (default: ' .. catalog.default.provider .. '/' .. catalog.default.model .. '):'
     end
     vim.ui.select(choices, {
@@ -1254,10 +1270,12 @@ function init.select_permission()
     local choices = {}
     local seen = {}
     for _, option in ipairs(type(result) == 'table' and result.options or {}) do
-      if type(option) == 'table'
+      if
+        type(option) == 'table'
         and type(option.value) == 'string'
         and option.value ~= ''
-        and not seen[option.value] then
+        and not seen[option.value]
+      then
         seen[option.value] = true
         local label = type(option.name) == 'string' and option.name ~= '' and option.name or option.value
         if label ~= option.value then

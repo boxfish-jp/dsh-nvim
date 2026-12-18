@@ -5,3 +5,4 @@ result
 result-*
 .worktrees/
 .dsh-home/
+nvim.log

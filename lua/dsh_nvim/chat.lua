@@ -220,11 +220,9 @@ local function notify_sending()
   ui.show_warn('送信中です')
 end
 
-local function draw_panel_placeholder()
-end
+local function draw_panel_placeholder() end
 
-local function return_to_input_placeholder()
-end
+local function return_to_input_placeholder() end
 
 local draw_panel = draw_panel_placeholder
 local return_to_input = return_to_input_placeholder
@@ -603,13 +601,6 @@ local function keep_panel_pending()
   end
 end
 
-local function retire_panel_state(state)
-  if state == nil then
-    return
-  end
-  discard_panel_state(state)
-end
-
 local function panel_cancel()
   last_escape_ms = nil
   keep_panel_pending()
@@ -711,9 +702,7 @@ local function send_from_input(bufnr)
   end
   local text = buf_text(captured)
   local custom_state = panel_state
-  local custom_answer = custom_state ~= nil
-    and custom_state.custom
-    and interaction.is_question(custom_state.request)
+  local custom_answer = custom_state ~= nil and custom_state.custom and interaction.is_question(custom_state.request)
   if custom_answer then
     if text:find('%S') == nil then
       clear_input(captured)
@@ -967,9 +956,13 @@ local function visible_meta()
 end
 
 local function model_route(meta)
-  if meta == nil
-    or type(meta.provider) ~= 'string' or meta.provider == ''
-    or type(meta.model) ~= 'string' or meta.model == '' then
+  if
+    meta == nil
+    or type(meta.provider) ~= 'string'
+    or meta.provider == ''
+    or type(meta.model) ~= 'string'
+    or meta.model == ''
+  then
     return '--'
   end
   local text = meta.provider .. '/' .. meta.model

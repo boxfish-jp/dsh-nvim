@@ -1,36 +1,34 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { ERROR_CODES, type SessionItemsParams, type SessionStateView, type WireResponse } from '../../src/wire/protocol.ts';
-import type { ProjectionsFace, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
-import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client';
-import { brandString } from '@deepseek-ai/dsh-brand';
+import { describe, it } from 'vitest'
+import assert from 'node:assert/strict'
+import {
+  ERROR_CODES,
+  type SessionItemsParams,
+  type SessionStateView,
+  type WireResponse,
+} from '../../src/wire/protocol.ts'
+import type { ProjectionsFace, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   create_session_handlers,
   type SessionCatalog,
   type SessionLink,
   type SessionRetainer,
   type SessionView,
-} from '../../src/runtime/session_handlers.ts';
-import {
-  assistant_event,
-  durable,
-  text_block,
-  turn_end,
-  turn_start,
-  user_event,
-} from '../support/events.ts';
+} from '../../src/runtime/session_handlers.ts'
+import { assistant_event, durable, text_block, turn_end, turn_start, user_event } from '../support/events.ts'
 
 const window_of = (window?: {
-  readonly hasMore?: boolean;
-  readonly revision?: number;
-  readonly entries?: readonly SessionEventLikeEntry[];
+  readonly hasMore?: boolean
+  readonly revision?: number
+  readonly entries?: readonly SessionEventLikeEntry[]
 }) => ({
   entries: window?.entries ?? [],
   hasMore: window?.hasMore ?? false,
   revision: window?.revision ?? 1,
   change: { kind: 'append', entries: [] },
-});
+})
 
 const face_with = (overrides?: Partial<SessionView>): SessionView => ({
   prompt: async () => ({ ok: true, value: { accepted: true } }),
@@ -47,73 +45,76 @@ const face_with = (overrides?: Partial<SessionView>): SessionView => ({
     }),
   },
   ...overrides,
-});
+})
 
-const binding_with = (face: SessionView, window?: {
-  readonly hasMore?: boolean;
-  readonly revision?: number;
-  readonly entries?: readonly SessionEventLikeEntry[];
-}): SessionLink => ({
+const binding_with = (
+  face: SessionView,
+  window?: {
+    readonly hasMore?: boolean
+    readonly revision?: number
+    readonly entries?: readonly SessionEventLikeEntry[]
+  },
+): SessionLink => ({
   sessionId: 's1',
   session: face,
   eventSource: {
     getSnapshot: () => window_of(window),
     subscribe: () => () => {},
   },
-});
+})
 
 const reference_with = (binding: SessionLink, ready?: Promise<SessionLink>) => {
-  let released = false;
+  let released = false
   return {
     reference: {
       sessionId: binding.sessionId,
       binding,
       ready: ready ?? Promise.resolve(binding),
       release: (): void => {
-        released = true;
+        released = true
       },
     } satisfies SessionRetainer,
     released: () => released,
-  };
-};
+  }
+}
 
 const projections_with = (values: Record<string, unknown>) => {
-  const current = { ...values };
-  const faces = new Map<string, ObservableSnapshot<unknown>>();
-  const listeners = new Map<string, Set<() => void>>();
+  const current = { ...values }
+  const faces = new Map<string, ObservableSnapshot<unknown>>()
+  const listeners = new Map<string, Set<() => void>>()
   const faceOf = (key: string): ObservableSnapshot<unknown> => {
-    const existing = faces.get(key);
-    if (existing !== undefined) return existing;
+    const existing = faces.get(key)
+    if (existing !== undefined) return existing
     const face: ObservableSnapshot<unknown> = {
       getSnapshot: () => current[key],
       subscribe: (listener: () => void) => {
-        const set = listeners.get(key) ?? new Set();
-        set.add(listener);
-        listeners.set(key, set);
+        const set = listeners.get(key) ?? new Set()
+        set.add(listener)
+        listeners.set(key, set)
         return () => {
-          set.delete(listener);
-        };
+          set.delete(listener)
+        }
       },
-    };
-    faces.set(key, face);
-    return face;
-  };
-  const reader: ProjectionsFace = { faceOf };
+    }
+    faces.set(key, face)
+    return face
+  }
+  const reader: ProjectionsFace = { faceOf }
   return {
     reader,
     set: (key: string, value: unknown): void => {
-      current[key] = value;
-      for (const listener of listeners.get(key) ?? []) listener();
+      current[key] = value
+      for (const listener of listeners.get(key) ?? []) listener()
     },
     set_all: (next: Record<string, unknown>): void => {
-      for (const [key, value] of Object.entries(next)) current[key] = value;
+      for (const [key, value] of Object.entries(next)) current[key] = value
       for (const set of listeners.values()) {
-        for (const listener of set) listener();
+        for (const listener of set) listener()
       }
     },
     listenerCount: (key: string): number => listeners.get(key)?.size ?? 0,
-  };
-};
+  }
+}
 
 const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => ({
   list: {
@@ -125,7 +126,7 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
     }),
   },
   retain: () => {
-    throw new Error('unexpected retain');
+    throw new Error('unexpected retain')
   },
   refresh: async () => {},
   create: async () => 'created-id',
@@ -151,73 +152,79 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
     },
   }),
   ...overrides,
-});
+})
 
 const result_of = (reply: WireResponse) => {
-  assert.equal(reply.kind, 'response');
-  if ('error' in reply) throw new Error('unexpected error in reply');
-  return reply.result;
-};
+  assert.equal(reply.kind, 'response')
+  if ('error' in reply) throw new Error('unexpected error in reply')
+  return reply.result
+}
 
 const error_of = (reply: WireResponse) => {
-  assert.equal(reply.kind, 'response');
-  if (!('error' in reply)) throw new Error('missing error in reply');
-  return reply.error;
-};
+  assert.equal(reply.kind, 'response')
+  if (!('error' in reply)) throw new Error('missing error in reply')
+  return reply.error
+}
 
 describe('sessions.list', () => {
   it('行一覧と到達段階を返す', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      list: {
-        getSnapshot: () => ({
-          ids: ['s1', 's2'],
-          byId: {
-            s1: { displayTitle: 'first', running: true },
-            s2: { displayTitle: 'second', running: false },
-          },
-          phase: 'ready',
-          projectionsBySession: {},
-        }),
-      },
-    }));
-    const result = result_of(await handlers['sessions.list']!('1', undefined));
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        list: {
+          getSnapshot: () => ({
+            ids: ['s1', 's2'],
+            byId: {
+              s1: { displayTitle: 'first', running: true },
+              s2: { displayTitle: 'second', running: false },
+            },
+            phase: 'ready',
+            projectionsBySession: {},
+          }),
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.list']!('1', undefined))
     assert.deepEqual(result, {
       sessions: [
         { id: 's1', title: 'first', status: 'busy' },
         { id: 's2', title: 'second', status: 'idle' },
       ],
       phase: 'ready',
-    });
-  });
+    })
+  })
 
   it('行欠如は識別名と待機で落とす', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      list: {
-        getSnapshot: () => ({ ids: ['s9'], byId: {}, phase: 'ready', projectionsBySession: {} }),
-      },
-    }));
-    const result = result_of(await handlers['sessions.list']!('1', undefined));
-    assert.deepEqual(result, { sessions: [{ id: 's9', title: 's9', status: 'idle' }], phase: 'ready' });
-  });
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        list: {
+          getSnapshot: () => ({ ids: ['s9'], byId: {}, phase: 'ready', projectionsBySession: {} }),
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.list']!('1', undefined))
+    assert.deepEqual(result, { sessions: [{ id: 's9', title: 's9', status: 'idle' }], phase: 'ready' })
+  })
 
   it('subagent行も親子情報付きで返す', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      list: {
-        getSnapshot: () => ({
-          ids: ['s1', 's2', 's3', 's4', 's5'],
-          byId: {
-            s1: { displayTitle: 'first', running: false },
-            s2: { displayTitle: 'worker', running: true, origin: 'subagent', parentId: 's1' },
-            s3: { displayTitle: 'third', running: false, parentId: 's1' },
-            s4: { displayTitle: 'fourth', running: false, origin: 'team', parentId: '' },
-            s5: { displayTitle: 'fifth', running: false, parentId: 123 },
-          },
-          phase: 'ready',
-          projectionsBySession: {},
-        }),
-      },
-    }));
-    const result = result_of(await handlers['sessions.list']!('1', undefined));
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        list: {
+          getSnapshot: () => ({
+            ids: ['s1', 's2', 's3', 's4', 's5'],
+            byId: {
+              s1: { displayTitle: 'first', running: false },
+              s2: { displayTitle: 'worker', running: true, origin: 'subagent', parentId: 's1' },
+              s3: { displayTitle: 'third', running: false, parentId: 's1' },
+              s4: { displayTitle: 'fourth', running: false, origin: 'team', parentId: '' },
+              s5: { displayTitle: 'fifth', running: false, parentId: 123 },
+            },
+            phase: 'ready',
+            projectionsBySession: {},
+          }),
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.list']!('1', undefined))
     assert.deepEqual(result, {
       sessions: [
         { id: 's1', title: 'first', status: 'idle' },
@@ -227,26 +234,28 @@ describe('sessions.list', () => {
         { id: 's5', title: 'fifth', status: 'idle' },
       ],
       phase: 'ready',
-    });
-  });
+    })
+  })
 
   it('作業場所を写す', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      list: {
-        getSnapshot: () => ({
-          ids: ['s1', 's2', 's3', 's4'],
-          byId: {
-            s1: { displayTitle: 'first', running: false, cwd: '/home/u/proj' },
-            s2: { displayTitle: 'second', running: false },
-            s3: { displayTitle: 'third', running: false, cwd: '' },
-            s4: { displayTitle: 'fourth', running: false, cwd: 123 },
-          },
-          phase: 'ready',
-          projectionsBySession: {},
-        }),
-      },
-    }));
-    const result = result_of(await handlers['sessions.list']!('1', undefined));
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        list: {
+          getSnapshot: () => ({
+            ids: ['s1', 's2', 's3', 's4'],
+            byId: {
+              s1: { displayTitle: 'first', running: false, cwd: '/home/u/proj' },
+              s2: { displayTitle: 'second', running: false },
+              s3: { displayTitle: 'third', running: false, cwd: '' },
+              s4: { displayTitle: 'fourth', running: false, cwd: 123 },
+            },
+            phase: 'ready',
+            projectionsBySession: {},
+          }),
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.list']!('1', undefined))
     assert.deepEqual(result, {
       sessions: [
         { id: 's1', title: 'first', status: 'idle', cwd: '/home/u/proj' },
@@ -255,247 +264,257 @@ describe('sessions.list', () => {
         { id: 's4', title: 'fourth', status: 'idle' },
       ],
       phase: 'ready',
-    });
-  });
-});
+    })
+  })
+})
 
 describe('sessions.refresh', () => {
   it('更新後に段階を返す', async () => {
-    let refreshed = false;
-    const { handlers } = create_session_handlers(sessions_with({
-      refresh: async () => {
-        refreshed = true;
-      },
-      list: {
-        getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
-      },
-    }));
-    const result = result_of(await handlers['sessions.refresh']!('1', undefined));
-    assert.equal(refreshed, true);
-    assert.deepEqual(result, { phase: 'ready' });
-  });
+    let refreshed = false
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        refresh: async () => {
+          refreshed = true
+        },
+        list: {
+          getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.refresh']!('1', undefined))
+    assert.equal(refreshed, true)
+    assert.deepEqual(result, { phase: 'ready' })
+  })
 
   it('更新失敗をhost_errorにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      refresh: async () => {
-        throw new Error('net down');
-      },
-    }));
-    assert.equal(error_of(await handlers['sessions.refresh']!('1', undefined)).code, ERROR_CODES.host_error);
-  });
-});
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        refresh: async () => {
+          throw new Error('net down')
+        },
+      }),
+    )
+    assert.equal(error_of(await handlers['sessions.refresh']!('1', undefined)).code, ERROR_CODES.host_error)
+  })
+})
 
 describe('sessions.create', () => {
   it('作業場所と型を受け取って作る', async () => {
-    let seen: unknown;
-    const { handlers } = create_session_handlers(sessions_with({
-      create: async (opts: unknown) => {
-        seen = opts;
-        return 'new-id';
-      },
-    }));
-    const result = result_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' }));
-    assert.deepEqual(seen, { cwd: '/tmp/work', agentPreset: 'code' });
-    assert.deepEqual(result, { sessionId: 'new-id' });
-  });
-
-  it('引数なしで作る', async () => {
-    let seen: unknown = 'unset';
-    const { handlers } = create_session_handlers(sessions_with({
-      create: async (opts: unknown) => {
-        seen = opts;
-        return 'new-id';
-      },
-    }));
-    await handlers['sessions.create']!('1', {});
-    assert.deepEqual(seen, {});
-  });
-
-  it('Workspaceが解決できればworkspaceIdで作る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const { handlers } = create_session_handlers(
       sessions_with({
         create: async (opts: unknown) => {
-          seen = opts;
-          return 'new-id';
+          seen = opts
+          return 'new-id'
+        },
+      }),
+    )
+    const result = result_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' }))
+    assert.deepEqual(seen, { cwd: '/tmp/work', agentPreset: 'code' })
+    assert.deepEqual(result, { sessionId: 'new-id' })
+  })
+
+  it('引数なしで作る', async () => {
+    let seen: unknown = 'unset'
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          seen = opts
+          return 'new-id'
+        },
+      }),
+    )
+    await handlers['sessions.create']!('1', {})
+    assert.deepEqual(seen, {})
+  })
+
+  it('Workspaceが解決できればworkspaceIdで作る', async () => {
+    let seen: unknown
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async (opts: unknown) => {
+          seen = opts
+          return 'new-id'
         },
       }),
       undefined,
       async () => brandString<WorkspaceId>('w1'),
-    );
-    await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' });
-    assert.deepEqual(seen, { workspaceId: 'w1', agentPreset: 'code' });
-  });
+    )
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' })
+    assert.deepEqual(seen, { workspaceId: 'w1', agentPreset: 'code' })
+  })
 
   it('Workspaceが解決できなければ作業場所で作る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const { handlers } = create_session_handlers(
       sessions_with({
         create: async (opts: unknown) => {
-          seen = opts;
-          return 'new-id';
+          seen = opts
+          return 'new-id'
         },
       }),
       undefined,
       async () => undefined,
-    );
-    await handlers['sessions.create']!('1', { cwd: '/tmp/work' });
-    assert.deepEqual(seen, { cwd: '/tmp/work' });
-  });
+    )
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work' })
+    assert.deepEqual(seen, { cwd: '/tmp/work' })
+  })
 
   it('作業場所がなければresolverを呼ばない', async () => {
-    let called = 0;
-    const { handlers } = create_session_handlers(
-      sessions_with({}),
-      undefined,
-      async () => {
-        called += 1;
-        return brandString<WorkspaceId>('w1');
-      },
-    );
-    await handlers['sessions.create']!('1', {});
-    assert.equal(called, 0);
-  });
+    let called = 0
+    const { handlers } = create_session_handlers(sessions_with({}), undefined, async () => {
+      called += 1
+      return brandString<WorkspaceId>('w1')
+    })
+    await handlers['sessions.create']!('1', {})
+    assert.equal(called, 0)
+  })
 
   it('Workspaceが見つからなければ作業場所で作り直す', async () => {
-    const calls: Array<{ readonly cwd?: string; readonly workspaceId?: string; readonly agentPreset?: string }> = [];
+    const calls: Array<{ readonly cwd?: string; readonly workspaceId?: string; readonly agentPreset?: string }> = []
     const { handlers } = create_session_handlers(
       sessions_with({
-        create: async (opts: {
-          readonly cwd?: string;
-          readonly workspaceId?: string;
-          readonly agentPreset?: string;
-        } = {}) => {
-          calls.push(opts);
+        create: async (
+          opts: { readonly cwd?: string; readonly workspaceId?: string; readonly agentPreset?: string } = {},
+        ) => {
+          calls.push(opts)
           if (calls.length === 1) {
-            throw Object.assign(new Error('workspace gone'), { rpcError: { code: 'workspace/not-found' } });
+            throw Object.assign(new Error('workspace gone'), { rpcError: { code: 'workspace/not-found' } })
           }
-          return 'new-id';
+          return 'new-id'
         },
       }),
       undefined,
       async () => brandString<WorkspaceId>('w1'),
-    );
-    const result = result_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' }));
-    assert.deepEqual(result, { sessionId: 'new-id' });
+    )
+    const result = result_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work', agentPreset: 'code' }))
+    assert.deepEqual(result, { sessionId: 'new-id' })
     assert.deepEqual(calls, [
       { workspaceId: 'w1', agentPreset: 'code' },
       { cwd: '/tmp/work', agentPreset: 'code' },
-    ]);
-  });
+    ])
+  })
 
   it('Workspace以外の作成失敗では作り直さない', async () => {
-    const calls: unknown[] = [];
+    const calls: unknown[] = []
     const { handlers } = create_session_handlers(
       sessions_with({
         create: async (opts: unknown) => {
-          calls.push(opts);
-          throw Object.assign(new Error('boom'), { rpcError: { code: 'gateway/internal' } });
+          calls.push(opts)
+          throw Object.assign(new Error('boom'), { rpcError: { code: 'gateway/internal' } })
         },
       }),
       undefined,
       async () => brandString<WorkspaceId>('w1'),
-    );
-    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.deepEqual(calls, [{ workspaceId: 'w1' }]);
-  });
+    )
+    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.deepEqual(calls, [{ workspaceId: 'w1' }])
+  })
 
   it('Workspaceへの所属失敗では作り直さない', async () => {
-    const calls: unknown[] = [];
+    const calls: unknown[] = []
     const { handlers } = create_session_handlers(
       sessions_with({
         create: async (opts: unknown) => {
-          calls.push(opts);
+          calls.push(opts)
           throw Object.assign(new Error('attach failed'), {
             rpcError: { code: 'session/workspace-attach-failed' },
-          });
+          })
         },
       }),
       undefined,
       async () => brandString<WorkspaceId>('w1'),
-    );
-    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.deepEqual(calls, [{ workspaceId: 'w1' }]);
-  });
+    )
+    const failure = error_of(await handlers['sessions.create']!('1', { cwd: '/tmp/work' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.deepEqual(calls, [{ workspaceId: 'w1' }])
+  })
 
   it('resolverが失敗すれば作業場所で作る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const { handlers } = create_session_handlers(
       sessions_with({
         create: async (opts: unknown) => {
-          seen = opts;
-          return 'new-id';
+          seen = opts
+          return 'new-id'
         },
       }),
       undefined,
       async () => {
-        throw new Error('workspace list broke');
+        throw new Error('workspace list broke')
       },
-    );
-    await handlers['sessions.create']!('1', { cwd: '/tmp/work' });
-    assert.deepEqual(seen, { cwd: '/tmp/work' });
-  });
+    )
+    await handlers['sessions.create']!('1', { cwd: '/tmp/work' })
+    assert.deepEqual(seen, { cwd: '/tmp/work' })
+  })
 
   it('型違いをinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['sessions.create']!('1', { cwd: 42 })).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(error_of(await handlers['sessions.create']!('1', { cwd: 42 })).code, ERROR_CODES.invalid_params)
+  })
 
   it('作成失敗をhost_errorにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      create: async () => {
-        throw new Error('SessionCreateError: no');
-      },
-    }));
-    const failure = error_of(await handlers['sessions.create']!('1', {}));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.match(failure.message, /no/);
-  });
-});
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        create: async () => {
+          throw new Error('SessionCreateError: no')
+        },
+      }),
+    )
+    const failure = error_of(await handlers['sessions.create']!('1', {}))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.match(failure.message, /no/)
+  })
+})
 
 describe('sessions.search', () => {
   it('一致と継続を返す', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      search: async () => ({ ok: true, value: { items: [{ sessionId: 's1', snippet: 'hit' }], hasMore: true } }),
-    }));
-    const result = result_of(await handlers['sessions.search']!('1', { query: 'hit' }));
-    assert.deepEqual(result, { items: [{ sessionId: 's1', snippet: 'hit' }], hasMore: true });
-  });
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        search: async () => ({ ok: true, value: { items: [{ sessionId: 's1', snippet: 'hit' }], hasMore: true } }),
+      }),
+    )
+    const result = result_of(await handlers['sessions.search']!('1', { query: 'hit' }))
+    assert.deepEqual(result, { items: [{ sessionId: 's1', snippet: 'hit' }], hasMore: true })
+  })
 
   it('空文言をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['sessions.search']!('1', { query: '  ' })).code, ERROR_CODES.invalid_params);
-    assert.equal(error_of(await handlers['sessions.search']!('1', {})).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(error_of(await handlers['sessions.search']!('1', { query: '  ' })).code, ERROR_CODES.invalid_params)
+    assert.equal(error_of(await handlers['sessions.search']!('1', {})).code, ERROR_CODES.invalid_params)
+  })
 
   it('業務失敗をhost_errorにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      search: async () => ({ ok: false, error: { code: 'SEARCH_FAILED', message: 'bad index' } }),
-    }));
-    const failure = error_of(await handlers['sessions.search']!('1', { query: 'q' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.equal(failure.message, 'bad index');
-  });
-});
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        search: async () => ({ ok: false, error: { code: 'SEARCH_FAILED', message: 'bad index' } }),
+      }),
+    )
+    const failure = error_of(await handlers['sessions.search']!('1', { query: 'q' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(failure.message, 'bad index')
+  })
+})
 
 describe('session.open', () => {
   it('確保して状態を返す', async () => {
-    const face = face_with({});
-    const { reference } = reference_with(binding_with(face, { hasMore: true, revision: 7 }));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-    }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    const face = face_with({})
+    const { reference } = reference_with(binding_with(face, { hasMore: true, revision: 7 }))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+      }),
+    )
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
     assert.deepEqual(result, {
       sessionId: 's1',
       state: { sessionId: 's1', status: 'idle', hasMore: true, revision: 7 },
       items: [],
       revision: 7,
       meta: { sessionId: 's1' },
-    });
-  });
+    })
+  })
 
   it('モデルと権限のprojectionをメタに載せる', async () => {
     const projections = projections_with({
@@ -504,156 +523,166 @@ describe('session.open', () => {
         next: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
       },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result)
     assert.deepEqual(result.meta, {
       sessionId: 's1',
       provider: 'deepseek',
       model: 'chat',
       effort: 'high',
       permission: 'workspace-write',
-    });
-  });
+    })
+  })
 
   it('projectionの変更を通知する', async () => {
-    const metas: unknown[] = [];
+    const metas: unknown[] = []
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
-    );
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    projections.set('permissions', { currentValue: 'danger-full-access' });
-    assert.deepEqual(metas, [{
-      sessionId: 's1',
-      provider: 'deepseek',
-      model: 'chat',
-      permission: 'danger-full-access',
-    }]);
-  });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: () => {},
+      meta: (params) => metas.push(params),
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    projections.set('permissions', { currentValue: 'danger-full-access' })
+    assert.deepEqual(metas, [
+      {
+        sessionId: 's1',
+        provider: 'deepseek',
+        model: 'chat',
+        permission: 'danger-full-access',
+      },
+    ])
+  })
 
   it('解放で購読を止める', async () => {
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(projections.listenerCount('modelSelection'), 1);
-    assert.equal(projections.listenerCount('permissions'), 1);
-    await handlers['session.release']!('2', { sessionId: 's1' });
-    assert.equal(projections.listenerCount('modelSelection'), 0);
-    assert.equal(projections.listenerCount('permissions'), 0);
-  });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(projections.listenerCount('modelSelection'), 1)
+    assert.equal(projections.listenerCount('permissions'), 1)
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.equal(projections.listenerCount('permissions'), 0)
+  })
 
   it('破棄で購読を止める', async () => {
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers, dispose } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    dispose();
-    assert.equal(projections.listenerCount('modelSelection'), 0);
-    assert.equal(projections.listenerCount('permissions'), 0);
-  });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers, dispose } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    dispose()
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.equal(projections.listenerCount('permissions'), 0)
+  })
 
   it('想定外の形は落とす', async () => {
     const projections = projections_with({
       modelSelection: { lastUsed: { provider: 'deepseek', model: 'fallback' }, next: { provider: '', model: 3 } },
       permissions: { currentValue: 42 },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
-    assert.deepEqual(result.meta, { sessionId: 's1' });
-  });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result)
+    assert.deepEqual(result.meta, { sessionId: 's1' })
+  })
 
   it('同じセッションを開き直しても購読を増やさない', async () => {
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.open']!('2', { sessionId: 's1' });
-    assert.equal(projections.listenerCount('modelSelection'), 1);
-    assert.equal(projections.listenerCount('permissions'), 1);
-  });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's1' })
+    assert.equal(projections.listenerCount('modelSelection'), 1)
+    assert.equal(projections.listenerCount('permissions'), 1)
+  })
 
   it('projectionが無ければメタ通知を送らない', async () => {
-    const metas: unknown[] = [];
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
-    );
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.ok(typeof result === 'object' && result !== null && 'meta' in result);
-    assert.deepEqual(result.meta, { sessionId: 's1' });
-    assert.deepEqual(metas, []);
-  });
+    const metas: unknown[] = []
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: () => {},
+      meta: (params) => metas.push(params),
+    })
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'meta' in result)
+    assert.deepEqual(result.meta, { sessionId: 's1' })
+    assert.deepEqual(metas, [])
+  })
 
   it('projection設定の失敗で解放し購読を残さない', async () => {
-    const stopped: string[] = [];
-    const faces = new Map<string, ObservableSnapshot<unknown>>();
+    const stopped: string[] = []
+    const faces = new Map<string, ObservableSnapshot<unknown>>()
     const projections: ProjectionsFace = {
       faceOf: (key: string) => {
-        const existing = faces.get(key);
-        if (existing !== undefined) return existing;
+        const existing = faces.get(key)
+        if (existing !== undefined) return existing
         const face: ObservableSnapshot<unknown> = {
           getSnapshot: () => undefined,
           subscribe: () => {
-            if (key === 'permissions') throw new Error('subscribe failed');
+            if (key === 'permissions') throw new Error('subscribe failed')
             return () => {
-              stopped.push(key);
-            };
+              stopped.push(key)
+            }
           },
-        };
-        faces.set(key, face);
-        return face;
+        }
+        faces.set(key, face)
+        return face
       },
-    };
-    const { reference, released } = reference_with(binding_with(face_with({ projections })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.equal(failure.message, 'subscribe failed');
-    assert.deepEqual(stopped, ['modelSelection']);
-    assert.equal(released(), true);
-    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    }
+    const { reference, released } = reference_with(binding_with(face_with({ projections })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(failure.message, 'subscribe failed')
+    assert.deepEqual(stopped, ['modelSelection'])
+    assert.equal(released(), true)
+    assert.equal(
+      error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('projectionの読み出しが失敗しても解放する', async () => {
     const model_face: ObservableSnapshot<unknown> = {
       getSnapshot: () => undefined,
       subscribe: () => () => {},
-    };
+    }
     const projections: ProjectionsFace = {
       faceOf: (key: string) => {
-        if (key === 'permissions') throw new Error('face failed');
-        return model_face;
+        if (key === 'permissions') throw new Error('face failed')
+        return model_face
       },
-    };
-    const { reference, released } = reference_with(binding_with(face_with({ projections })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.equal(failure.message, 'face failed');
-    assert.equal(released(), true);
-    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    }
+    const { reference, released } = reference_with(binding_with(face_with({ projections })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(failure.message, 'face failed')
+    assert.equal(released(), true)
+    assert.equal(
+      error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('初回窓の読み出しが失敗しても解放する', async () => {
     const binding: SessionLink = {
@@ -661,484 +690,566 @@ describe('session.open', () => {
       session: face_with({}),
       eventSource: {
         getSnapshot: () => {
-          throw new Error('snapshot failed');
+          throw new Error('snapshot failed')
         },
         subscribe: () => () => {},
       },
-    };
-    const { reference, released } = reference_with(binding);
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.equal(failure.message, 'snapshot failed');
-    assert.equal(released(), true);
-    assert.equal(error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    }
+    const { reference, released } = reference_with(binding)
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(failure.message, 'snapshot failed')
+    assert.equal(released(), true)
+    assert.equal(
+      error_of(await handlers['session.release']!('2', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('変わった値が同じなら一度だけ通知する', async () => {
-    const metas: unknown[] = [];
+    const metas: unknown[] = []
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
-    });
-    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })));
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      { items: () => {}, state: () => {}, meta: (params) => metas.push(params) },
-    );
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: () => {},
+      meta: (params) => metas.push(params),
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
     projections.set_all({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'other' } },
       permissions: { currentValue: 'danger-full-access' },
-    });
-    assert.deepEqual(metas, [{
-      sessionId: 's1',
-      provider: 'deepseek',
-      model: 'other',
-      permission: 'danger-full-access',
-    }]);
-  });
+    })
+    assert.deepEqual(metas, [
+      {
+        sessionId: 's1',
+        provider: 'deepseek',
+        model: 'other',
+        permission: 'danger-full-access',
+      },
+    ])
+  })
 
   it('開いた窓に閉じていないturnがあると作業中にする', async () => {
-    const face = face_with({});
+    const face = face_with({})
     const binding = binding_with(face, {
       entries: [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))],
-    });
-    const { reference } = reference_with(binding);
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
-    const state: unknown = result.state;
-    assert.ok(typeof state === 'object' && state !== null && 'status' in state);
-    assert.equal(state.status, 'busy');
-  });
+    })
+    const { reference } = reference_with(binding)
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result)
+    const state: unknown = result.state
+    assert.ok(typeof state === 'object' && state !== null && 'status' in state)
+    assert.equal(state.status, 'busy')
+  })
 
   it('失敗で閉じたturnがあると異常にする', async () => {
-    const face = face_with({});
+    const face = face_with({})
     const binding = binding_with(face, {
       entries: [
         durable(turn_start(1, 0)),
         durable(turn_end(2, 0, { kind: 'error', error: { message: 'nope', code: 'E' } })),
       ],
-    });
-    const { reference } = reference_with(binding);
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
-    const state: unknown = result.state;
-    assert.ok(typeof state === 'object' && state !== null && 'status' in state);
-    assert.equal(state.status, 'error');
-  });
+    })
+    const { reference } = reference_with(binding)
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result)
+    const state: unknown = result.state
+    assert.ok(typeof state === 'object' && state !== null && 'status' in state)
+    assert.equal(state.status, 'error')
+  })
 
   it('sessionId欠如をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.open']!('1', {})).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(error_of(await handlers['session.open']!('1', {})).code, ERROR_CODES.invalid_params)
+  })
 
   it('開設失敗は放してhost_errorにする', async () => {
-    const { reference, released } = reference_with(binding_with(face_with({})), Promise.reject(new Error('open failed')));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    assert.equal(failure.code, ERROR_CODES.host_error);
-    assert.equal(released(), true);
-  });
+    const { reference, released } = reference_with(
+      binding_with(face_with({})),
+      Promise.reject(new Error('open failed')),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(released(), true)
+  })
 
   it('確保失敗をhost_errorにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => {
-        throw new Error('retain failed');
-      },
-    }));
-    assert.equal(error_of(await handlers['session.open']!('1', { sessionId: 's1' })).code, ERROR_CODES.host_error);
-  });
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => {
+          throw new Error('retain failed')
+        },
+      }),
+    )
+    assert.equal(error_of(await handlers['session.open']!('1', { sessionId: 's1' })).code, ERROR_CODES.host_error)
+  })
 
   it('二重確保後の単解放で参照を落とす', async () => {
-    const { reference, released } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.open']!('2', { sessionId: 's1' });
-    assert.deepEqual(result_of(await handlers['session.release']!('3', { sessionId: 's1' })), { done: true });
-    assert.equal(released(), true);
-    assert.equal(error_of(await handlers['session.release']!('4', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
-});
+    const { reference, released } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.release']!('3', { sessionId: 's1' })), { done: true })
+    assert.equal(released(), true)
+    assert.equal(
+      error_of(await handlers['session.release']!('4', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
+})
 
 describe('session.release', () => {
   it('放して終える', async () => {
-    const { reference, released } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    const result = result_of(await handlers['session.release']!('2', { sessionId: 's1' }));
-    assert.deepEqual(result, { done: true });
-    assert.equal(released(), true);
-  });
+    const { reference, released } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    const result = result_of(await handlers['session.release']!('2', { sessionId: 's1' }))
+    assert.deepEqual(result, { done: true })
+    assert.equal(released(), true)
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.release']!('1', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.release']!('1', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('二重解放はsession_requiredにする', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.release']!('2', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    assert.equal(
+      error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('破棄は確保中を全部放す', async () => {
-    const released: string[] = [];
+    const released: string[] = []
     const by_id = (session_id: string) => {
-      const binding = { ...binding_with(face_with({})), sessionId: session_id };
+      const binding = { ...binding_with(face_with({})), sessionId: session_id }
       return {
         sessionId: session_id,
         binding,
         ready: Promise.resolve(binding),
         release: (): void => {
-          released.push(session_id);
+          released.push(session_id)
         },
-      };
-    };
-    const { handlers, dispose } = create_session_handlers(sessions_with({
-      retain: (target: unknown) => by_id(String(target)),
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.open']!('2', { sessionId: 's2' });
-    dispose();
-    assert.deepEqual(released.sort(), ['s1', 's2']);
-    assert.equal(error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-    assert.equal(error_of(await handlers['session.prompt']!('4', { sessionId: 's2', text: 'hi' })).code, ERROR_CODES.session_required);
-  });
+      }
+    }
+    const { handlers, dispose } = create_session_handlers(
+      sessions_with({
+        retain: (target: unknown) => by_id(String(target)),
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's2' })
+    dispose()
+    assert.deepEqual(released.sort(), ['s1', 's2'])
+    assert.equal(
+      error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+    assert.equal(
+      error_of(await handlers['session.prompt']!('4', { sessionId: 's2', text: 'hi' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('二重確保は既存を使い回す', async () => {
-    let retained = 0;
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => {
-        retained += 1;
-        return reference;
-      },
-    }));
-    const first = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
-    const second = result_of(await handlers['session.open']!('2', { sessionId: 's1' }));
-    assert.deepEqual(second, first);
-    assert.equal(retained, 1);
-  });
-});
+    let retained = 0
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => {
+          retained += 1
+          return reference
+        },
+      }),
+    )
+    const first = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    const second = result_of(await handlers['session.open']!('2', { sessionId: 's1' }))
+    assert.deepEqual(second, first)
+    assert.equal(retained, 1)
+  })
+})
 
 describe('session.prompt', () => {
   const opened = () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    return create_session_handlers(sessions_with({ retain: () => reference })).handlers;
-  };
+    const { reference } = reference_with(binding_with(face_with({})))
+    return create_session_handlers(sessions_with({ retain: () => reference })).handlers
+  }
 
   it('文言をqueueで送る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
       prompt: async (content: unknown, mode: unknown) => {
-        seen = { content, mode };
-        return { ok: true, value: { accepted: true } };
+        seen = { content, mode }
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    const result = result_of(await handlers['session.prompt']!('2', { sessionId: 's1', text: 'hi' }));
-    assert.deepEqual(seen, { content: [{ type: 'text', text: 'hi' }], mode: 'queue' });
-    assert.deepEqual(result, { accepted: true });
-  });
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    const result = result_of(await handlers['session.prompt']!('2', { sessionId: 's1', text: 'hi' }))
+    assert.deepEqual(seen, { content: [{ type: 'text', text: 'hi' }], mode: 'queue' })
+    assert.deepEqual(result, { accepted: true })
+  })
 
   it('空文言をinvalid_paramsにする', async () => {
-    assert.equal(error_of(await opened()['session.prompt']!('1', { sessionId: 's1', text: '' })).code, ERROR_CODES.invalid_params);
-  });
+    assert.equal(
+      error_of(await opened()['session.prompt']!('1', { sessionId: 's1', text: '' })).code,
+      ERROR_CODES.invalid_params,
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    assert.equal(error_of(await opened()['session.prompt']!('1', { sessionId: 's9', text: 'hi' })).code, ERROR_CODES.session_required);
-  });
+    assert.equal(
+      error_of(await opened()['session.prompt']!('1', { sessionId: 's9', text: 'hi' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('却下をhost_errorにする', async () => {
-    const face = face_with({ prompt: async () => ({ ok: false, error: { code: 'P', message: 'rejected' } }) });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.prompt']!('2', { sessionId: 's1', text: 'hi' })).code, ERROR_CODES.host_error);
-  });
-});
+    const face = face_with({ prompt: async () => ({ ok: false, error: { code: 'P', message: 'rejected' } }) })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(
+      error_of(await handlers['session.prompt']!('2', { sessionId: 's1', text: 'hi' })).code,
+      ERROR_CODES.host_error,
+    )
+  })
+})
 
 describe('session.cancel', () => {
   it('中断を受け付ける', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(result_of(await handlers['session.cancel']!('2', { sessionId: 's1' })), { accepted: true });
-  });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.cancel']!('2', { sessionId: 's1' })), { accepted: true })
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.cancel']!('1', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.cancel']!('1', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const face = face_with({ cancel: async () => ({ ok: false, error: { code: 'C', message: 'nope' } }) });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.cancel']!('2', { sessionId: 's1' })).code, ERROR_CODES.host_error);
-  });
-});
+    const face = face_with({ cancel: async () => ({ ok: false, error: { code: 'C', message: 'nope' } }) })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(error_of(await handlers['session.cancel']!('2', { sessionId: 's1' })).code, ERROR_CODES.host_error)
+  })
+})
 
 describe('session.loadOlder', () => {
   it('履歴を足して終える', async () => {
-    let loaded = false;
+    let loaded = false
     const face = face_with({
       loadOlder: async () => {
-        loaded = true;
+        loaded = true
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(result_of(await handlers['session.loadOlder']!('2', { sessionId: 's1' })), { done: true });
-    assert.equal(loaded, true);
-  });
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.loadOlder']!('2', { sessionId: 's1' })), { done: true })
+    assert.equal(loaded, true)
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.loadOlder']!('1', { sessionId: 's1' })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.loadOlder']!('1', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('読込失敗をhost_errorにする', async () => {
     const face = face_with({
       loadOlder: async () => {
-        throw new Error('older failed');
+        throw new Error('older failed')
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.loadOlder']!('2', { sessionId: 's1' })).code, ERROR_CODES.host_error);
-  });
-});
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(error_of(await handlers['session.loadOlder']!('2', { sessionId: 's1' })).code, ERROR_CODES.host_error)
+  })
+})
 
 describe('session.loadThrough', () => {
   it('指定seqまで足して終える', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
       loadThrough: async (seq: unknown) => {
-        seen = seq;
+        seen = seq
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(result_of(await handlers['session.loadThrough']!('2', { sessionId: 's1', seq: 42 })), { done: true });
-    assert.equal(seen, 42);
-  });
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.loadThrough']!('2', { sessionId: 's1', seq: 42 })), {
+      done: true,
+    })
+    assert.equal(seen, 42)
+  })
 
   it('seq不正をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1', seq: -1 })).code, ERROR_CODES.invalid_params);
-    assert.equal(error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1' })).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1', seq: -1 })).code,
+      ERROR_CODES.invalid_params,
+    )
+    assert.equal(
+      error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1' })).code,
+      ERROR_CODES.invalid_params,
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1', seq: 1 })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.loadThrough']!('1', { sessionId: 's1', seq: 1 })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('読込失敗をhost_errorにする', async () => {
     const face = face_with({
       loadThrough: async () => {
-        throw new Error('through failed');
+        throw new Error('through failed')
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.loadThrough']!('2', { sessionId: 's1', seq: 1 })).code, ERROR_CODES.host_error);
-  });
-});
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(
+      error_of(await handlers['session.loadThrough']!('2', { sessionId: 's1', seq: 1 })).code,
+      ERROR_CODES.host_error,
+    )
+  })
+})
 
 describe('session.updateQueue', () => {
   const opened_with = (face: ReturnType<typeof face_with>) => {
-    const { reference } = reference_with(binding_with(face));
-    return create_session_handlers(sessions_with({ retain: () => reference })).handlers;
-  };
+    const { reference } = reference_with(binding_with(face))
+    return create_session_handlers(sessions_with({ retain: () => reference })).handlers
+  }
 
   it('editを文言付きで送る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
       updateQueue: async (item_id: unknown, action: unknown) => {
-        seen = { item_id, action };
-        return { ok: true, value: { accepted: true } };
+        seen = { item_id, action }
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.deepEqual(
-      result_of(await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'edit', text: 'new' })),
+      result_of(
+        await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'edit', text: 'new' }),
+      ),
       { accepted: true },
-    );
-    assert.deepEqual(seen, { item_id: 'q1', action: { kind: 'edit', content: [{ type: 'text', text: 'new' }] } });
-  });
+    )
+    assert.deepEqual(seen, { item_id: 'q1', action: { kind: 'edit', content: [{ type: 'text', text: 'new' }] } })
+  })
 
   it('removeを送る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
-      updateQueue: async (item_id: unknown, action: unknown) => {
-        seen = action;
-        return { ok: true, value: { accepted: true } };
+      updateQueue: async (_item_id: unknown, action: unknown) => {
+        seen = action
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'remove' });
-    assert.deepEqual(seen, { kind: 'remove' });
-  });
+    })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'remove' })
+    assert.deepEqual(seen, { kind: 'remove' })
+  })
 
   it('removeの文言を黙殺する', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
-      updateQueue: async (item_id: unknown, action: unknown) => {
-        seen = action;
-        return { ok: true, value: { accepted: true } };
+      updateQueue: async (_item_id: unknown, action: unknown) => {
+        seen = action
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'remove', text: 'ignored' });
-    assert.deepEqual(seen, { kind: 'remove' });
-  });
+    })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'remove', text: 'ignored' })
+    assert.deepEqual(seen, { kind: 'remove' })
+  })
 
   it('steerを文言なしで送る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
-      updateQueue: async (item_id: unknown, action: unknown) => {
-        seen = action;
-        return { ok: true, value: { accepted: true } };
+      updateQueue: async (_item_id: unknown, action: unknown) => {
+        seen = action
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'steer' });
-    assert.deepEqual(seen, { kind: 'steer' });
-  });
+    })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'steer' })
+    assert.deepEqual(seen, { kind: 'steer' })
+  })
 
   it('steerの文言を黙殺する', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
-      updateQueue: async (item_id: unknown, action: unknown) => {
-        seen = action;
-        return { ok: true, value: { accepted: true } };
+      updateQueue: async (_item_id: unknown, action: unknown) => {
+        seen = action
+        return { ok: true, value: { accepted: true } }
       },
-    });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'steer', text: 'ignored' });
-    assert.deepEqual(seen, { kind: 'steer' });
-  });
+    })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'steer', text: 'ignored' })
+    assert.deepEqual(seen, { kind: 'steer' })
+  })
 
   it('editの空文言をinvalid_paramsにする', async () => {
-    const handlers = opened_with(face_with({}));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const handlers = opened_with(face_with({}))
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.equal(
-      error_of(await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'edit', text: '' })).code,
+      error_of(await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'edit', text: '' }))
+        .code,
       ERROR_CODES.invalid_params,
-    );
-  });
+    )
+  })
 
   it('action不正をinvalid_paramsにする', async () => {
-    const handlers = opened_with(face_with({}));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const handlers = opened_with(face_with({}))
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.equal(
       error_of(await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'drop' })).code,
       ERROR_CODES.invalid_params,
-    );
-  });
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const handlers = opened_with(face_with({}));
+    const handlers = opened_with(face_with({}))
     assert.equal(
       error_of(await handlers['session.updateQueue']!('1', { sessionId: 's9', itemId: 'q1', action: 'remove' })).code,
       ERROR_CODES.session_required,
-    );
-  });
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const face = face_with({ updateQueue: async () => ({ ok: false, error: { code: 'Q', message: 'gone' } }) });
-    const handlers = opened_with(face);
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const face = face_with({ updateQueue: async () => ({ ok: false, error: { code: 'Q', message: 'gone' } }) })
+    const handlers = opened_with(face)
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.equal(
       error_of(await handlers['session.updateQueue']!('2', { sessionId: 's1', itemId: 'q1', action: 'remove' })).code,
       ERROR_CODES.host_error,
-    );
-  });
-});
+    )
+  })
+})
 
 describe('session.rename', () => {
   it('改名を通す', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(
-      result_of(await handlers['session.rename']!('2', { sessionId: 's1', title: 'new name' })),
-      { title: 'new name', seq: 3 },
-    );
-  });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.rename']!('2', { sessionId: 's1', title: 'new name' })), {
+      title: 'new name',
+      seq: 3,
+    })
+  })
 
   it('空題をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.rename']!('1', { sessionId: 's1', title: '' })).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.rename']!('1', { sessionId: 's1', title: '' })).code,
+      ERROR_CODES.invalid_params,
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.rename']!('1', { sessionId: 's9', title: 't' })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.rename']!('1', { sessionId: 's9', title: 't' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const face = face_with({ rename: async () => ({ ok: false, error: { code: 'R', message: 'taken' } }) });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.rename']!('2', { sessionId: 's1', title: 't' })).code, ERROR_CODES.host_error);
-  });
-});
+    const face = face_with({ rename: async () => ({ ok: false, error: { code: 'R', message: 'taken' } }) })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(
+      error_of(await handlers['session.rename']!('2', { sessionId: 's1', title: 't' })).code,
+      ERROR_CODES.host_error,
+    )
+  })
+})
 
 describe('session.command', () => {
   it('行を送る', async () => {
-    let seen: unknown;
+    let seen: unknown
     const face = face_with({
       command: async (line: unknown) => {
-        seen = line;
-        return { ok: true, value: { matched: true } };
+        seen = line
+        return { ok: true, value: { matched: true } }
       },
-    });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(result_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/export' })), { matched: true });
-    assert.equal(seen, '/export');
-  });
+    })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/export' })), {
+      matched: true,
+    })
+    assert.equal(seen, '/export')
+  })
 
   it('空行をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.command']!('1', { sessionId: 's1', line: '' })).code, ERROR_CODES.invalid_params);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.command']!('1', { sessionId: 's1', line: '' })).code,
+      ERROR_CODES.invalid_params,
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(error_of(await handlers['session.command']!('1', { sessionId: 's9', line: '/x' })).code, ERROR_CODES.session_required);
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(
+      error_of(await handlers['session.command']!('1', { sessionId: 's9', line: '/x' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const face = face_with({ command: async () => ({ ok: false, error: { code: 'X', message: 'unknown command' } }) });
-    const { reference } = reference_with(binding_with(face));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(error_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/x' })).code, ERROR_CODES.host_error);
-  });
-});
+    const face = face_with({ command: async () => ({ ok: false, error: { code: 'X', message: 'unknown command' } }) })
+    const { reference } = reference_with(binding_with(face))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(
+      error_of(await handlers['session.command']!('2', { sessionId: 's1', line: '/x' })).code,
+      ERROR_CODES.host_error,
+    )
+  })
+})
 
 describe('session.permission', () => {
   const projections_with = (value: unknown) => ({
@@ -1146,450 +1257,487 @@ describe('session.permission', () => {
       getSnapshot: () => (key === 'permissions' ? value : undefined),
       subscribe: () => () => {},
     }),
-  });
+  })
 
   it('現在の権限を返す', async () => {
-    const { reference } = reference_with(binding_with(face_with({
-      projections: projections_with({ currentValue: 'workspace-write' }),
-    })));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(
-      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
-      { current: 'workspace-write', defaultPreset: 'workspace-write', options: [] },
-    );
-  });
+    const { reference } = reference_with(
+      binding_with(
+        face_with({
+          projections: projections_with({ currentValue: 'workspace-write' }),
+        }),
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.permission']!('2', { sessionId: 's1' })), {
+      current: 'workspace-write',
+      defaultPreset: 'workspace-write',
+      options: [],
+    })
+  })
 
   it('permissions projection が無ければ current を出さない', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(
-      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
-      { defaultPreset: 'workspace-write', options: [] },
-    );
-  });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.permission']!('2', { sessionId: 's1' })), {
+      defaultPreset: 'workspace-write',
+      options: [],
+    })
+  })
 
   it('カタログの選択肢を写す', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      permissionCatalog: async () => ({
-        options: [
-          { value: 'read-only', name: 'Read only', description: 'No writes' },
-          { value: 'broken', name: '' },
-        ],
-        defaultOptions: [],
-        defaultPreset: 'read-only',
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        permissionCatalog: async () => ({
+          options: [
+            { value: 'read-only', name: 'Read only', description: 'No writes' },
+            { value: 'broken', name: '' },
+          ],
+          defaultOptions: [],
+          defaultPreset: 'read-only',
+        }),
       }),
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.deepEqual(
-      result_of(await handlers['session.permission']!('2', { sessionId: 's1' })),
-      {
-        defaultPreset: 'read-only',
-        options: [{ value: 'read-only', name: 'Read only', description: 'No writes' }],
-      },
-    );
-  });
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.permission']!('2', { sessionId: 's1' })), {
+      defaultPreset: 'read-only',
+      options: [{ value: 'read-only', name: 'Read only', description: 'No writes' }],
+    })
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
+    const { handlers } = create_session_handlers(sessions_with({}))
     assert.equal(
       error_of(await handlers['session.permission']!('1', { sessionId: 's9' })).code,
       ERROR_CODES.session_required,
-    );
-  });
-});
+    )
+  })
+})
 
 describe('session.selectModel', () => {
   it('選択を送って結果を返す', async () => {
-    let seen: unknown;
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      selectModel: async (request) => {
-        seen = request;
-        return {
-          selected: {
-            provider: request.provider,
-            model: request.model,
-            ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
-          },
-        };
-      },
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    let seen: unknown
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        selectModel: async (request) => {
+          seen = request
+          return {
+            selected: {
+              provider: request.provider,
+              model: request.model,
+              ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+            },
+          }
+        },
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.deepEqual(
-      result_of(await handlers['session.selectModel']!('2', {
-        sessionId: 's1',
-        provider: 'deepseek',
-        model: 'chat',
-        effort: 'high',
-      })),
+      result_of(
+        await handlers['session.selectModel']!('2', {
+          sessionId: 's1',
+          provider: 'deepseek',
+          model: 'chat',
+          effort: 'high',
+        }),
+      ),
       { selected: { provider: 'deepseek', model: 'chat', effort: 'high' } },
-    );
+    )
     assert.deepEqual(seen, {
       sessionId: 's1',
       provider: 'deepseek',
       model: 'chat',
       reasoningEffort: 'high',
-    });
-  });
+    })
+  })
 
   it('effort省略を通す', async () => {
-    let seen: unknown;
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      selectModel: async (request) => {
-        seen = request;
-        return { selected: { provider: request.provider, model: request.model } };
-      },
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    result_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm' }));
-    assert.deepEqual(seen, { sessionId: 's1', provider: 'p', model: 'm' });
-  });
+    let seen: unknown
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        selectModel: async (request) => {
+          seen = request
+          return { selected: { provider: request.provider, model: request.model } }
+        },
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    result_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm' }))
+    assert.deepEqual(seen, { sessionId: 's1', provider: 'p', model: 'm' })
+  })
 
   it('不正paramsをinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
+    const { handlers } = create_session_handlers(sessions_with({}))
     assert.equal(
       error_of(await handlers['session.selectModel']!('1', { sessionId: 's1', provider: '', model: 'm' })).code,
       ERROR_CODES.invalid_params,
-    );
+    )
     assert.equal(
-      error_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm', effort: 3 })).code,
+      error_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm', effort: 3 }))
+        .code,
       ERROR_CODES.invalid_params,
-    );
-  });
+    )
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
+    const { handlers } = create_session_handlers(sessions_with({}))
     assert.equal(
       error_of(await handlers['session.selectModel']!('1', { sessionId: 's9', provider: 'p', model: 'm' })).code,
       ERROR_CODES.session_required,
-    );
-  });
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      selectModel: async () => {
-        throw new Error('unavailable');
-      },
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        selectModel: async () => {
+          throw new Error('unavailable')
+        },
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.equal(
       error_of(await handlers['session.selectModel']!('2', { sessionId: 's1', provider: 'p', model: 'm' })).code,
       ERROR_CODES.host_error,
-    );
-  });
-});
+    )
+  })
+})
 
 describe('commands.list', () => {
   it('ディスクリプタを要約して返す', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      listCommands: async () => [
-        { name: 'compact', description: 'Condense the conversation', input: { hint: '<message>' } },
-        { name: 'goal', description: 'Set a goal' },
-      ],
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        listCommands: async () => [
+          { name: 'compact', description: 'Condense the conversation', input: { hint: '<message>' } },
+          { name: 'goal', description: 'Set a goal' },
+        ],
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.deepEqual(result_of(await handlers['commands.list']!('1', { sessionId: 's1' })), {
       commands: [
         { name: 'compact', description: 'Condense the conversation', hint: '<message>' },
         { name: 'goal', description: 'Set a goal' },
       ],
-    });
-  });
+    })
+  })
 
   it('不正なディスクリプタを落とす', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      listCommands: async () => [
-        { name: 'ok', description: 'OK', input: { hint: 3 } },
-        { name: '', description: 'empty name' },
-        { name: 'no-description' },
-      ] as never,
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        listCommands: async () =>
+          [
+            { name: 'ok', description: 'OK', input: { hint: 3 } },
+            { name: '', description: 'empty name' },
+            { name: 'no-description' },
+          ] as never,
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
     assert.deepEqual(result_of(await handlers['commands.list']!('1', { sessionId: 's1' })), {
       commands: [{ name: 'ok', description: 'OK' }],
-    });
-  });
+    })
+  })
 
   it('sessionId欠如をinvalid_paramsにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
-    assert.equal(
-      error_of(await handlers['commands.list']!('1', {})).code,
-      ERROR_CODES.invalid_params,
-    );
-  });
+    const { handlers } = create_session_handlers(sessions_with({}))
+    assert.equal(error_of(await handlers['commands.list']!('1', {})).code, ERROR_CODES.invalid_params)
+  })
 
   it('未確保はsession_requiredにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({}));
+    const { handlers } = create_session_handlers(sessions_with({}))
     assert.equal(
       error_of(await handlers['commands.list']!('1', { sessionId: 's9' })).code,
       ERROR_CODES.session_required,
-    );
-  });
+    )
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const { reference } = reference_with(binding_with(face_with({})));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-      listCommands: async () => {
-        throw new Error('catalog unavailable');
-      },
-    }));
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    assert.equal(
-      error_of(await handlers['commands.list']!('2', { sessionId: 's1' })).code,
-      ERROR_CODES.host_error,
-    );
-  });
-});
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+        listCommands: async () => {
+          throw new Error('catalog unavailable')
+        },
+      }),
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal(error_of(await handlers['commands.list']!('2', { sessionId: 's1' })).code, ERROR_CODES.host_error)
+  })
+})
 
 describe('models.list', () => {
   it('カタログを検証して返す', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      modelCatalog: async () => ({
-        default: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
-        routableProviders: ['deepseek'],
-        groups: [{
-          id: 'deepseek',
-          name: 'DeepSeek',
-          models: [{
-            id: 'chat',
-            name: 'Chat',
-            reasoning: {
-              efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
-              defaultEffort: 'high',
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        modelCatalog: async () => ({
+          default: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+          routableProviders: ['deepseek'],
+          groups: [
+            {
+              id: 'deepseek',
+              name: 'DeepSeek',
+              models: [
+                {
+                  id: 'chat',
+                  name: 'Chat',
+                  reasoning: {
+                    efforts: [
+                      { id: 'low', name: 'Low' },
+                      { id: 'high', name: 'High' },
+                    ],
+                    defaultEffort: 'high',
+                  },
+                },
+              ],
             },
-          }],
-        }],
-        failures: [{ id: 'other', name: 'Other', message: 'no key' }],
+          ],
+          failures: [{ id: 'other', name: 'Other', message: 'no key' }],
+        }),
       }),
-    }));
+    )
     assert.deepEqual(result_of(await handlers['models.list']!('1', undefined)), {
       default: { provider: 'deepseek', model: 'chat', effort: 'high' },
-      groups: [{
-        id: 'deepseek',
-        name: 'DeepSeek',
-        models: [{
-          id: 'chat',
-          name: 'Chat',
-          efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
-          defaultEffort: 'high',
-        }],
-      }],
+      groups: [
+        {
+          id: 'deepseek',
+          name: 'DeepSeek',
+          models: [
+            {
+              id: 'chat',
+              name: 'Chat',
+              efforts: [
+                { id: 'low', name: 'Low' },
+                { id: 'high', name: 'High' },
+              ],
+              defaultEffort: 'high',
+            },
+          ],
+        },
+      ],
       failures: [{ id: 'other', name: 'Other', message: 'no key' }],
-    });
-  });
+    })
+  })
 
   it('不正な項目を落とす', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      modelCatalog: async () => ({
-        default: { provider: '', model: 'm' },
-        routableProviders: [],
-        groups: [
-          { id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }, { id: 3, name: 'bad' }] },
-          { id: '', name: 'bad', models: [] },
-        ],
-        failures: [{ id: 'x', name: 'X' }],
-      }) as never,
-    }));
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        modelCatalog: async () =>
+          ({
+            default: { provider: '', model: 'm' },
+            routableProviders: [],
+            groups: [
+              {
+                id: 'p',
+                name: 'P',
+                models: [
+                  { id: 'm', name: 'M' },
+                  { id: 3, name: 'bad' },
+                ],
+              },
+              { id: '', name: 'bad', models: [] },
+            ],
+            failures: [{ id: 'x', name: 'X' }],
+          }) as never,
+      }),
+    )
     assert.deepEqual(result_of(await handlers['models.list']!('1', undefined)), {
       groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M', efforts: [] }] }],
       failures: [],
-    });
-  });
+    })
+  })
 
   it('失敗をhost_errorにする', async () => {
-    const { handlers } = create_session_handlers(sessions_with({
-      modelCatalog: async () => {
-        throw new Error('catalog unavailable');
-      },
-    }));
-    assert.equal(error_of(await handlers['models.list']!('1', undefined)).code, ERROR_CODES.host_error);
-  });
-});
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        modelCatalog: async () => {
+          throw new Error('catalog unavailable')
+        },
+      }),
+    )
+    assert.equal(error_of(await handlers['models.list']!('1', undefined)).code, ERROR_CODES.host_error)
+  })
+})
 
 describe('session.openの初回窓', () => {
   it('窓の項目と版を返す', async () => {
-    const entries = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
-    const face = face_with({});
-    const { reference } = reference_with(binding_with(face, { revision: 7, entries }));
-    const { handlers } = create_session_handlers(sessions_with({
-      retain: () => reference,
-    }));
-    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }));
+    const entries = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const face = face_with({})
+    const { reference } = reference_with(binding_with(face, { revision: 7, entries }))
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => reference,
+      }),
+    )
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
     assert.deepEqual(result, {
       sessionId: 's1',
       state: { sessionId: 's1', status: 'busy', hasMore: false, revision: 7 },
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
       revision: 7,
       meta: { sessionId: 's1' },
-    });
-  });
-});
+    })
+  })
+})
 
 describe('窓購読の通知', () => {
   const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
-    let entries_value = entries;
-    let revision_value = revision;
-    const listeners = new Set<() => void>();
+    let entries_value = entries
+    let revision_value = revision
+    const listeners = new Set<() => void>()
     return {
       source: {
         getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
         subscribe: (listener: () => void) => {
-          listeners.add(listener);
+          listeners.add(listener)
           return () => {
-            listeners.delete(listener);
-          };
+            listeners.delete(listener)
+          }
         },
       },
       publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
-        entries_value = next;
-        revision_value = next_revision;
-        for (const listener of [...listeners]) listener();
+        entries_value = next
+        revision_value = next_revision
+        for (const listener of [...listeners]) listener()
       },
-    };
-  };
+    }
+  }
 
   it('追記をsession.itemsで送る', async () => {
-    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))];
-    const feeder = live_source_with(base, 1);
-    const face = face_with({});
-    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
-    const { reference } = reference_with(binding);
-    const seen: SessionItemsParams[] = [];
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      {
-        items: (params) => {
-          seen.push(params);
-        },
-        state: () => {},
-        meta: () => {},
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const feeder = live_source_with(base, 1)
+    const face = face_with({})
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source }
+    const { reference } = reference_with(binding)
+    const seen: SessionItemsParams[] = []
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: (params) => {
+        seen.push(params)
       },
-    );
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
-    assert.equal(seen.length, 1);
-    const first = seen[0];
-    assert.ok(first !== undefined);
-    assert.equal(first.sessionId, 's1');
-    assert.equal(first.revision, 2);
-    assert.equal(first.change.kind, 'append');
-  });
+      state: () => {},
+      meta: () => {},
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2)
+    assert.equal(seen.length, 1)
+    const first = seen[0]
+    assert.ok(first !== undefined)
+    assert.equal(first.sessionId, 's1')
+    assert.equal(first.revision, 2)
+    assert.equal(first.change.kind, 'append')
+  })
 
   it('release後は送らない', async () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const feeder = live_source_with(base, 1);
-    const face = face_with({});
-    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
-    const { reference } = reference_with(binding);
-    const seen: SessionItemsParams[] = [];
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      {
-        items: (params) => {
-          seen.push(params);
-        },
-        state: () => {},
-        meta: () => {},
+    const base = [durable(user_event(2, 'hi'))]
+    const feeder = live_source_with(base, 1)
+    const face = face_with({})
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source }
+    const { reference } = reference_with(binding)
+    const seen: SessionItemsParams[] = []
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: (params) => {
+        seen.push(params)
       },
-    );
-    await handlers['session.open']!('1', { sessionId: 's1' });
-    await handlers['session.release']!('2', { sessionId: 's1' });
-    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2);
-    assert.deepEqual(seen, []);
-  });
-});
+      state: () => {},
+      meta: () => {},
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2)
+    assert.deepEqual(seen, [])
+  })
+})
 
 describe('窓購読の状態通知', () => {
   const states_with = () => {
-    const items: SessionItemsParams[] = [];
-    const states: SessionStateView[] = [];
+    const items: SessionItemsParams[] = []
+    const states: SessionStateView[] = []
     return {
       items,
       states,
       sinks: {
         items: (params: SessionItemsParams) => {
-          items.push(params);
+          items.push(params)
         },
         state: (state: SessionStateView) => {
-          states.push(state);
+          states.push(state)
         },
         meta: () => {},
       },
-    };
-  };
+    }
+  }
 
   const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
-    let entries_value = entries;
-    let revision_value = revision;
-    const listeners = new Set<() => void>();
+    let entries_value = entries
+    let revision_value = revision
+    const listeners = new Set<() => void>()
     return {
       source: {
         getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
         subscribe: (listener: () => void) => {
-          listeners.add(listener);
+          listeners.add(listener)
           return () => {
-            listeners.delete(listener);
-          };
+            listeners.delete(listener)
+          }
         },
       },
       publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
-        entries_value = next;
-        revision_value = next_revision;
-        for (const listener of [...listeners]) listener();
+        entries_value = next
+        revision_value = next_revision
+        for (const listener of [...listeners]) listener()
       },
-    };
-  };
+    }
+  }
 
   const opened_with = async (entries: readonly SessionEventLikeEntry[]) => {
-    const feeder = live_source_with(entries, 1);
-    const face = face_with({});
-    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source };
-    const { reference } = reference_with(binding);
-    const seen = states_with();
-    const { handlers } = create_session_handlers(
-      sessions_with({ retain: () => reference }),
-      seen.sinks,
-    );
-    const opened = await handlers['session.open']!('1', { sessionId: 's1' });
-    return { feeder, handlers, seen, opened };
-  };
+    const feeder = live_source_with(entries, 1)
+    const face = face_with({})
+    const binding: SessionLink = { sessionId: 's1', session: face, eventSource: feeder.source }
+    const { reference } = reference_with(binding)
+    const seen = states_with()
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), seen.sinks)
+    const opened = await handlers['session.open']!('1', { sessionId: 's1' })
+    return { feeder, handlers, seen, opened }
+  }
 
   it('開く待機から作業中を経て待機に戻る', async () => {
-    const { feeder, handlers, seen, opened } = await opened_with([]);
-    const result = result_of(opened);
-    assert.ok(typeof result === 'object' && result !== null && 'state' in result);
+    const { feeder, handlers, seen, opened } = await opened_with([])
+    const result = result_of(opened)
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result)
     assert.deepEqual(result.state, {
       sessionId: 's1',
       status: 'idle',
       hasMore: false,
       revision: 1,
-    });
-    assert.deepEqual(seen.states, []);
-    feeder.publish([durable(turn_start(1, 0)), durable(user_event(2, 'hi'))], 2);
-    assert.deepEqual(seen.states, [{
-      sessionId: 's1',
-      status: 'busy',
-      hasMore: false,
-      revision: 2,
-    }]);
+    })
+    assert.deepEqual(seen.states, [])
+    feeder.publish([durable(turn_start(1, 0)), durable(user_event(2, 'hi'))], 2)
+    assert.deepEqual(seen.states, [
+      {
+        sessionId: 's1',
+        status: 'busy',
+        hasMore: false,
+        revision: 2,
+      },
+    ])
     feeder.publish(
       [durable(turn_start(1, 0)), durable(user_event(2, 'hi')), durable(turn_end(3, 0, { kind: 'completed' }))],
       3,
-    );
+    )
     assert.deepEqual(seen.states, [
       {
         sessionId: 's1',
@@ -1603,27 +1751,24 @@ describe('窓購読の状態通知', () => {
         hasMore: false,
         revision: 3,
       },
-    ]);
-    await handlers['session.release']!('2', { sessionId: 's1' });
-  });
+    ])
+    await handlers['session.release']!('2', { sessionId: 's1' })
+  })
 
   it('変化が無いと送らない', async () => {
-    const base = [durable(user_event(2, 'hi'))];
-    const { feeder, handlers, seen } = await opened_with(base);
-    feeder.publish([...base], 2);
-    assert.equal(seen.items.length, 1);
-    assert.deepEqual(seen.states, []);
-    await handlers['session.release']!('2', { sessionId: 's1' });
-  });
+    const base = [durable(user_event(2, 'hi'))]
+    const { feeder, handlers, seen } = await opened_with(base)
+    feeder.publish([...base], 2)
+    assert.equal(seen.items.length, 1)
+    assert.deepEqual(seen.states, [])
+    await handlers['session.release']!('2', { sessionId: 's1' })
+  })
 
   it('release後は送らない', async () => {
-    const base = [durable(turn_start(1, 0))];
-    const { feeder, handlers, seen } = await opened_with(base);
-    await handlers['session.release']!('2', { sessionId: 's1' });
-    feeder.publish(
-      [...base, durable(turn_end(2, 0, { kind: 'completed' }))],
-      2,
-    );
-    assert.deepEqual(seen.states, []);
-  });
-});
+    const base = [durable(turn_start(1, 0))]
+    const { feeder, handlers, seen } = await opened_with(base)
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    feeder.publish([...base, durable(turn_end(2, 0, { kind: 'completed' }))], 2)
+    assert.deepEqual(seen.states, [])
+  })
+})

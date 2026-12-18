@@ -140,8 +140,10 @@ function ui.apply_folds(winid)
   if type(winid) ~= 'number' or not vim.api.nvim_win_is_valid(winid) then
     return
   end
-  if vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR
-    and vim.api.nvim_get_option_value('foldtext', { win = winid }) == FOLDTEXT then
+  if
+    vim.api.nvim_get_option_value('foldexpr', { win = winid }) == FOLDEXPR
+    and vim.api.nvim_get_option_value('foldtext', { win = winid }) == FOLDTEXT
+  then
     return
   end
   vim.api.nvim_set_option_value('foldmethod', 'expr', { win = winid })
