@@ -75,10 +75,8 @@ export const window_status = (entries: readonly SessionEventLikeEntry[]): Sessio
 const prompt_tokens_of = (usage: TokenUsage): number =>
   usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 
-const step_key = (turn: number, step: number): string => `${String(turn)}:${String(step)}`
-
 export const window_metrics = (entries: readonly SessionEventLikeEntry[]): SessionMetricsView | undefined => {
-  const step_started_at = new Map<string, number>()
+  let step_started_at: number | undefined
   let promptTokens: number | undefined
   let contextWindow: number | undefined
   let tokensPerSecond: number | undefined
@@ -86,15 +84,14 @@ export const window_metrics = (entries: readonly SessionEventLikeEntry[]): Sessi
     if (entry.type === 'transient') continue
     const event = entry.event
     if (event.type === 'step/start') {
-      step_started_at.set(step_key(event.data.turn, event.data.step), event.time)
+      step_started_at = event.time
     } else if (event.type === 'request/context') {
       contextWindow = event.data.contextWindow
     } else if (event.type === 'assistant/message') {
       const usage = event.data.usage
       if (usage === undefined) continue
       promptTokens = prompt_tokens_of(usage)
-      const started_at = step_started_at.get(step_key(event.data.turn, event.data.step))
-      const elapsed = started_at === undefined ? undefined : event.time - started_at
+      const elapsed = step_started_at === undefined ? undefined : event.time - step_started_at
       tokensPerSecond = elapsed === undefined || elapsed <= 0 ? undefined : usage.outputTokens / (elapsed / 1000)
     }
   }

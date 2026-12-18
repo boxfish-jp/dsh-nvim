@@ -563,7 +563,7 @@ describe('window_metricsの投影', () => {
     )
   })
 
-  it('turnが違えばstep開始時刻を混ぜない', () => {
+  it('直近のstep開始時刻から速度を出す', () => {
     const metrics = window_metrics([
       durable(step_start(1, 0, 0, 1000)),
       durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000, 0, 0)),
