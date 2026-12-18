@@ -13,6 +13,21 @@ local function close_extra_tabs()
   end
 end
 
+local function check_padded_line(bufnr, lnum, text, right_aligned)
+  local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
+  local padding, body = line:match('^( *)(.*)$')
+  check_eq(body, text)
+  check_true(#padding >= 1)
+  if not right_aligned then
+    check_eq(#padding, 1)
+    return
+  end
+  local winid = vim.fn.win_findbuf(bufnr)[1]
+  check_true(winid ~= nil)
+  local available = vim.api.nvim_win_get_width(winid) - vim.fn.getwininfo(winid)[1].textoff
+  check_true(vim.fn.strdisplaywidth(line) <= available - 1)
+end
+
 local function reset_init()
   package.loaded['dsh_nvim'] = nil
   package.loaded['dsh_nvim.init'] = nil
@@ -513,8 +528,9 @@ describe('init flow', function()
       fresh.connect('http://x/?token=t')
       check_true(bridge_options ~= nil)
       fresh.list()
-      local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
-      check_eq(lines, { '> hello' })
+      local transcript = fresh.current_transcript_buffer()
+      check_eq(#vim.api.nvim_buf_get_lines(transcript, 0, -1, false), 1)
+      check_padded_line(transcript, 1, '> hello', true)
       check_eq(requests[1].method, 'sessions.list')
       check_eq(requests[2].method, 'session.open')
       check_eq(requests[2].params, { sessionId = 's1' })
@@ -620,7 +636,8 @@ describe('init flow', function()
       check_eq(vim.api.nvim_get_option_value('foldmethod', { win = winid }), 'expr')
       check_true(vim.api.nvim_get_option_value('foldexpr', { win = winid }):find('dsh_nvim_fold_expr', 1, true) ~= nil)
       check_eq(vim.api.nvim_get_option_value('foldlevel', { win = winid }), 0)
-      check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '> hello', 'world' })
+      check_padded_line(bufnr, 1, '> hello', true)
+      check_padded_line(bufnr, 2, 'world', false)
     end)
   end)
 
@@ -641,7 +658,8 @@ describe('init flow', function()
         },
       })
       check_true(ok)
-      check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '> hello', 'world' })
+      check_padded_line(bufnr, 1, '> hello', true)
+      check_padded_line(bufnr, 2, 'world', false)
       check_eq(fresh.status(), 'dsh:idle')
     end)
   end)
@@ -2133,8 +2151,9 @@ describe('init chat open', function()
       fresh.open('s1')
       check_eq(#vim.api.nvim_list_tabpages(), tabs_before + 1)
       check_true(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
-      local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
-      check_eq(lines, { '> hello' })
+      local transcript = fresh.current_transcript_buffer()
+      check_eq(#vim.api.nvim_buf_get_lines(transcript, 0, -1, false), 1)
+      check_padded_line(transcript, 1, '> hello', true)
     end)
   end)
 
@@ -2158,7 +2177,7 @@ describe('init chat open', function()
       check_eq(vim.api.nvim_get_current_tabpage(), editor_tab)
       check_eq(vim.api.nvim_get_current_win(), editor_win)
       local lines = vim.api.nvim_buf_get_lines(fresh.current_transcript_buffer(), 0, -1, false)
-      check_true(lines[#lines] == '> next')
+      check_padded_line(fresh.current_transcript_buffer(), #lines, '> next', true)
     end)
   end)
 

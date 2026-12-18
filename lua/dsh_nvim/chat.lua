@@ -14,6 +14,7 @@ local input_buf = nil
 local placeholder_buf = nil
 local prev_tab = nil
 local follow = true
+local rerender_timer = nil
 local wired_bufnr = nil
 local sending = false
 
@@ -69,6 +70,27 @@ local function update_follow()
   follow = fold_end ~= -1 and fold_end >= count
 end
 
+local function rerender_history()
+  if not win_valid(hist_win) then
+    return
+  end
+  ui.rerender(vim.api.nvim_win_get_buf(hist_win))
+  if follow then
+    scroll_bottom()
+  end
+end
+
+local function schedule_history_rerender()
+  if rerender_timer ~= nil then
+    rerender_timer:stop()
+    rerender_timer:close()
+  end
+  rerender_timer = vim.defer_fn(function()
+    rerender_timer = nil
+    rerender_history()
+  end, 50)
+end
+
 vim.api.nvim_create_autocmd({ 'CursorMoved', 'WinScrolled' }, {
   group = group_id,
   callback = function()
@@ -99,9 +121,9 @@ local function ensure_placeholder()
   vim.api.nvim_set_option_value('swapfile', false, { buf = placeholder_buf })
   pcall(vim.api.nvim_buf_set_name, placeholder_buf, 'dsh-nvim-chat-placeholder')
   vim.api.nvim_buf_set_lines(placeholder_buf, 0, -1, false, {
-    '開いているセッションがありません',
-    'ツリーや :DshList でセッションを選んでください',
-    '送信は入力欄で :w、生成停止は <C-c> かダブルEsc',
+    ' 開いているセッションがありません',
+    ' ツリーや :DshList でセッションを選んでください',
+    ' 送信は入力欄で :w、生成停止は <C-c> かダブルEsc',
   })
   vim.api.nvim_set_option_value('modifiable', false, { buf = placeholder_buf })
   return placeholder_buf
@@ -1118,6 +1140,7 @@ vim.api.nvim_create_autocmd('TabEnter', {
   group = group_id,
   callback = function()
     if tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage then
+      rerender_history()
       sync_panel_with_pending(true)
     end
   end,
@@ -1132,6 +1155,23 @@ vim.api.nvim_create_autocmd('WinClosed', {
     if panel_state ~= nil and event.file ~= nil and tonumber(event.file) == panel_win then
       keep_panel_pending()
     end
+  end,
+})
+
+vim.api.nvim_create_autocmd('WinResized', {
+  group = group_id,
+  callback = function()
+    if not win_valid(hist_win) then
+      return
+    end
+    local ok, event = pcall(function()
+      return vim.v.event
+    end)
+    local windows = ok and event.windows or nil
+    if windows ~= nil and not vim.tbl_contains(windows, hist_win) then
+      return
+    end
+    schedule_history_rerender()
   end,
 })
 
@@ -1154,11 +1194,16 @@ function chat.show(bufnr)
   end
   vim.api.nvim_win_set_buf(hist_win, bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = hist_win })
+  vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = hist_win })
+  vim.api.nvim_set_option_value('breakindent', true, { win = hist_win })
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
   vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = bufnr, silent = true })
   ui.apply_folds(hist_win)
+  if switching then
+    ui.rerender(bufnr)
+  end
   apply_winbars()
   follow = true
   scroll_bottom()
@@ -1240,6 +1285,7 @@ function chat.open(target_bufnr)
   vim.api.nvim_win_set_buf(input_win, input_buf)
   vim.api.nvim_win_set_height(input_win, 6)
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
+  vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = input_win })
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
   sync_panel_with_pending(true)
   discard_empty_buffer(spare_buf)
