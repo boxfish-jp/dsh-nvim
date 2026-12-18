@@ -162,11 +162,13 @@ local function truncate_summary(text)
   if vim.fn.strdisplaywidth(text) <= SUMMARY_MAX_WIDTH then
     return text
   end
-  local kept = math.min(vim.fn.strchars(text), SUMMARY_MAX_WIDTH + 1)
-  while kept > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, kept)) > SUMMARY_MAX_WIDTH - 1 do
+  local ellipsis = '…'
+  local budget = SUMMARY_MAX_WIDTH - vim.fn.strdisplaywidth(ellipsis)
+  local kept = math.min(vim.fn.strchars(text), budget + 1)
+  while kept > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, kept)) > budget do
     kept = kept - 1
   end
-  return vim.fn.strcharpart(text, 0, kept) .. '…'
+  return vim.fn.strcharpart(text, 0, kept) .. ellipsis
 end
 
 local function summary_line(text)

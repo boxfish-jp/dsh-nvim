@@ -491,15 +491,40 @@ describe('ui.render', function()
   end)
 
   it('長い引数の要約を表示幅200で切り詰める', function()
-    local args = '{"command":"' .. string.rep('あ', 300) .. '"}'
-    local bufnr = rendered({
-      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
-    })
-    local header = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
-    local summary = header:match('^%s*%- bash: (.*) %(running%)$')
-    check_true(summary ~= nil)
-    check_true(summary:match('…$') ~= nil)
-    check_eq(vim.fn.strdisplaywidth(summary), 199)
+    local saved = vim.o.ambiwidth
+    local ok, err = pcall(function()
+      for _, ambiwidth in ipairs({ 'single', 'double' }) do
+        vim.o.ambiwidth = ambiwidth
+        local args = '{"command":"' .. string.rep('あ', 300) .. '"}'
+        local bufnr = rendered({
+          { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
+        })
+        local header = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
+        local summary = header:match('^%s*%- bash: (.*) %(running%)$')
+        check_true(summary ~= nil)
+        check_true(summary:match('…$') ~= nil)
+        check_true(vim.fn.strdisplaywidth(summary) <= 200)
+      end
+    end)
+    vim.o.ambiwidth = saved
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('要約は200セルまで切り詰めず201セルから切り詰める', function()
+    local function summary_of(command)
+      local args = '{"command":"' .. command .. '"}'
+      local bufnr = rendered({
+        { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'running', args = args, text = args },
+      })
+      local header = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
+      return header:match('^%s*%- bash: (.*) %(running%)$')
+    end
+    check_eq(summary_of(string.rep('x', 200)), string.rep('x', 200))
+    local over = summary_of(string.rep('x', 201))
+    check_true(over:match('…$') ~= nil)
+    check_eq(vim.fn.strdisplaywidth(over), 200)
   end)
 
   it('apply_patchは複数の対象pathを並べる', function()
