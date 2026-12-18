@@ -1,12 +1,20 @@
-import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { describe, it } from 'vitest'
+import {
+  create_session_feed,
+  window_metrics,
+  window_status,
+  window_turn_state,
+} from '../../src/runtime/session_feed.ts'
 import type { SessionItemsParams, SessionStateView } from '../../src/wire/protocol.ts'
-import { create_session_feed, window_status, window_turn_state } from '../../src/runtime/session_feed.ts'
 import {
   assistant_event,
+  assistant_usage_event,
   durable,
   live_chunk,
+  request_context_event,
+  step_start,
   text_block,
   tool_call_event,
   tool_result_event,
@@ -452,6 +460,136 @@ describe('create_session_feedの開始時刻', () => {
     feeder.publish([durable(turn_start(1, 0, 1000)), ...live_only], 2)
     assert.equal(seen.states.length, 1)
     assert.equal(seen.states[0]?.turnStartedAt, 1000)
+    feed.dispose()
+  })
+})
+
+describe('window_metricsの投影', () => {
+  it('データが無ければ省く', () => {
+    assert.equal(window_metrics([]), undefined)
+  })
+
+  it('usageのpromptを未キャッシュ・キャッシュ読み・キャッシュ書きの合計にする', () => {
+    const metrics = window_metrics([
+      durable(
+        assistant_usage_event(3, { inputTokens: 100, outputTokens: 5, cacheReadTokens: 20, cacheWriteTokens: 3 }),
+      ),
+    ])
+    assert.equal(metrics?.promptTokens, 123)
+  })
+
+  it('request/contextのcontext windowを取る', () => {
+    assert.equal(window_metrics([durable(request_context_event(2, 128000))])?.contextWindow, 128000)
+  })
+
+  it('step開始からassistantまでの時間で速度を出す', () => {
+    const metrics = window_metrics([
+      durable(step_start(1, 0, 0, 1000)),
+      durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000)),
+    ])
+    assert.equal(metrics?.tokensPerSecond, 25)
+  })
+
+  it('step開始が窓に無ければ速度を出さない', () => {
+    const metrics = window_metrics([durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000))])
+    assert.equal(metrics?.promptTokens, 10)
+    assert.equal(metrics?.tokensPerSecond, undefined)
+  })
+
+  it('時間が0以下なら速度を出さない', () => {
+    assert.equal(
+      window_metrics([
+        durable(step_start(1, 0, 0, 3000)),
+        durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000)),
+      ])?.tokensPerSecond,
+      undefined,
+    )
+    assert.equal(
+      window_metrics([
+        durable(step_start(1, 0, 0, 4000)),
+        durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000)),
+      ])?.tokensPerSecond,
+      undefined,
+    )
+  })
+
+  it('出力0でも経過時間があれば速度0を出す', () => {
+    assert.equal(
+      window_metrics([
+        durable(step_start(1, 0, 0, 1000)),
+        durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 0 }, 3000)),
+      ])?.tokensPerSecond,
+      0,
+    )
+  })
+
+  it('複数stepでは最後のusageを取る', () => {
+    const metrics = window_metrics([
+      durable(step_start(1, 0, 0, 1000)),
+      durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 2000)),
+      durable(step_start(4, 0, 1, 3000)),
+      durable(assistant_usage_event(6, { inputTokens: 70, outputTokens: 30 }, 6000, 0, 1)),
+    ])
+    assert.equal(metrics?.promptTokens, 70)
+    assert.equal(metrics?.tokensPerSecond, 10)
+  })
+
+  it('usageの無いassistantでは直前の値を消す', () => {
+    assert.equal(
+      window_metrics([
+        durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 2000)),
+        durable(assistant_event(5, [text_block('plain')])),
+      ]),
+      undefined,
+    )
+  })
+
+  it('context windowが後から無くなれば消す', () => {
+    assert.equal(
+      window_metrics([durable(request_context_event(2, 128000)), durable(request_context_event(4, undefined))])
+        ?.contextWindow,
+      undefined,
+    )
+  })
+})
+
+describe('create_session_feedのmetrics', () => {
+  it('初回読みでmetricsを返す', () => {
+    const feeder = source_with(
+      [
+        durable(request_context_event(1, 64000)),
+        durable(assistant_usage_event(2, { inputTokens: 10, outputTokens: 5 })),
+      ],
+      1,
+    )
+    const feed = create_session_feed('s1', feeder.source, sinks_with().sinks)
+    assert.deepEqual(feed.read().state.metrics, { promptTokens: 10, contextWindow: 64000 })
+    feed.dispose()
+  })
+
+  it('usageが届くと状態を送る', () => {
+    const base = [durable(request_context_event(1, 64000))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, durable(assistant_usage_event(2, { inputTokens: 10, outputTokens: 5 }))], 2)
+    assert.equal(seen.states.length, 1)
+    assert.deepEqual(seen.states[0]?.metrics, { promptTokens: 10, contextWindow: 64000 })
+    feed.dispose()
+  })
+
+  it('metricsが変わらなければ送らない', () => {
+    const base = [
+      durable(step_start(1, 0, 0, 1000)),
+      durable(assistant_usage_event(2, { inputTokens: 10, outputTokens: 5 }, 2000)),
+    ]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, durable(user_event(3, 'hi'))], 2)
+    assert.deepEqual(seen.states, [])
     feed.dispose()
   })
 })

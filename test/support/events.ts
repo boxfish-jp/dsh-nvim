@@ -1,8 +1,8 @@
+import type { AssistantLiveChunkEvent, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { brandNumber } from '@deepseek-ai/dsh-brand'
+import type { ContentBlock, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionSeq, SurfaceOp } from '@deepseek-ai/dsh-session/types'
-import type { AssistantLiveChunkEvent, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 export const seq_of = (n: number): SessionSeq => brandNumber<SessionSeq>(n)
 
@@ -145,4 +145,43 @@ export const attempt_event = (seq: number, step: number): SessionEvent => ({
   seq: seq_of(seq),
   time: seq,
   data: { turn: 0, step, stream: [] },
+})
+
+export const step_start = (seq: number, turn: number, step: number, time = seq): SessionEvent => ({
+  type: 'step/start',
+  seq: seq_of(seq),
+  time,
+  data: { turn, step },
+})
+
+export const assistant_usage_event = (
+  seq: number,
+  usage: TokenUsage,
+  time = seq,
+  turn = 0,
+  step = 0,
+): SessionEvent => ({
+  type: 'assistant/message',
+  seq: seq_of(seq),
+  time,
+  data: {
+    turn,
+    step,
+    message: {
+      role: 'assistant',
+      id: MessageId(`m${String(seq)}`),
+      content: [text_block('ok')],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+    usage,
+  },
+  surfaceOp: 'append',
+})
+
+export const request_context_event = (seq: number, contextWindow: number | undefined, time = seq): SessionEvent => ({
+  type: 'request/context',
+  seq: seq_of(seq),
+  time,
+  data: { provider: 'p', model: 'm', ...(contextWindow === undefined ? {} : { contextWindow }) },
 })

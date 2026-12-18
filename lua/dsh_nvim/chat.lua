@@ -1111,8 +1111,71 @@ local function turn_segment(session_state, now_ms)
   return '--'
 end
 
+local function trimmed_decimal(value)
+  return (string.format('%.1f', value):gsub('%.0$', ''))
+end
+
+local function compact_count(value)
+  if value >= 1000000 then
+    return trimmed_decimal(value / 1000000) .. 'M'
+  end
+  if value >= 1000 then
+    return trimmed_decimal(value / 1000) .. 'k'
+  end
+  return tostring(math.floor(value))
+end
+
+local function metric_number(metrics, key)
+  if type(metrics) ~= 'table' then
+    return nil
+  end
+  local value = metrics[key]
+  if type(value) ~= 'number' or value ~= value or value < 0 then
+    return nil
+  end
+  return value
+end
+
+local function metrics_of(session_state)
+  if type(session_state) ~= 'table' then
+    return nil
+  end
+  return session_state.metrics
+end
+
+local function context_segment(session_state)
+  local metrics = metrics_of(session_state)
+  local used = metric_number(metrics, 'prompt_tokens')
+  local limit = metric_number(metrics, 'context_window')
+  if limit ~= nil and limit <= 0 then
+    limit = nil
+  end
+  if used ~= nil and limit ~= nil then
+    local percent = math.floor(used / limit * 100 + 0.5)
+    return 'ctx ' .. percent .. '% ' .. compact_count(used) .. '/' .. compact_count(limit)
+  end
+  if used ~= nil then
+    return 'ctx ' .. compact_count(used)
+  end
+  if limit ~= nil then
+    return 'ctx --/' .. compact_count(limit)
+  end
+  return 'ctx --'
+end
+
+local function speed_segment(session_state)
+  local speed = metric_number(metrics_of(session_state), 'tokens_per_second')
+  if speed == nil then
+    return '-- tok/s'
+  end
+  return trimmed_decimal(speed) .. ' tok/s'
+end
+
 local function statusline_segments(session_state, now_ms)
-  return { turn_segment(session_state, now_ms) }
+  if type(session_state) ~= 'table' then
+    return { turn_segment(session_state, now_ms) }
+  end
+  return { turn_segment(session_state, now_ms), context_segment(session_state), speed_segment(session_state) }
 end
 
 local function statusline_text(session_state, now_ms)

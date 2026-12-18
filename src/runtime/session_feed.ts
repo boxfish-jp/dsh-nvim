@@ -1,12 +1,14 @@
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { diff_items, project_entries } from '../view/transcript.ts'
 import type {
   ItemsChange,
   SessionItemsParams,
+  SessionMetricsView,
   SessionStateView,
   SessionStatus,
   TranscriptItem,
 } from '../wire/protocol.ts'
-import { diff_items, project_entries } from '../view/transcript.ts'
 
 export type SessionFeedSnapshot = {
   readonly entries: readonly SessionEventLikeEntry[]
@@ -70,8 +72,57 @@ export const window_turn_state = (entries: readonly SessionEventLikeEntry[]): Wi
 export const window_status = (entries: readonly SessionEventLikeEntry[]): SessionStatus =>
   window_turn_state(entries).status
 
+const prompt_tokens_of = (usage: TokenUsage): number =>
+  usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+
+const step_key = (turn: number, step: number): string => `${String(turn)}:${String(step)}`
+
+export const window_metrics = (entries: readonly SessionEventLikeEntry[]): SessionMetricsView | undefined => {
+  const step_started_at = new Map<string, number>()
+  let promptTokens: number | undefined
+  let contextWindow: number | undefined
+  let tokensPerSecond: number | undefined
+  for (const entry of entries) {
+    if (entry.type === 'transient') continue
+    const event = entry.event
+    if (event.type === 'step/start') {
+      step_started_at.set(step_key(event.data.turn, event.data.step), event.time)
+    } else if (event.type === 'request/context') {
+      contextWindow = event.data.contextWindow
+    } else if (event.type === 'assistant/message') {
+      const usage = event.data.usage
+      if (usage === undefined) {
+        promptTokens = undefined
+        tokensPerSecond = undefined
+        continue
+      }
+      promptTokens = prompt_tokens_of(usage)
+      const started_at = step_started_at.get(step_key(event.data.turn, event.data.step))
+      const elapsed = started_at === undefined ? undefined : event.time - started_at
+      tokensPerSecond = elapsed === undefined || elapsed <= 0 ? undefined : usage.outputTokens / (elapsed / 1000)
+    }
+  }
+  if (promptTokens === undefined && contextWindow === undefined && tokensPerSecond === undefined) return undefined
+  return {
+    ...(promptTokens === undefined ? {} : { promptTokens }),
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+  }
+}
+
+const same_metrics = (left: SessionMetricsView | undefined, right: SessionMetricsView | undefined): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.promptTokens === right.promptTokens &&
+    left.contextWindow === right.contextWindow &&
+    left.tokensPerSecond === right.tokensPerSecond)
+
 const same_state = (left: SessionStateView, right: SessionStateView): boolean =>
-  left.status === right.status && left.hasMore === right.hasMore && left.turnStartedAt === right.turnStartedAt
+  left.status === right.status &&
+  left.hasMore === right.hasMore &&
+  left.turnStartedAt === right.turnStartedAt &&
+  same_metrics(left.metrics, right.metrics)
 
 export type TurnClock = () => number
 
@@ -97,12 +148,14 @@ export const create_session_feed = (
   const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {
     const turn = window_turn_state(snapshot.entries)
     const started_at = turn_started_at(turn, previous_state, now)
+    const metrics = window_metrics(snapshot.entries)
     return {
       sessionId: session_id,
       status: turn.status,
       hasMore: snapshot.hasMore,
       revision: snapshot.revision,
       ...(started_at === undefined ? {} : { turnStartedAt: started_at }),
+      ...(metrics === undefined ? {} : { metrics }),
     }
   }
   const read = (): SessionFeedRead => {
