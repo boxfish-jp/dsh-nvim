@@ -91,11 +91,7 @@ export const window_metrics = (entries: readonly SessionEventLikeEntry[]): Sessi
       contextWindow = event.data.contextWindow
     } else if (event.type === 'assistant/message') {
       const usage = event.data.usage
-      if (usage === undefined) {
-        promptTokens = undefined
-        tokensPerSecond = undefined
-        continue
-      }
+      if (usage === undefined) continue
       promptTokens = prompt_tokens_of(usage)
       const started_at = step_started_at.get(step_key(event.data.turn, event.data.step))
       const elapsed = started_at === undefined ? undefined : event.time - started_at

@@ -2507,7 +2507,7 @@ describe('init open_session_state', function()
       local fresh = connect_open({
         status = 'idle',
         hasMore = false,
-        metrics = { promptTokens = -1, contextWindow = 'many', tokensPerSecond = 0 / 0 },
+        metrics = { promptTokens = math.huge, contextWindow = 'many', tokensPerSecond = 0 / 0 },
       })
       check_eq(fresh.open_session_state(), { status = 'idle' })
     end)

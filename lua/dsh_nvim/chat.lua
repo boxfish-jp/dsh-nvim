@@ -1,5 +1,6 @@
 local ui = require('dsh_nvim.ui')
 local interaction = require('dsh_nvim.interaction')
+local metrics = require('dsh_nvim.metrics')
 
 local chat = {}
 
@@ -1028,7 +1029,7 @@ local function visible_session_id()
   return nil
 end
 
-local function winbar_text(text)
+local function literal_text(text)
   return text:gsub('[\r\n]+', ' '):gsub('%%', '%%%%')
 end
 
@@ -1077,7 +1078,7 @@ local function permission_text(meta)
 end
 
 local function meta_text(meta)
-  return winbar_text(model_route(meta) .. '/' .. permission_text(meta))
+  return literal_text(model_route(meta) .. '/' .. permission_text(meta))
 end
 
 local STATUS_INTERVAL_MS = 1000
@@ -1116,24 +1117,15 @@ local function trimmed_decimal(value)
 end
 
 local function compact_count(value)
-  if value >= 1000000 then
-    return trimmed_decimal(value / 1000000) .. 'M'
+  local millions = value / 1000000
+  if millions >= 0.99995 then
+    return trimmed_decimal(millions) .. 'M'
   end
-  if value >= 1000 then
-    return trimmed_decimal(value / 1000) .. 'k'
+  local thousands = value / 1000
+  if thousands >= 0.99995 then
+    return trimmed_decimal(thousands) .. 'k'
   end
-  return tostring(math.floor(value))
-end
-
-local function metric_number(metrics, key)
-  if type(metrics) ~= 'table' then
-    return nil
-  end
-  local value = metrics[key]
-  if type(value) ~= 'number' or value ~= value or value < 0 then
-    return nil
-  end
-  return value
+  return trimmed_decimal(value)
 end
 
 local function metrics_of(session_state)
@@ -1144,9 +1136,9 @@ local function metrics_of(session_state)
 end
 
 local function context_segment(session_state)
-  local metrics = metrics_of(session_state)
-  local used = metric_number(metrics, 'prompt_tokens')
-  local limit = metric_number(metrics, 'context_window')
+  local source = metrics_of(session_state)
+  local used = metrics.field(source, 'prompt_tokens')
+  local limit = metrics.field(source, 'context_window')
   if limit ~= nil and limit <= 0 then
     limit = nil
   end
@@ -1164,7 +1156,7 @@ local function context_segment(session_state)
 end
 
 local function speed_segment(session_state)
-  local speed = metric_number(metrics_of(session_state), 'tokens_per_second')
+  local speed = metrics.field(metrics_of(session_state), 'tokens_per_second')
   if speed == nil then
     return '-- tok/s'
   end
@@ -1210,7 +1202,7 @@ local function apply_statusline()
   end
   local session_state = open_session_state()
   if win_valid(input_win) then
-    local text = statusline_text(session_state, os.time() * 1000)
+    local text = literal_text(statusline_text(session_state, os.time() * 1000))
     pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
@@ -1237,11 +1229,11 @@ local function title_text(session_id)
     if ok_id and open_id == session_id then
       local ok_title, title = pcall(appmod.open_session_title)
       if ok_title and type(title) == 'string' and title ~= '' then
-        return winbar_text(title)
+        return literal_text(title)
       end
     end
   end
-  return winbar_text(session_id)
+  return literal_text(session_id)
 end
 
 local function apply_winbars()

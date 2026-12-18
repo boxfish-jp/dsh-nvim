@@ -160,6 +160,7 @@ export const assistant_usage_event = (
   time = seq,
   turn = 0,
   step = 0,
+  interrupted = false,
 ): SessionEvent => ({
   type: 'assistant/message',
   seq: seq_of(seq),
@@ -175,6 +176,7 @@ export const assistant_usage_event = (
     },
     stream: [],
     usage,
+    ...(interrupted ? { interrupted: true as const } : {}),
   },
   surfaceOp: 'append',
 })

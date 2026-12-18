@@ -2168,6 +2168,33 @@ describe('chat statusline', function()
     )
   end)
 
+  it('丸めで1000になる数は上の単位に上げる', function()
+    local chat = fresh_chat()
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 999949, context_window = 1000000 } }, 0),
+      '待機中  ctx 100% 999.9k/1M  -- tok/s'
+    )
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 999950, context_window = 1000000 } }, 0),
+      '待機中  ctx 100% 1M/1M  -- tok/s'
+    )
+  end)
+
+  it('metrics入りのstatuslineを%をエスケープして設定する', function()
+    local chat, input = open_with_state(function()
+      return {
+        status = 'busy',
+        turn_started_at = os.time() * 1000 - 125000,
+        metrics = { prompt_tokens = 12345, context_window = 128000, tokens_per_second = 12.5 },
+      }
+    end)
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      '実行中 2分  ctx 10%% 12.3k/128k  12.5 tok/s'
+    )
+    chat._stop_status_timer()
+  end)
+
   it('入力欄のstatuslineに表示する', function()
     local chat, input = open_with_state(function()
       return { status = 'busy', turn_started_at = os.time() * 1000 - 125000 }

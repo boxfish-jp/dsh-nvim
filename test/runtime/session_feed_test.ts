@@ -11,6 +11,7 @@ import type { SessionItemsParams, SessionStateView } from '../../src/wire/protoc
 import {
   assistant_event,
   assistant_usage_event,
+  attempt_event,
   durable,
   live_chunk,
   request_context_event,
@@ -534,14 +535,43 @@ describe('window_metricsの投影', () => {
     assert.equal(metrics?.tokensPerSecond, 10)
   })
 
-  it('usageの無いassistantでは直前の値を消す', () => {
-    assert.equal(
+  it('usageの無いassistantでは直前の値を残す', () => {
+    assert.deepEqual(
       window_metrics([
         durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 2000)),
         durable(assistant_event(5, [text_block('plain')])),
       ]),
-      undefined,
+      { promptTokens: 10 },
     )
+  })
+
+  it('失敗したattemptでは直前の値を残す', () => {
+    assert.equal(
+      window_metrics([
+        durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 2000)),
+        durable(attempt_event(5, 0)),
+      ])?.promptTokens,
+      10,
+    )
+  })
+
+  it('中断したassistantのusageも取る', () => {
+    assert.equal(
+      window_metrics([durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 2000, 0, 0, true))])
+        ?.promptTokens,
+      10,
+    )
+  })
+
+  it('turnが違えばstep開始時刻を混ぜない', () => {
+    const metrics = window_metrics([
+      durable(step_start(1, 0, 0, 1000)),
+      durable(assistant_usage_event(3, { inputTokens: 10, outputTokens: 50 }, 3000, 0, 0)),
+      durable(step_start(5, 1, 0, 10000)),
+      durable(assistant_usage_event(7, { inputTokens: 20, outputTokens: 40 }, 14000, 1, 0)),
+    ])
+    assert.equal(metrics?.promptTokens, 20)
+    assert.equal(metrics?.tokensPerSecond, 10)
   })
 
   it('context windowが後から無くなれば消す', () => {

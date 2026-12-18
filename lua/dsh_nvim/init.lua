@@ -1,5 +1,6 @@
 local bridge = require('dsh_nvim.bridge')
 local interaction = require('dsh_nvim.interaction')
+local metrics = require('dsh_nvim.metrics')
 local state = require('dsh_nvim.state')
 local ui = require('dsh_nvim.ui')
 
@@ -86,28 +87,6 @@ local function drop_open_session()
   refresh_chat_decorations()
 end
 
-local function metric_number(value)
-  if type(value) ~= 'number' or value ~= value or value < 0 or value == math.huge then
-    return nil
-  end
-  return value
-end
-
-local function metrics_of(value)
-  if type(value) ~= 'table' then
-    return nil
-  end
-  local metrics = {
-    prompt_tokens = metric_number(value.promptTokens),
-    context_window = metric_number(value.contextWindow),
-    tokens_per_second = metric_number(value.tokensPerSecond),
-  }
-  if next(metrics) == nil then
-    return nil
-  end
-  return metrics
-end
-
 local function refresh_current()
   if mirror.open == nil then
     return
@@ -154,7 +133,7 @@ local function on_notification(method, params)
       has_more = params.hasMore,
       revision = params.revision,
       turn_started_at = params.turnStartedAt,
-      metrics = metrics_of(params.metrics),
+      metrics = metrics.from_wire(params.metrics),
     })
     if applied then
       refresh_chat_statusline()
@@ -658,7 +637,7 @@ function init.open(session_id)
       has_more = result.state.hasMore,
       revision = result.revision or 0,
       turn_started_at = result.state.turnStartedAt,
-      metrics = metrics_of(result.state.metrics),
+      metrics = metrics.from_wire(result.state.metrics),
     })
     state.apply_meta(mirror, result.meta)
     command_cache = { sessionId = result.sessionId, commands = {} }
