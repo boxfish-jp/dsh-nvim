@@ -87,6 +87,59 @@ describe('apply_state', function()
   end)
 end)
 
+describe('apply_meta', function()
+  it('開いているセッションのメタを保持する', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    local ok = mirror_state.apply_meta(mirror, {
+      sessionId = 's1',
+      provider = 'deepseek',
+      model = 'chat',
+      effort = 'high',
+      permission = 'workspace-write',
+    })
+    check_eq(ok, true)
+    check_eq(mirror.open.meta, {
+      provider = 'deepseek',
+      model = 'chat',
+      effort = 'high',
+      permission = 'workspace-write',
+    })
+  end)
+  it('別sessionのメタを破棄する', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    check_eq(mirror_state.apply_meta(mirror, { sessionId = 's9', permission = 'read-only' }), false)
+    check_eq(mirror.open.meta, nil)
+  end)
+  it('未openのメタを破棄する', function()
+    local mirror = mirror_state.new()
+    check_eq(mirror_state.apply_meta(mirror, { sessionId = 's1', model = 'chat' }), false)
+  end)
+  it('sessionIdが無ければ破棄する', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    check_eq(mirror_state.apply_meta(mirror, { provider = 'deepseek' }), false)
+    check_eq(mirror_state.apply_meta(mirror, nil), false)
+    check_eq(mirror.open.meta, nil)
+  end)
+  it('不正な値は落とす', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    check_eq(mirror_state.apply_meta(mirror, {
+      sessionId = 's1',
+      provider = 1,
+      model = '',
+      effort = 'high',
+      permission = 'custom',
+    }), true)
+    check_eq(mirror.open.meta.provider, nil)
+    check_eq(mirror.open.meta.model, nil)
+    check_eq(mirror.open.meta.effort, 'high')
+    check_eq(mirror.open.meta.permission, 'custom')
+  end)
+end)
+
 describe('pending interactions', function()
   it('追加と一覧ができる', function()
     local mirror = mirror_state.new()

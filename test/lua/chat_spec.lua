@@ -118,6 +118,23 @@ local function empty_unnamed_loaded_count()
 end
 
 describe('chat window', function()
+  local function open_with(meta, title)
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_meta = function()
+      return meta
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return title
+    end
+    chat.open()
+    local hist, input = chat_wins()
+    return chat, hist, input
+  end
+
   it('開くと2窓のタブができて入力にフォーカスする', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -141,45 +158,96 @@ describe('chat window', function()
     check_true(lines[1]:find('セッション') ~= nil)
   end)
 
-  it('窓の見出しにセッション名と送信ヒントを出す', function()
+  it('入力の見出しにモデル・エフォート・権限を出す', function()
+    local _, hist, input = open_with(
+      { provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' },
+      '仕事のセッション'
+    )
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '仕事のセッション')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/workspace-write')
+  end)
+
+  it('エフォートが無ければ省略する', function()
+    local _, _, input = open_with(
+      { provider = 'deepseek', model = 'chat', permission = 'workspace-write' },
+      '仕事のセッション'
+    )
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
+  end)
+
+  it('providerかmodelが欠ければ -- にする', function()
+    local _, _, input = open_with({ permission = 'workspace-write' }, '仕事のセッション')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/workspace-write')
+  end)
+
+  it('権限が欠ければ -- にする', function()
+    local _, _, input = open_with(
+      { provider = 'deepseek', model = 'chat', effort = 'high' },
+      '仕事のセッション'
+    )
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/--')
+  end)
+
+  it('メタが無ければ --/-- を出す', function()
+    local _, _, input = open_with(nil, '仕事のセッション')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
+  end)
+
+  it('空文字は -- に落とす', function()
+    local _, _, input = open_with(
+      { provider = '', model = '', effort = '', permission = '' },
+      '仕事のセッション'
+    )
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
+  end)
+
+  it('履歴の見出しはタイトルを出し空ならセッションidにする', function()
+    local _, hist = open_with({}, '仕事のセッション')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '仕事のセッション')
+    _, hist = open_with({}, '')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 's1')
+  end)
+
+  it('セッション未 open なら履歴も入力も空にする', function()
+    local chat = fresh_chat()
+    chat.open()
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '')
+  end)
+
+  it('見出しの更新で表示が変わる', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
+    local meta = { provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' }
+    local title = '旧名前'
     package.loaded['dsh_nvim'].open_session_id = function()
       return 's1'
     end
+    package.loaded['dsh_nvim'].open_session_meta = function()
+      return meta
+    end
     package.loaded['dsh_nvim'].open_session_title = function()
-      return '仕事のセッション'
+      return title
     end
     chat.open()
     local hist, input = chat_wins()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 仕事のセッション | Enterで折りたたみを開閉')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: 仕事のセッション | :wで送信')
-  end)
-
-  it('見出しの更新で名前の変更が反映される', function()
-    local chat = fresh_chat()
-    transcript_buf = make_transcript({ '> hi' })
-    local session_title = '旧名前'
-    package.loaded['dsh_nvim'].open_session_id = function()
-      return 's1'
-    end
-    package.loaded['dsh_nvim'].open_session_title = function()
-      return session_title
-    end
-    chat.open()
-    local hist = chat_wins()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 旧名前 | Enterで折りたたみを開閉')
-    session_title = '新名前'
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '旧名前')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/workspace-write')
+    meta = { provider = 'deepseek', model = 'chat', permission = 'danger-full-access' }
+    title = '新名前'
     chat.update_winbar()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: 新名前 | Enterで折りたたみを開閉')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '新名前')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/danger-full-access')
   end)
 
-  it('セッションが無ければ見出しにその旨と送信ヒントを出す', function()
-    local chat = fresh_chat()
-    chat.open()
-    local hist, input = chat_wins()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'dsh-nvim: セッションなし | Enterで折りたたみを開閉')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'dsh-nvim: セッションなし | :wで送信')
+  it('見出しの % をエスケープする', function()
+    local _, hist, input = open_with(
+      { provider = 'p%', model = 'm', effort = 'h%', permission = '100%' },
+      '100%'
+    )
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '100%%')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'p%%/m:h%%/100%%')
   end)
 
   it('開くたびに空の無名バッファを増やさない', function()

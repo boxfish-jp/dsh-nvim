@@ -69,6 +69,29 @@ function state.apply_state(mirror, session_id, session_state)
   return true
 end
 
+local function meta_string(value)
+  if type(value) == 'string' and value ~= '' then
+    return value
+  end
+  return nil
+end
+
+function state.apply_meta(mirror, params)
+  if type(params) ~= 'table' or type(params.sessionId) ~= 'string' then
+    return false
+  end
+  if mirror.open == nil or mirror.open.id ~= params.sessionId then
+    return false
+  end
+  mirror.open.meta = {
+    provider = meta_string(params.provider),
+    model = meta_string(params.model),
+    effort = meta_string(params.effort),
+    permission = meta_string(params.permission),
+  }
+  return true
+end
+
 function state.add_interaction(mirror, request)
   if type(request) ~= 'table' or type(request.id) ~= 'string' then
     return false

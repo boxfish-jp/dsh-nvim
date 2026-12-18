@@ -863,11 +863,51 @@ local function winbar_text(text)
   return text:gsub('[\r\n]+', ' '):gsub('%%', '%%%%')
 end
 
-local function winbar_label()
+local function visible_meta()
   local session_id = visible_session_id()
   if session_id == nil then
-    return 'セッションなし'
+    return nil, nil
   end
+  local appmod = app()
+  if type(appmod.open_session_id) ~= 'function' or type(appmod.open_session_meta) ~= 'function' then
+    return nil, session_id
+  end
+  local ok_id, open_id = pcall(appmod.open_session_id)
+  if not ok_id or open_id ~= session_id then
+    return nil, session_id
+  end
+  local ok_meta, meta = pcall(appmod.open_session_meta)
+  if not ok_meta or type(meta) ~= 'table' then
+    return nil, session_id
+  end
+  return meta, session_id
+end
+
+local function model_route(meta)
+  if meta == nil
+    or type(meta.provider) ~= 'string' or meta.provider == ''
+    or type(meta.model) ~= 'string' or meta.model == '' then
+    return '--'
+  end
+  local text = meta.provider .. '/' .. meta.model
+  if type(meta.effort) == 'string' and meta.effort ~= '' then
+    text = text .. ':' .. meta.effort
+  end
+  return text
+end
+
+local function permission_text(meta)
+  if meta == nil or type(meta.permission) ~= 'string' or meta.permission == '' then
+    return '--'
+  end
+  return meta.permission
+end
+
+local function meta_text(meta)
+  return winbar_text(model_route(meta) .. '/' .. permission_text(meta))
+end
+
+local function title_text(session_id)
   local appmod = app()
   if type(appmod.open_session_id) == 'function' and type(appmod.open_session_title) == 'function' then
     local ok_id, open_id = pcall(appmod.open_session_id)
@@ -882,12 +922,18 @@ local function winbar_label()
 end
 
 local function apply_winbars()
-  local label = winbar_label()
+  local meta, session_id = visible_meta()
+  local title = ''
+  local meta_line = ''
+  if session_id ~= nil then
+    title = title_text(session_id)
+    meta_line = meta_text(meta)
+  end
   if win_valid(hist_win) then
-    pcall(vim.api.nvim_set_option_value, 'winbar', 'dsh-nvim: ' .. label .. ' | Enterで折りたたみを開閉', { win = hist_win })
+    pcall(vim.api.nvim_set_option_value, 'winbar', title, { win = hist_win })
   end
   if win_valid(input_win) then
-    pcall(vim.api.nvim_set_option_value, 'winbar', 'dsh-nvim: ' .. label .. ' | :wで送信', { win = input_win })
+    pcall(vim.api.nvim_set_option_value, 'winbar', meta_line, { win = input_win })
   end
 end
 
