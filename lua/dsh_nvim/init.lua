@@ -58,6 +58,13 @@ local function refresh_chat_pending()
   end
 end
 
+local function refresh_chat_statusline()
+  local chat = chat_module()
+  if chat ~= nil and type(chat.update_statusline) == 'function' then
+    pcall(chat.update_statusline)
+  end
+end
+
 local function refresh_current()
   if mirror.open == nil then
     return
@@ -99,11 +106,15 @@ local function on_notification(method, params)
     if type(params.sessionId) ~= 'string' or type(params.status) ~= 'string' then
       return
     end
-    state.apply_state(mirror, params.sessionId, {
+    local applied = state.apply_state(mirror, params.sessionId, {
       status = params.status,
       has_more = params.hasMore,
       revision = params.revision,
+      turn_started_at = params.turnStartedAt,
     })
+    if applied then
+      refresh_chat_statusline()
+    end
   elseif method == 'session.meta' then
     if state.apply_meta(mirror, params) then
       local chat = chat_module()
@@ -416,6 +427,7 @@ function init.connect(url)
       command_list_warned = false
       if handle ~= nil then
         handle = nil
+        refresh_chat_statusline()
         ui.show_error('切断されました。:DshConnect <url> で再接続してください')
       end
     end,
@@ -601,6 +613,7 @@ function init.open(session_id)
       status = result.state.status,
       has_more = result.state.hasMore,
       revision = result.revision or 0,
+      turn_started_at = result.state.turnStartedAt,
     })
     state.apply_meta(mirror, result.meta)
     command_cache = { sessionId = result.sessionId, commands = {} }
@@ -686,6 +699,16 @@ function init.open_session_meta()
     return nil
   end
   return mirror.open.meta
+end
+
+function init.open_session_state()
+  if mirror.open == nil or not connected() then
+    return nil
+  end
+  return {
+    status = mirror.open.status,
+    turn_started_at = mirror.open.turn_started_at,
+  }
 end
 
 function init.session_id_for_buffer(bufnr)
@@ -1328,6 +1351,7 @@ function init.shutdown()
     connection_generation = connection_generation + 1
     rpc_handle.close()
     handle = nil
+    refresh_chat_statusline()
     command_cache = { sessionId = nil, commands = {} }
     pending_commands = {}
     command_list_warned = false

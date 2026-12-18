@@ -264,6 +264,7 @@ export type SessionStateView = {
   readonly status: SessionStatus
   readonly hasMore: boolean
   readonly revision: number
+  readonly turnStartedAt?: number
 }
 
 export type SessionMetaParams = {

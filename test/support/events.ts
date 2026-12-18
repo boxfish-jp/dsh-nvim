@@ -117,10 +117,10 @@ export const tool_result_event = (
   surfaceOp: replace_op(replace),
 })
 
-export const turn_start = (seq: number, turn: number): SessionEvent => ({
+export const turn_start = (seq: number, turn: number, time = seq): SessionEvent => ({
   type: 'turn/start',
   seq: seq_of(seq),
-  time: seq,
+  time,
   data: { turn },
 })
 
@@ -132,10 +132,11 @@ export const turn_end = (
     | { kind: 'blocked' }
     | { kind: 'aborted'; reason: { kind: 'user' } }
     | { kind: 'error'; error: { message: string; code: string } },
+  time = seq,
 ): SessionEvent => ({
   type: 'turn/end',
   seq: seq_of(seq),
-  time: seq,
+  time,
   data: { turn, reason },
 })
 

@@ -2,7 +2,7 @@ import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionItemsParams, SessionStateView } from '../../src/wire/protocol.ts'
-import { create_session_feed, window_status } from '../../src/runtime/session_feed.ts'
+import { create_session_feed, window_status, window_turn_state } from '../../src/runtime/session_feed.ts'
 import {
   assistant_event,
   durable,
@@ -284,6 +284,36 @@ describe('window_statusの判定', () => {
   })
 })
 
+describe('window_turn_stateの開始時刻', () => {
+  it('開いているturnの開始時刻を返す', () => {
+    assert.deepEqual(window_turn_state([durable(turn_start(1, 0, 1000))]), { status: 'busy', startedAt: 1000 })
+  })
+
+  it('複数のturnが開いていれば新しい開始時刻を返す', () => {
+    assert.deepEqual(window_turn_state([durable(turn_start(1, 0, 1000)), durable(turn_start(5, 1, 4000))]), {
+      status: 'busy',
+      startedAt: 4000,
+    })
+  })
+
+  it('turnが閉じれば開始時刻を落とす', () => {
+    assert.deepEqual(
+      window_turn_state([durable(turn_start(1, 0, 1000)), durable(turn_end(2, 0, { kind: 'completed' }))]),
+      { status: 'idle' },
+    )
+  })
+
+  it('開始イベントが窓に無ければ開始時刻を省く', () => {
+    assert.deepEqual(window_turn_state([live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' })]), {
+      status: 'busy',
+    })
+  })
+
+  it('空の窓は待機にする', () => {
+    assert.deepEqual(window_turn_state([]), { status: 'idle' })
+  })
+})
+
 describe('create_session_feedの状態通知', () => {
   it('初回読みでは送らない', () => {
     const feeder = source_with([durable(turn_start(1, 0))], 1)
@@ -364,5 +394,64 @@ describe('create_session_feedの状態通知', () => {
     feed.dispose()
     feeder.publish([...base, durable(turn_end(2, 0, { kind: 'completed' }))], 2)
     assert.deepEqual(seen.states, [])
+  })
+})
+
+describe('create_session_feedの開始時刻', () => {
+  const live_only = [live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'half' })]
+
+  it('初回読みでturnの開始時刻を返す', () => {
+    const feeder = source_with([durable(turn_start(1, 0, 1000))], 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks, () => 9000)
+    assert.equal(feed.read().state.turnStartedAt, 1000)
+    feed.dispose()
+  })
+
+  it('開始イベントが窓に無ければ時計の時刻から数える', () => {
+    const feeder = source_with(live_only, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks, () => 5000)
+    assert.equal(feed.read().state.turnStartedAt, 5000)
+    feed.dispose()
+  })
+
+  it('fallbackは同じturnの間は動かさない', () => {
+    const feeder = source_with(live_only, 1)
+    const seen = sinks_with()
+    let clock = 5000
+    const feed = create_session_feed('s1', feeder.source, seen.sinks, () => clock)
+    feed.read()
+    clock = 9000
+    feeder.publish(live_only, 2, true)
+    assert.equal(seen.states.length, 1)
+    assert.equal(seen.states[0]?.turnStartedAt, 5000)
+    feed.dispose()
+  })
+
+  it('turnが終わればfallbackを捨てる', () => {
+    const feeder = source_with(live_only, 1)
+    const seen = sinks_with()
+    let clock = 5000
+    const feed = create_session_feed('s1', feeder.source, seen.sinks, () => clock)
+    feed.read()
+    feeder.publish([durable(turn_start(1, 0, 1000)), durable(turn_end(3, 0, { kind: 'completed' }))], 2)
+    assert.equal(seen.states[0]?.status, 'idle')
+    assert.equal(seen.states[0]?.turnStartedAt, undefined)
+    clock = 9000
+    feeder.publish([durable(turn_start(1, 0, 1000)), durable(turn_end(3, 0, { kind: 'completed' })), ...live_only], 3)
+    assert.equal(seen.states[1]?.turnStartedAt, 9000)
+    feed.dispose()
+  })
+
+  it('開始イベントが後から窓に入れば開始時刻に切り替える', () => {
+    const feeder = source_with(live_only, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks, () => 5000)
+    feed.read()
+    feeder.publish([durable(turn_start(1, 0, 1000)), ...live_only], 2)
+    assert.equal(seen.states.length, 1)
+    assert.equal(seen.states[0]?.turnStartedAt, 1000)
+    feed.dispose()
   })
 })

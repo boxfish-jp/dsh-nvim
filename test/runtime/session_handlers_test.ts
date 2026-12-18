@@ -1586,7 +1586,7 @@ describe('session.openの初回窓', () => {
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
     assert.deepEqual(result, {
       sessionId: 's1',
-      state: { sessionId: 's1', status: 'busy', hasMore: false, revision: 7 },
+      state: { sessionId: 's1', status: 'busy', hasMore: false, revision: 7, turnStartedAt: 1 },
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
       revision: 7,
       meta: { sessionId: 's1' },
@@ -1732,6 +1732,7 @@ describe('窓購読の状態通知', () => {
         status: 'busy',
         hasMore: false,
         revision: 2,
+        turnStartedAt: 1,
       },
     ])
     feeder.publish(
@@ -1744,6 +1745,7 @@ describe('窓購読の状態通知', () => {
         status: 'busy',
         hasMore: false,
         revision: 2,
+        turnStartedAt: 1,
       },
       {
         sessionId: 's1',

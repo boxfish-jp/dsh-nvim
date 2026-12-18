@@ -34,6 +34,7 @@ function state.open_session(mirror, session_id, items, revision, session_state)
     revision = revision,
     status = session_state.status,
     has_more = session_state.has_more,
+    turn_started_at = session_state.turn_started_at,
   }
 end
 
@@ -65,6 +66,7 @@ function state.apply_state(mirror, session_id, session_state)
   end
   mirror.open.status = session_state.status
   mirror.open.has_more = session_state.has_more
+  mirror.open.turn_started_at = session_state.turn_started_at
   mirror.open.revision = session_state.revision
   return true
 end

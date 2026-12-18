@@ -2432,6 +2432,107 @@ describe('init open_session_meta', function()
   end)
 end)
 
+describe('init open_session_state', function()
+  local function connect_open(session_state, chat_stub)
+    local fresh = fresh_init()
+    package.loaded['dsh_nvim.chat'] = chat_stub
+      or {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+      }
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if method == 'session.open' then
+              callback(nil, {
+                sessionId = 's1',
+                state = session_state,
+                items = {},
+                revision = 1,
+              })
+            end
+          end,
+          close = function() end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    fresh.open('s1')
+    return fresh
+  end
+
+  it('open時の状態を返す', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ status = 'busy', hasMore = false, turnStartedAt = 1234 })
+      check_eq(fresh.open_session_state(), { status = 'busy', turn_started_at = 1234 })
+    end)
+  end)
+
+  it('通知で状態を更新する', function()
+    with_stubs({}, nil, function()
+      local updates = 0
+      local fresh = connect_open({ status = 'busy', hasMore = false, turnStartedAt = 1234 }, {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+        update_statusline = function()
+          updates = updates + 1
+        end,
+      })
+      bridge_options.on_notification('session.state', {
+        sessionId = 's1',
+        status = 'idle',
+        hasMore = false,
+        revision = 2,
+      })
+      check_eq(fresh.open_session_state(), { status = 'idle' })
+      check_eq(updates, 1)
+    end)
+  end)
+
+  it('別セッションの通知では更新しない', function()
+    with_stubs({}, nil, function()
+      local updates = 0
+      local fresh = connect_open({ status = 'busy', hasMore = false, turnStartedAt = 1234 }, {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+        update_statusline = function()
+          updates = updates + 1
+        end,
+      })
+      bridge_options.on_notification('session.state', {
+        sessionId = 's9',
+        status = 'idle',
+        hasMore = false,
+        revision = 2,
+      })
+      check_eq(fresh.open_session_state(), { status = 'busy', turn_started_at = 1234 })
+      check_eq(updates, 0)
+    end)
+  end)
+
+  it('切断後は nil を返す', function()
+    with_stubs({}, nil, function()
+      local updates = 0
+      local fresh = connect_open({ status = 'busy', hasMore = false, turnStartedAt = 1234 }, {
+        open = function() end,
+        show_placeholder = function() end,
+        update_winbar = function() end,
+        update_statusline = function()
+          updates = updates + 1
+        end,
+      })
+      bridge_options.on_exit()
+      check_eq(fresh.open_session_state(), nil)
+      check_eq(updates, 1)
+    end)
+  end)
+end)
+
 describe('init pending と neo-tree 読み直し', function()
   it('pendingが増えるとneotreeの読み直し口を呼ぶ', function()
     with_stubs({}, nil, function()
