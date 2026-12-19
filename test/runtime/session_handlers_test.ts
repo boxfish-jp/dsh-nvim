@@ -590,6 +590,25 @@ describe('session.open', () => {
     assert.equal(window.loaded(), 0)
   })
 
+  it('最新のrequest/contextがcontext windowを広告しないなら読み進めない', async () => {
+    let calls = 0
+    const window = growing_window([[durable(request_context_event(1, undefined))], []])
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 0)
+  })
+
   it('これ以上履歴が無ければcontext windowを読み進めない', async () => {
     const window = growing_window([[]])
     const { reference } = reference_with(
@@ -667,19 +686,16 @@ describe('session.open', () => {
   })
 
   it('初回窓のcontext windowも窓から消えた後まで保持する', async () => {
-    const states: SessionStateView[] = []
-    const window = growing_window([[durable(request_context_event(1, 64000))], []])
+    const window = growing_window([[durable(request_context_event(1, 64000))]])
     const { reference } = reference_with(
       binding_from_source(face_with({ loadOlder: window.load_older }), window.source),
     )
-    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
-      items: () => {},
-      state: (state) => states.push(state),
-      meta: () => {},
-    })
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
     await handlers['session.open']!('1', { sessionId: 's1' })
     window.replace([])
-    assert.equal(states[states.length - 1]?.metrics?.contextWindow, 64000)
+    const result = result_of(await handlers['session.open']!('2', { sessionId: 's1' }))
+    assert.ok(typeof result === 'object' && result !== null && 'state' in result)
+    assert.equal((result as { state: SessionStateView }).state.metrics?.contextWindow, 64000)
   })
 
   it('最新のrequest/contextがcontext windowを広告しなくなったら保持値を捨てる', async () => {

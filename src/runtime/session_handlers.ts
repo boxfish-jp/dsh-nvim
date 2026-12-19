@@ -466,12 +466,9 @@ export const create_session_handlers = (
       const existing = retained.get(session_id)
       if (existing !== undefined) {
         const read = existing.feed.read()
-        const state = with_context_window(
-          existing.context_window,
-          read.state,
-          context_window_probe(existing.reference.binding.eventSource.getSnapshot().entries),
-        )
-        if (existing.context_window.value === undefined && read.hasMore) {
+        const probe = context_window_probe(existing.reference.binding.eventSource.getSnapshot().entries)
+        const state = with_context_window(existing.context_window, read.state, probe)
+        if (probe.kind === 'absent' && existing.context_window.value === undefined && read.hasMore) {
           void backfill_context_window(session_id, existing).catch(() => {})
         }
         return make_response(id, {
@@ -523,8 +520,9 @@ export const create_session_handlers = (
         const entry: RetainedSession = { reference: opened, feed, stop_meta, context_window, backfilling: false }
         retained.set(session_id, entry)
         const read = feed.read()
-        const initial = with_context_window(context_window, read.state, probe_window())
-        if (context_window.value === undefined && read.hasMore) {
+        const probe = probe_window()
+        const initial = with_context_window(context_window, read.state, probe)
+        if (probe.kind === 'absent' && read.hasMore) {
           void backfill_context_window(session_id, entry).catch(() => {})
         }
         return make_response(id, {
