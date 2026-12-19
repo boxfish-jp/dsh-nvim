@@ -99,8 +99,8 @@ const growing_window = (pages: readonly (readonly SessionEventLikeEntry[])[]) =>
       entries = [...(pages[loaded] ?? []), ...entries]
       notify()
     },
-    shrink: (): void => {
-      entries = []
+    replace: (next: readonly SessionEventLikeEntry[]): void => {
+      entries = next
       notify()
     },
     loaded: (): number => loaded,
@@ -659,11 +659,137 @@ describe('session.open', () => {
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     await flush()
-    window.shrink()
+    window.replace([])
     assert.equal(states[states.length - 1]?.metrics?.contextWindow, 128000)
     const result = result_of(await handlers['session.open']!('3', { sessionId: 's1' }))
     assert.ok(typeof result === 'object' && result !== null && 'state' in result)
     assert.equal((result as { state: SessionStateView }).state.metrics?.contextWindow, 128000)
+  })
+
+  it('初回窓のcontext windowも窓から消えた後まで保持する', async () => {
+    const states: SessionStateView[] = []
+    const window = growing_window([[durable(request_context_event(1, 64000))], []])
+    const { reference } = reference_with(
+      binding_from_source(face_with({ loadOlder: window.load_older }), window.source),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: (state) => states.push(state),
+      meta: () => {},
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    window.replace([])
+    assert.equal(states[states.length - 1]?.metrics?.contextWindow, 64000)
+  })
+
+  it('最新のrequest/contextがcontext windowを広告しなくなったら保持値を捨てる', async () => {
+    const states: SessionStateView[] = []
+    const window = growing_window([[durable(request_context_event(1, 64000))], []])
+    const { reference } = reference_with(
+      binding_from_source(face_with({ loadOlder: window.load_older }), window.source),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: (state) => states.push(state),
+      meta: () => {},
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    window.replace([durable(request_context_event(3, undefined))])
+    assert.equal(states[states.length - 1]?.metrics?.contextWindow, undefined)
+  })
+
+  it('loadOlderが失敗したら読み込みを止める', async () => {
+    let calls = 0
+    const window = growing_window(Array.from({ length: 20 }, () => [] as SessionEventLikeEntry[]))
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+            throw new Error('load failed')
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 1)
+  })
+
+  it('disposeでcontext windowの読み込みを止める', async () => {
+    let calls = 0
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const window = growing_window(Array.from({ length: 20 }, () => [] as SessionEventLikeEntry[]))
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+            await gate
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers, dispose } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    dispose()
+    finish?.()
+    await flush()
+    assert.equal(calls, 1)
+  })
+
+  it('読み込み中に開き直しても二重に読み込まない', async () => {
+    let calls = 0
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const window = growing_window(Array.from({ length: 20 }, () => [] as SessionEventLikeEntry[]))
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+            await gate
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's1' })
+    assert.equal(calls, 1)
+    finish?.()
+    await flush()
+  })
+
+  it('上限で打ち切った後も開き直せば読み込みを再開する', async () => {
+    let calls = 0
+    const window = growing_window(Array.from({ length: 40 }, () => [] as SessionEventLikeEntry[]))
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 8)
+    await handlers['session.open']!('2', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 16)
   })
 
   it('モデルと権限のprojectionをメタに載せる', async () => {

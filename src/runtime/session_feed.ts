@@ -75,16 +75,21 @@ export const window_status = (entries: readonly SessionEventLikeEntry[]): Sessio
 const prompt_tokens_of = (usage: TokenUsage): number =>
   usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 
-const context_window_of = (entries: readonly SessionEventLikeEntry[]): number | undefined => {
-  let contextWindow: number | undefined
+export type ContextWindowProbe =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'known'; readonly value: number }
+
+export const context_window_probe = (entries: readonly SessionEventLikeEntry[]): ContextWindowProbe => {
+  let probe: ContextWindowProbe = { kind: 'absent' }
   for (const entry of entries) {
     if (entry.type === 'transient') continue
     const event = entry.event
-    if (event.type === 'request/context' && event.data.contextWindow !== undefined) {
-      contextWindow = event.data.contextWindow
-    }
+    if (event.type !== 'request/context') continue
+    probe =
+      event.data.contextWindow === undefined ? { kind: 'unknown' } : { kind: 'known', value: event.data.contextWindow }
   }
-  return contextWindow
+  return probe
 }
 
 export const window_metrics = (entries: readonly SessionEventLikeEntry[]): SessionMetricsView | undefined => {
@@ -104,7 +109,8 @@ export const window_metrics = (entries: readonly SessionEventLikeEntry[]): Sessi
       tokensPerSecond = elapsed === undefined || elapsed <= 0 ? undefined : usage.outputTokens / (elapsed / 1000)
     }
   }
-  const contextWindow = context_window_of(entries)
+  const probe = context_window_probe(entries)
+  const contextWindow = probe.kind === 'known' ? probe.value : undefined
   if (promptTokens === undefined && contextWindow === undefined && tokensPerSecond === undefined) return undefined
   return {
     ...(promptTokens === undefined ? {} : { promptTokens }),
