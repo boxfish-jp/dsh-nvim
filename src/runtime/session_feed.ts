@@ -75,18 +75,27 @@ export const window_status = (entries: readonly SessionEventLikeEntry[]): Sessio
 const prompt_tokens_of = (usage: TokenUsage): number =>
   usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 
+const context_window_of = (entries: readonly SessionEventLikeEntry[]): number | undefined => {
+  let contextWindow: number | undefined
+  for (const entry of entries) {
+    if (entry.type === 'transient') continue
+    const event = entry.event
+    if (event.type === 'request/context' && event.data.contextWindow !== undefined) {
+      contextWindow = event.data.contextWindow
+    }
+  }
+  return contextWindow
+}
+
 export const window_metrics = (entries: readonly SessionEventLikeEntry[]): SessionMetricsView | undefined => {
   let step_started_at: number | undefined
   let promptTokens: number | undefined
-  let contextWindow: number | undefined
   let tokensPerSecond: number | undefined
   for (const entry of entries) {
     if (entry.type === 'transient') continue
     const event = entry.event
     if (event.type === 'step/start') {
       step_started_at = event.time
-    } else if (event.type === 'request/context') {
-      contextWindow = event.data.contextWindow
     } else if (event.type === 'assistant/message') {
       const usage = event.data.usage
       if (usage === undefined) continue
@@ -95,6 +104,7 @@ export const window_metrics = (entries: readonly SessionEventLikeEntry[]): Sessi
       tokensPerSecond = elapsed === undefined || elapsed <= 0 ? undefined : usage.outputTokens / (elapsed / 1000)
     }
   }
+  const contextWindow = context_window_of(entries)
   if (promptTokens === undefined && contextWindow === undefined && tokensPerSecond === undefined) return undefined
   return {
     ...(promptTokens === undefined ? {} : { promptTokens }),

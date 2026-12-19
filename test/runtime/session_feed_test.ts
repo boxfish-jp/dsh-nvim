@@ -574,11 +574,11 @@ describe('window_metricsの投影', () => {
     assert.equal(metrics?.tokensPerSecond, 10)
   })
 
-  it('context windowが後から無くなれば消す', () => {
+  it('context windowは後から広告されなくなっても直近の値を保つ', () => {
     assert.equal(
       window_metrics([durable(request_context_event(2, 128000)), durable(request_context_event(4, undefined))])
         ?.contextWindow,
-      undefined,
+      128000,
     )
   })
 })
