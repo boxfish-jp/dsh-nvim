@@ -18,11 +18,18 @@ end)
 describe('open_session', function()
   it('窓と版を持つ', function()
     local mirror = mirror_state.new()
-    mirror_state.open_session(mirror, 's1', { { id = 'e1' } }, 3, { status = 'busy', has_more = false, revision = 3 })
+    mirror_state.open_session(
+      mirror,
+      's1',
+      { { id = 'e1' } },
+      3,
+      { status = 'busy', has_more = false, revision = 3, turn_started_at = 1234 }
+    )
     check_eq(mirror.open.id, 's1')
     check_eq(mirror.open.items, { { id = 'e1' } })
     check_eq(mirror.open.revision, 3)
     check_eq(mirror.open.status, 'busy')
+    check_eq(mirror.open.turn_started_at, 1234)
   end)
 end)
 
@@ -74,10 +81,16 @@ describe('apply_state', function()
   it('状態を反映する', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
-    check_eq(mirror_state.apply_state(mirror, 's1', { status = 'busy', has_more = true, revision = 4 }), true)
+    check_eq(
+      mirror_state.apply_state(mirror, 's1', { status = 'busy', has_more = true, revision = 4, turn_started_at = 1234 }),
+      true
+    )
     check_eq(mirror.open.status, 'busy')
     check_eq(mirror.open.has_more, true)
     check_eq(mirror.open.revision, 4)
+    check_eq(mirror.open.turn_started_at, 1234)
+    mirror_state.apply_state(mirror, 's1', { status = 'idle', has_more = true, revision = 5 })
+    check_eq(mirror.open.turn_started_at, nil)
   end)
   it('別sessionの状態を破棄する', function()
     local mirror = mirror_state.new()

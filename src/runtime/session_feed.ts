@@ -40,43 +40,75 @@ export type SessionFeed = {
   readonly dispose: () => void
 }
 
-export const window_status = (entries: readonly SessionEventLikeEntry[]): SessionStatus => {
-  const open = new Set<number>()
+export type WindowTurnState =
+  | { readonly status: 'busy'; readonly startedAt?: number }
+  | { readonly status: 'idle' | 'error' }
+
+export const window_turn_state = (entries: readonly SessionEventLikeEntry[]): WindowTurnState => {
+  const open = new Map<number, number | undefined>()
   let failed = false
   for (const entry of entries) {
     if (entry.type === 'transient') {
-      open.add(entry.event.data.turn)
+      if (!open.has(entry.event.data.turn)) open.set(entry.event.data.turn, undefined)
       continue
     }
     const event = entry.event
     if (event.type === 'turn/start') {
-      open.add(event.data.turn)
+      open.set(event.data.turn, event.time)
     } else if (event.type === 'turn/end') {
       open.delete(event.data.turn)
       if (event.data.reason.kind === 'error') failed = true
     }
   }
-  if (open.size > 0) return 'busy'
-  return failed ? 'error' : 'idle'
+  if (open.size > 0) {
+    const started = [...open.values()].filter((time): time is number => time !== undefined)
+    return { status: 'busy', ...(started.length === 0 ? {} : { startedAt: Math.max(...started) }) }
+  }
+  return { status: failed ? 'error' : 'idle' }
 }
 
-const state_of = (session_id: string, snapshot: SessionFeedSnapshot): SessionStateView => ({
-  sessionId: session_id,
-  status: window_status(snapshot.entries),
-  hasMore: snapshot.hasMore,
-  revision: snapshot.revision,
-})
+export const window_status = (entries: readonly SessionEventLikeEntry[]): SessionStatus =>
+  window_turn_state(entries).status
 
 const same_state = (left: SessionStateView, right: SessionStateView): boolean =>
-  left.status === right.status && left.hasMore === right.hasMore
+  left.status === right.status && left.hasMore === right.hasMore && left.turnStartedAt === right.turnStartedAt
 
-export const create_session_feed = (session_id: string, source: SessionEventFeed, sinks: SessionSinks): SessionFeed => {
+export type TurnClock = () => number
+
+const turn_started_at = (
+  turn: WindowTurnState,
+  previous: SessionStateView | undefined,
+  now: TurnClock,
+): number | undefined => {
+  if (turn.status !== 'busy') return undefined
+  if (turn.startedAt !== undefined) return turn.startedAt
+  if (previous !== undefined && previous.status === 'busy') return previous.turnStartedAt ?? now()
+  return now()
+}
+
+export const create_session_feed = (
+  session_id: string,
+  source: SessionEventFeed,
+  sinks: SessionSinks,
+  now: TurnClock = Date.now,
+): SessionFeed => {
   let previous: readonly TranscriptItem[] | undefined
   let previous_state: SessionStateView | undefined
+  const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {
+    const turn = window_turn_state(snapshot.entries)
+    const started_at = turn_started_at(turn, previous_state, now)
+    return {
+      sessionId: session_id,
+      status: turn.status,
+      hasMore: snapshot.hasMore,
+      revision: snapshot.revision,
+      ...(started_at === undefined ? {} : { turnStartedAt: started_at }),
+    }
+  }
   const read = (): SessionFeedRead => {
     const snapshot = source.getSnapshot()
     previous = project_entries(snapshot.entries)
-    previous_state = state_of(session_id, snapshot)
+    previous_state = state_of(snapshot)
     return {
       items: previous,
       revision: snapshot.revision,
@@ -91,7 +123,7 @@ export const create_session_feed = (session_id: string, source: SessionEventFeed
       previous === undefined ? { kind: 'append', items: [...next] } : diff_items(previous, next)
     previous = next
     sinks.items({ sessionId: session_id, revision: snapshot.revision, change })
-    const next_state = state_of(session_id, snapshot)
+    const next_state = state_of(snapshot)
     if (previous_state === undefined || !same_state(previous_state, next_state)) {
       sinks.state(next_state)
     }

@@ -15,6 +15,7 @@ local placeholder_buf = nil
 local prev_tab = nil
 local follow = true
 local rerender_timer = nil
+local status_timer = nil
 local wired_bufnr = nil
 local sending = false
 
@@ -1005,6 +1006,93 @@ local function meta_text(meta)
   return winbar_text(model_route(meta) .. '/' .. permission_text(meta))
 end
 
+local STATUS_INTERVAL_MS = 1000
+
+local function elapsed_text(elapsed_ms)
+  local seconds = math.max(0, math.floor(elapsed_ms / 1000))
+  if seconds < 60 then
+    return seconds .. '秒'
+  end
+  return math.floor(seconds / 60) .. '分'
+end
+
+local function turn_segment(session_state, now_ms)
+  local status = nil
+  if type(session_state) == 'table' then
+    status = session_state.status
+  end
+  if status == 'busy' then
+    local started_at = session_state.turn_started_at
+    if type(started_at) ~= 'number' then
+      return '実行中'
+    end
+    return '実行中 ' .. elapsed_text(now_ms - started_at)
+  end
+  if status == 'idle' then
+    return '待機中'
+  end
+  if status == 'error' then
+    return 'エラー'
+  end
+  return '--'
+end
+
+local function statusline_segments(session_state, now_ms)
+  return { turn_segment(session_state, now_ms) }
+end
+
+local function statusline_text(session_state, now_ms)
+  return table.concat(statusline_segments(session_state, now_ms), '  ')
+end
+
+local function open_session_state()
+  local appmod = app()
+  if type(appmod.open_session_state) ~= 'function' then
+    return nil
+  end
+  local ok, session_state = pcall(appmod.open_session_state)
+  if not ok or type(session_state) ~= 'table' then
+    return nil
+  end
+  return session_state
+end
+
+local function stop_status_timer()
+  if status_timer == nil then
+    return
+  end
+  status_timer:stop()
+  status_timer:close()
+  status_timer = nil
+end
+
+local function apply_statusline()
+  if not chat.is_open() then
+    stop_status_timer()
+    return
+  end
+  local session_state = open_session_state()
+  if win_valid(input_win) then
+    local text = statusline_text(session_state, os.time() * 1000)
+    pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
+  end
+  if session_state == nil or session_state.status ~= 'busy' then
+    stop_status_timer()
+    return
+  end
+  if status_timer ~= nil then
+    return
+  end
+  local timer = vim.uv.new_timer()
+  if timer == nil then
+    return
+  end
+  status_timer = timer
+  status_timer:start(STATUS_INTERVAL_MS, STATUS_INTERVAL_MS, function()
+    vim.schedule(apply_statusline)
+  end)
+end
+
 local function title_text(session_id)
   local appmod = app()
   if type(appmod.open_session_id) == 'function' and type(appmod.open_session_title) == 'function' then
@@ -1033,6 +1121,11 @@ local function apply_winbars()
   if win_valid(input_win) then
     pcall(vim.api.nvim_set_option_value, 'winbar', meta_line, { win = input_win })
   end
+end
+
+local function apply_decorations()
+  apply_winbars()
+  apply_statusline()
 end
 
 local function discard_empty_buffer(bufnr)
@@ -1204,7 +1297,7 @@ function chat.show(bufnr)
   if switching then
     ui.rerender(bufnr)
   end
-  apply_winbars()
+  apply_decorations()
   follow = true
   scroll_bottom()
   if switching then
@@ -1235,6 +1328,10 @@ function chat.update_winbar()
   apply_winbars()
 end
 
+function chat.update_statusline()
+  apply_statusline()
+end
+
 function chat.open(target_bufnr)
   if chat.is_open() then
     if vim.api.nvim_get_current_tabpage() ~= tabpage then
@@ -1247,7 +1344,7 @@ function chat.open(target_bufnr)
       chat.show(target_bufnr)
     end
     sync_panel_with_pending(true)
-    apply_winbars()
+    apply_decorations()
     if panel_state == nil then
       vim.api.nvim_set_current_win(input_win)
     end
@@ -1289,7 +1386,7 @@ function chat.open(target_bufnr)
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
   sync_panel_with_pending(true)
   discard_empty_buffer(spare_buf)
-  apply_winbars()
+  apply_decorations()
   if panel_state == nil then
     vim.api.nvim_set_current_win(input_win)
   end
@@ -1311,5 +1408,11 @@ end
 chat._escape_cancel = escape_cancel
 chat._escape_from_insert = escape_from_insert
 chat._command_candidates = command_candidates
+chat._statusline_segments = statusline_segments
+chat._statusline_text = statusline_text
+chat._stop_status_timer = stop_status_timer
+chat._status_timer_active = function()
+  return status_timer ~= nil
+end
 
 return chat

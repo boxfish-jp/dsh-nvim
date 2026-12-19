@@ -1851,3 +1851,117 @@ describe('slash commands', function()
     check_eq(chat._command_candidates('/compact'), {})
   end)
 end)
+
+describe('chat statusline', function()
+  local function open_with_state(state_fn)
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_state = state_fn
+    chat.open()
+    local hist, input = chat_wins()
+    return chat, input, hist
+  end
+
+  it('状態と経過時間を組み立てる', function()
+    local chat = fresh_chat()
+    check_eq(chat._statusline_text(nil, 0), '--')
+    check_eq(chat._statusline_text({ status = 'idle' }, 0), '待機中')
+    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 42000), '実行中 41秒')
+    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 181000), '実行中 3分')
+    check_eq(chat._statusline_text({ status = 'busy' }, 0), '実行中')
+    check_eq(chat._statusline_text({ status = 'error' }, 0), 'エラー')
+  end)
+
+  it('負の経過時間は0秒に丸める', function()
+    local chat = fresh_chat()
+    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 5000 }, 1000), '実行中 0秒')
+  end)
+
+  it('セグメントを分けて返す', function()
+    local chat = fresh_chat()
+    check_eq(chat._statusline_segments({ status = 'idle' }, 0), { '待機中' })
+  end)
+
+  it('入力欄のstatuslineに表示する', function()
+    local chat, input = open_with_state(function()
+      return { status = 'busy', turn_started_at = os.time() * 1000 - 125000 }
+    end)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分')
+    chat._stop_status_timer()
+  end)
+
+  it('セッション未 open なら -- を出す', function()
+    local _, input = open_with_state(function()
+      return nil
+    end)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+  end)
+
+  it('更新で表示が変わる', function()
+    local session_state = { status = 'idle' }
+    local chat, input = open_with_state(function()
+      return session_state
+    end)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中')
+    session_state = { status = 'busy', turn_started_at = os.time() * 1000 - 61000 }
+    chat.update_statusline()
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 1分')
+    chat._stop_status_timer()
+  end)
+
+  it('実行中だけタイマーを回す', function()
+    local session_state = { status = 'busy', turn_started_at = os.time() * 1000 }
+    local chat = open_with_state(function()
+      return session_state
+    end)
+    check_true(chat._status_timer_active())
+    session_state = { status = 'idle' }
+    chat.update_statusline()
+    check_true(not chat._status_timer_active())
+    chat._stop_status_timer()
+  end)
+
+  it('statuslineは入力欄の窓だけに設定する', function()
+    local _, input, hist = open_with_state(function()
+      return { status = 'idle' }
+    end)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中')
+    check_true(vim.api.nvim_get_option_value('statusline', { win = hist }):find('待機中', 1, true) == nil)
+  end)
+
+  it('セッションが閉じたら -- に戻してタイマーを止める', function()
+    local session_state = { status = 'busy', turn_started_at = os.time() * 1000 }
+    local chat, input = open_with_state(function()
+      return session_state
+    end)
+    check_true(chat._status_timer_active())
+    session_state = nil
+    chat.update_statusline()
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+    check_true(not chat._status_timer_active())
+  end)
+
+  it('入力欄を閉じるとタイマーを止める', function()
+    local chat, input = open_with_state(function()
+      return { status = 'busy', turn_started_at = os.time() * 1000 }
+    end)
+    check_true(chat._status_timer_active())
+    vim.api.nvim_win_close(input, true)
+    chat.update_statusline()
+    check_true(not chat._status_timer_active())
+    vim.cmd('tabclose')
+  end)
+
+  it('タブを閉じるとタイマーを止める', function()
+    local chat = open_with_state(function()
+      return { status = 'busy', turn_started_at = os.time() * 1000 }
+    end)
+    check_true(chat._status_timer_active())
+    vim.cmd('tabclose')
+    chat.update_statusline()
+    check_true(not chat._status_timer_active())
+  end)
+end)
