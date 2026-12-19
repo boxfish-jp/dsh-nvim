@@ -41,34 +41,98 @@ function chat.is_open()
   return tab_valid() and win_valid(hist_win) and win_valid(input_win)
 end
 
+local function history_buffer()
+  return vim.api.nvim_win_get_buf(hist_win)
+end
+
+local function history_line_count()
+  return vim.api.nvim_buf_line_count(history_buffer())
+end
+
+local function last_column(line)
+  local chars = vim.fn.strchars(line)
+  if chars == 0 then
+    return 0
+  end
+  return vim.str_byteindex(line, chars - 1)
+end
+
 local function scroll_bottom()
   if not win_valid(hist_win) then
     return
   end
-  local bufnr = vim.api.nvim_win_get_buf(hist_win)
-  local count = vim.api.nvim_buf_line_count(bufnr)
+  local bufnr = history_buffer()
+  local count = history_line_count()
   if count == 0 then
     return
   end
-  vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+  local last_line = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ''
+  vim.api.nvim_win_call(hist_win, function()
+    vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+    vim.cmd('normal! zb')
+    local head_skipcol = vim.fn.winsaveview().skipcol
+    vim.api.nvim_win_set_cursor(hist_win, { count, last_column(last_line) })
+    if vim.fn.winsaveview().skipcol == head_skipcol then
+      vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+    end
+  end)
 end
 
-local function update_follow()
+local function end_visible()
+  local count = history_line_count()
+  local last_visible = vim.fn.line('w$', hist_win)
+  if last_visible >= count then
+    return true
+  end
+  local fold_end = vim.api.nvim_win_call(hist_win, function()
+    return vim.fn.foldclosedend(last_visible)
+  end)
+  return fold_end ~= -1 and fold_end >= count
+end
+
+local function update_follow(scroll_delta)
   if not win_valid(hist_win) then
     return
   end
-  if vim.api.nvim_get_current_win() ~= hist_win then
-    return
-  end
-  local bufnr = vim.api.nvim_win_get_buf(hist_win)
-  local count = vim.api.nvim_buf_line_count(bufnr)
-  local last_visible = vim.fn.line('w$', hist_win)
-  if last_visible >= count then
+  local count = history_line_count()
+  local cursor = vim.api.nvim_win_get_cursor(hist_win)[1]
+  if cursor >= count or end_visible() then
     follow = true
     return
   end
-  local fold_end = vim.fn.foldclosedend(last_visible)
-  follow = fold_end ~= -1 and fold_end >= count
+  if type(scroll_delta) == 'table' then
+    if type(scroll_delta.height) == 'number' and scroll_delta.height ~= 0 then
+      return
+    end
+    local topline = scroll_delta.topline
+    local skipcol = scroll_delta.skipcol
+    local width = scroll_delta.width
+    local scrolled_up
+    if type(topline) == 'number' and topline ~= 0 then
+      scrolled_up = topline < 0
+    else
+      scrolled_up = type(skipcol) == 'number' and skipcol < 0 and width == 0
+    end
+    if not scrolled_up then
+      return
+    end
+  end
+  follow = false
+end
+
+local function history_scroll_delta(event)
+  local data = event.data
+  if type(data) ~= 'table' or next(data) == nil then
+    data = vim.v.event
+  end
+  if type(data) ~= 'table' or next(data) == nil then
+    return nil, true
+  end
+  local entry = data[tostring(hist_win)]
+  if type(entry) ~= 'table' then
+    return nil, false
+  end
+  return entry, true
 end
 
 local function rerender_history()
@@ -94,8 +158,18 @@ end
 
 vim.api.nvim_create_autocmd({ 'CursorMoved', 'WinScrolled' }, {
   group = group_id,
-  callback = function()
-    update_follow()
+  callback = function(event)
+    if event.event == 'CursorMoved' then
+      if vim.api.nvim_get_current_win() == hist_win then
+        update_follow(nil)
+      end
+      return
+    end
+    local scroll_delta, concerns_history = history_scroll_delta(event)
+    if not concerns_history then
+      return
+    end
+    update_follow(scroll_delta)
   end,
 })
 
