@@ -50,6 +50,9 @@ end, { nargs = 0, desc = '右の一覧を開く・閉じる・フォーカスす
 vim.api.nvim_create_user_command('DshParent', function()
   init().go_parent()
 end, { nargs = 0, desc = '親セッションに戻る' })
+vim.api.nvim_create_user_command('DshQueue', function()
+  require('dsh_nvim.chat').open_queue_panel()
+end, { nargs = 0, desc = 'メッセージキューを操作する' })
 
 vim.api.nvim_create_user_command('DshCancel', function()
   init().cancel()

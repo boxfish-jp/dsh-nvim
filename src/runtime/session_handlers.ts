@@ -13,6 +13,9 @@ import {
   type ModelsListResult,
   type PermissionOptionView,
   type SessionStateView,
+  type SessionQueueAttachment,
+  type SessionQueueItemView,
+  type SessionQueueParams,
   type SessionSummaryView,
   type SessionUpdateQueueAction,
   type WireId,
@@ -40,6 +43,8 @@ import type {
   SessionSelectModelRequest,
   SessionSelectModelValue,
 } from '@deepseek-ai/dsh-api-session-controller/types'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types'
 import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client'
@@ -189,6 +194,55 @@ const same_meta = (left: SessionMetaParams, right: SessionMetaParams): boolean =
   left.effort === right.effort &&
   left.permission === right.permission
 
+const queue_item_view = (value: unknown): SessionQueueItemView | undefined => {
+  if (!is_record(value)) return undefined
+  const id = string_field(value, 'id')
+  if (id === undefined) return undefined
+  const raw = Array.isArray(value['content']) ? value['content'] : []
+  const text_blocks: ContentBlock[] = []
+  const attachments: SessionQueueAttachment[] = []
+  let editable = raw.length > 0
+  for (const block of raw) {
+    if (!is_record(block)) {
+      editable = false
+      continue
+    }
+    if (block['type'] === 'text' && typeof block['text'] === 'string') {
+      text_blocks.push({ type: 'text', text: block['text'] })
+    } else {
+      editable = false
+      if (block['type'] === 'image') attachments.push('image')
+      if (block['type'] === 'file') attachments.push('file')
+    }
+  }
+  return { id, text: extractTextContent(text_blocks), attachments, editable }
+}
+
+const queue_items = (projections: ProjectionsFace): readonly SessionQueueItemView[] => {
+  const snapshot = projections.faceOf('inbox').getSnapshot()
+  const rows = is_record(snapshot) && Array.isArray(snapshot['next-turn']) ? snapshot['next-turn'] : []
+  const items: SessionQueueItemView[] = []
+  for (const row of rows) {
+    const view = queue_item_view(row)
+    if (view !== undefined) items.push(view)
+  }
+  return items
+}
+
+const same_queue = (left: readonly SessionQueueItemView[], right: readonly SessionQueueItemView[]): boolean =>
+  left.length === right.length &&
+  left.every((item, index) => {
+    const other = right[index]
+    return (
+      other !== undefined &&
+      item.id === other.id &&
+      item.text === other.text &&
+      item.editable === other.editable &&
+      item.attachments.length === other.attachments.length &&
+      item.attachments.every((kind, at) => kind === other.attachments[at])
+    )
+  })
+
 const run_all_settled = (steps: readonly (() => void)[]): void => {
   for (const step of steps) {
     try {
@@ -204,7 +258,7 @@ type ContextWindowCell = { value: number | undefined }
 type RetainedSession = {
   readonly reference: SessionRetainer
   readonly feed: SessionFeed
-  readonly stop_meta: () => void
+  readonly stop_subscriptions: () => void
   readonly context_window: ContextWindowCell
   backfilling: boolean
 }
@@ -376,6 +430,7 @@ export type SessionHandlerSet = {
 
 export type SessionHandlerSinks = SessionSinks & {
   readonly meta: (params: SessionMetaParams) => void
+  readonly queue: (params: SessionQueueParams) => void
 }
 
 export type SessionLifecycleObserver = {
@@ -389,7 +444,7 @@ export type SessionHandlerOptions = {
 
 export const create_session_handlers = (
   sessions: SessionCatalog,
-  sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {} },
+  sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
   resolve_workspace_id?: WorkspaceIdResolver,
   options: SessionHandlerOptions = {},
 ): SessionHandlerSet => {
@@ -424,7 +479,7 @@ export const create_session_handlers = (
   const dispose = (): void => {
     for (const [session_id, entry] of retained) {
       notify_lifecycle(() => options.lifecycle?.closed(session_id))
-      run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()])
+      run_all_settled([entry.stop_subscriptions, () => entry.feed.dispose(), () => entry.reference.release()])
     }
     retained.clear()
   }
@@ -506,6 +561,7 @@ export const create_session_handlers = (
           items: read.items,
           revision: read.revision,
           meta: session_meta(session_id, existing.reference.binding.session.projections),
+          queue: queue_items(existing.reference.binding.session.projections),
         })
       }
       let reference: SessionRetainer | undefined
@@ -518,7 +574,7 @@ export const create_session_handlers = (
       }
       const opened = reference
       const stops: Array<() => void> = []
-      const stop_meta = (): void => {
+      const stop_subscriptions = (): void => {
         while (stops.length > 0) {
           try {
             stops.pop()?.()
@@ -546,7 +602,22 @@ export const create_session_handlers = (
         }
         stops.push(projections.faceOf('modelSelection').subscribe(notify))
         stops.push(projections.faceOf('permissions').subscribe(notify))
-        const entry: RetainedSession = { reference: opened, feed, stop_meta, context_window, backfilling: false }
+        let previous_queue = queue_items(projections)
+        stops.push(
+          projections.faceOf('inbox').subscribe(() => {
+            const next = queue_items(projections)
+            if (same_queue(previous_queue, next)) return
+            previous_queue = next
+            sinks.queue({ sessionId: session_id, items: next })
+          }),
+        )
+        const entry: RetainedSession = {
+          reference: opened,
+          feed,
+          stop_subscriptions,
+          context_window,
+          backfilling: false,
+        }
         retained.set(session_id, entry)
         const read = feed.read()
         const probe = probe_window()
@@ -561,10 +632,11 @@ export const create_session_handlers = (
           items: read.items,
           revision: read.revision,
           meta,
+          queue: previous_queue,
         })
       } catch (cause) {
         if (retained.get(session_id)?.reference === opened) retained.delete(session_id)
-        run_all_settled([stop_meta, () => feed?.dispose(), () => opened.release()])
+        run_all_settled([stop_subscriptions, () => feed?.dispose(), () => opened.release()])
         return host_failure(id, cause)
       }
     },
@@ -575,7 +647,7 @@ export const create_session_handlers = (
       if (entry === undefined) return missing_session(id, session_id)
       retained.delete(session_id)
       notify_lifecycle(() => options.lifecycle?.closed(session_id))
-      run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()])
+      run_all_settled([entry.stop_subscriptions, () => entry.feed.dispose(), () => entry.reference.release()])
       return make_response(id, { done: true })
     },
     'session.prompt': async (id, params) => {

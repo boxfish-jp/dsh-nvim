@@ -23,20 +23,40 @@ function state.get_session(mirror, session_id)
   return mirror.sessions[session_id]
 end
 
-function state.open_session(mirror, session_id, items, revision, session_state)
+function state.open_session(mirror, session_id, items, revision, session_state, queue)
   local copied = {}
   for index, item in ipairs(items) do
     copied[index] = item
   end
+  local queued = {}
+  for index, item in ipairs(queue or {}) do
+    queued[index] = item
+  end
   mirror.open = {
     id = session_id,
     items = copied,
+    queue = queued,
     revision = revision,
     status = session_state.status,
     has_more = session_state.has_more,
     turn_started_at = session_state.turn_started_at,
     metrics = session_state.metrics,
   }
+end
+
+function state.apply_queue(mirror, params)
+  if type(params) ~= 'table' or type(params.sessionId) ~= 'string' or type(params.items) ~= 'table' then
+    return false
+  end
+  if mirror.open == nil or mirror.open.id ~= params.sessionId then
+    return false
+  end
+  local copied = {}
+  for index, item in ipairs(params.items) do
+    copied[index] = item
+  end
+  mirror.open.queue = copied
+  return true
 end
 
 function state.release(mirror)

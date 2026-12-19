@@ -1249,12 +1249,12 @@ describe('ui.key_lines', function()
 
   it('部分一致で絞り込む', function()
     local lines = ui.key_lines('パネル')
-    check_eq(#lines, 4)
+    check_eq(#lines, 9)
     for _, line in ipairs(lines) do
       check_true(line:find('パネル', 1, true) ~= nil)
     end
     local commands = ui.key_lines(':Dsh')
-    check_eq(#commands, 19)
+    check_eq(#commands, 20)
     for _, line in ipairs(commands) do
       check_true(line:find(':Dsh', 1, true) ~= nil)
     end
