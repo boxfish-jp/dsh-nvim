@@ -2662,6 +2662,107 @@ describe('init open_session_meta', function()
   end)
 end)
 
+describe('init open_session_queue', function()
+  local function connect_open(queue)
+    local fresh = fresh_init()
+    package.loaded['dsh_nvim.chat'] = { open = function() end, refresh_queue = function() end }
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if method == 'session.open' then
+              callback(nil, {
+                sessionId = 's1',
+                state = { status = 'idle', hasMore = false },
+                items = {},
+                revision = 1,
+                meta = { sessionId = 's1' },
+                queue = queue,
+              })
+            end
+          end,
+          close = function() end,
+        },
+      },
+    }
+    fresh.connect('http://x/?token=t')
+    fresh.open('s1')
+    return fresh
+  end
+
+  it('session.openのqueueを返す', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ { id = 'q1', text = 'one', attachments = {}, editable = true } })
+      check_eq(fresh.open_session_queue(), { { id = 'q1', text = 'one', attachments = {}, editable = true } })
+    end)
+  end)
+
+  it('queueが無ければ空を返す', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open(nil)
+      check_eq(fresh.open_session_queue(), {})
+    end)
+  end)
+
+  it('session.queue通知で置き換えてchatを更新する', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ { id = 'q1', text = 'one', attachments = {}, editable = true } })
+      local refreshed = 0
+      package.loaded['dsh_nvim.chat'].refresh_queue = function()
+        refreshed = refreshed + 1
+      end
+      bridge_options.on_notification('session.queue', {
+        sessionId = 's1',
+        items = { { id = 'q2', text = 'two', attachments = { 'file' }, editable = false } },
+      })
+      check_eq(fresh.open_session_queue(), { { id = 'q2', text = 'two', attachments = { 'file' }, editable = false } })
+      check_eq(refreshed, 1)
+    end)
+  end)
+
+  it('別セッションのqueue通知を捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ { id = 'q1', text = 'one', attachments = {}, editable = true } })
+      bridge_options.on_notification('session.queue', { sessionId = 's9', items = {} })
+      check_eq(fresh.open_session_queue(), { { id = 'q1', text = 'one', attachments = {}, editable = true } })
+    end)
+  end)
+
+  it('不正なqueue通知で壊れない', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ { id = 'q1', text = 'one', attachments = {}, editable = true } })
+      local ok = pcall(bridge_options.on_notification, 'session.queue', nil)
+      check_true(ok)
+      ok = pcall(bridge_options.on_notification, 'session.queue', { sessionId = 's1' })
+      check_true(ok)
+      check_eq(fresh.open_session_queue(), { { id = 'q1', text = 'one', attachments = {}, editable = true } })
+    end)
+  end)
+end)
+
+describe('init update_queue', function()
+  it('未接続でcallbackがあればcallbackにだけ知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local results = {}
+      fresh.update_queue('q1', 'remove', nil, function(ok, err)
+        results[#results + 1] = { ok = ok, message = err ~= nil and err.message or nil }
+      end)
+      check_eq(results, { { ok = false, message = '未接続です' } })
+      check_eq(#notified, 0)
+    end)
+  end)
+
+  it('未接続でcallbackが無ければ一度だけ知らせる', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      fresh.update_queue('q1', 'remove', nil)
+      check_eq(#notified, 1)
+    end)
+  end)
+end)
+
 describe('init open_session_state', function()
   local function connect_open(session_state, chat_stub)
     local fresh = fresh_init()

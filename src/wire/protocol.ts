@@ -41,6 +41,7 @@ export const KNOWN_METHODS = [
   'session.state',
   'session.meta',
   'session.items',
+  'session.queue',
   'session.stream',
   'activity',
   'job.output',
@@ -347,6 +348,20 @@ export type JobOutputEvent =
 export type JobOutputParams = {
   readonly jobId: string
   readonly frame: JobOutputEvent
+}
+
+export type SessionQueueAttachment = 'image' | 'file'
+
+export type SessionQueueItemView = {
+  readonly id: string
+  readonly text: string
+  readonly attachments: readonly SessionQueueAttachment[]
+  readonly editable: boolean
+}
+
+export type SessionQueueParams = {
+  readonly sessionId: string
+  readonly items: readonly SessionQueueItemView[]
 }
 
 export type TranscriptUserItem = {
