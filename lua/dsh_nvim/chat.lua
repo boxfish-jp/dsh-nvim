@@ -806,7 +806,7 @@ local function send_from_input(bufnr)
       clear_input(captured)
       return
     end
-    local sent = finish_current_question(text, function(ok, matched)
+    finish_current_question(text, function(ok, matched)
       if state_is_dismissed(custom_state) then
         return
       end
@@ -814,22 +814,12 @@ local function send_from_input(bufnr)
         return
       end
       if not ok then
-        if buf_valid(captured) then
-          vim.bo[captured].modified = true
-        end
         return
       end
       if buf_valid(captured) and buf_text(captured) == text then
         clear_input(captured)
       end
     end)
-    if not sent then
-      vim.schedule(function()
-        if buf_valid(captured) then
-          vim.bo[captured].modified = true
-        end
-      end)
-    end
     return
   end
   if text:find('%S') == nil then
@@ -861,6 +851,7 @@ local function send_from_input(bufnr)
       end
       if buf_valid(captured) and buf_text(captured) == '' then
         vim.api.nvim_buf_set_lines(captured, 0, -1, false, { command_text })
+        vim.bo[captured].modified = false
       end
     end
     local called, dispatch_error = pcall(appmod.run_command, command_text, finish)
@@ -880,16 +871,8 @@ local function send_from_input(bufnr)
     if not buf_valid(captured) then
       return
     end
-    if ok then
-      if buf_text(captured) == text then
-        clear_input(captured)
-      end
-    else
-      vim.schedule(function()
-        if buf_valid(captured) and buf_text(captured) == text then
-          vim.bo[captured].modified = true
-        end
-      end)
+    if ok and buf_text(captured) == text then
+      clear_input(captured)
     end
   end
   local called, dispatched = pcall(app().submit, text, finish)
@@ -990,6 +973,13 @@ local function ensure_input_buf()
     group = group_id,
     buffer = input_buf,
     callback = slash_complete,
+  })
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'InsertLeave' }, {
+    group = group_id,
+    buffer = input_buf,
+    callback = function(event)
+      vim.bo[event.buf].modified = false
+    end,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = input_buf, silent = true })
@@ -1368,13 +1358,63 @@ vim.api.nvim_create_autocmd('TabEnter', {
   end,
 })
 
+local closing_chat = false
+
+local function replace_with_empty_buffer(winid)
+  local bufnr = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = bufnr })
+  vim.api.nvim_win_set_buf(winid, bufnr)
+  vim.api.nvim_set_option_value('winfixheight', false, { win = winid })
+  vim.api.nvim_set_option_value('wrap', false, { win = winid })
+  vim.api.nvim_set_option_value('signcolumn', 'auto', { win = winid })
+  vim.api.nvim_set_option_value('breakindent', false, { win = winid })
+  vim.api.nvim_set_option_value('winbar', '', { win = winid })
+  vim.api.nvim_set_option_value('statusline', '', { win = winid })
+end
+
+local function schedule_chat_close()
+  if closing_chat then
+    return
+  end
+  closing_chat = true
+  local winids = { input_win, hist_win, panel_win }
+  vim.schedule(function()
+    local ok, err = pcall(function()
+      if chat.is_open() then
+        return
+      end
+      for _, winid in ipairs(winids) do
+        if win_valid(winid) then
+          if #vim.api.nvim_list_wins() == 1 then
+            replace_with_empty_buffer(winid)
+          else
+            vim.api.nvim_win_close(winid, true)
+          end
+        end
+      end
+    end)
+    closing_chat = false
+    if not ok then
+      error(err, 0)
+    end
+  end)
+end
+
 vim.api.nvim_create_autocmd('WinClosed', {
   group = group_id,
   callback = function(event)
     if suppress_panel_close then
       return
     end
-    if panel_state ~= nil and event.file ~= nil and tonumber(event.file) == panel_win then
+    local winid = event.file ~= nil and tonumber(event.file) or nil
+    if winid == nil or closing_chat then
+      return
+    end
+    if winid == input_win or winid == hist_win then
+      schedule_chat_close()
+      return
+    end
+    if panel_state ~= nil and winid == panel_win then
       keep_panel_pending()
     end
   end,
@@ -1510,6 +1550,7 @@ function chat.open(target_bufnr)
   ensure_input_buf()
   vim.api.nvim_win_set_buf(input_win, input_buf)
   vim.api.nvim_win_set_height(input_win, 6)
+  vim.api.nvim_set_option_value('winfixheight', true, { win = input_win })
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
   vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = input_win })
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
