@@ -29,11 +29,13 @@ import { is_record } from '../../src/wire/protocol.ts'
 const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => ({
   list: {
     getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready' }),
+    subscribe: () => () => {},
   },
   retain: (): never => {
     throw new Error('unused retain')
   },
   refresh: async () => {},
+  refreshProjections: async () => {},
   create: async () => 'created-id',
   search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
   scopeOf: () => 's-stub',
@@ -430,6 +432,31 @@ describe('start_bridge', () => {
     await flush()
     const replies = replies_of(parts.lines)
     assert.deepEqual(replies, [{ kind: 'response', id: 1, result: { sessions: [], phase: 'ready' } }])
+  })
+
+  it('activity trackerを作って終了で解除する', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc'])
+    const base = sessions_with()
+    let listeners = 0
+    const sessions: SessionCatalog = {
+      ...base,
+      list: {
+        getSnapshot: base.list.getSnapshot,
+        subscribe: (listener: () => void) => {
+          listeners += 1
+          const unsubscribe = base.list.subscribe(listener)
+          return () => {
+            listeners -= 1
+            unsubscribe()
+          }
+        },
+      },
+    }
+    await start_bridge(parts.io, hooks_with(runtime_with({ sessions })))
+    assert.equal(listeners, 1)
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' })
+    await flush()
+    assert.equal(listeners, 0)
   })
 
   it('作業場所に一致するWorkspaceでセッションを作る', { timeout: 5000 }, async () => {

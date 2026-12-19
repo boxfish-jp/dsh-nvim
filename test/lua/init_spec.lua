@@ -592,6 +592,236 @@ describe('init flow', function()
     end)
   end)
 
+  it('activity通知をactivityへ渡す', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
+      fresh.connect('http://x/?token=t')
+      local applied = {}
+      local saved = package.loaded['dsh_nvim.activity']
+      package.loaded['dsh_nvim.activity'] = {
+        apply = function(params)
+          applied[#applied + 1] = params
+        end,
+        clear = function() end,
+      }
+      bridge_options.on_notification('activity', { rows = { { id = 'a' } }, parent = 'p' })
+      package.loaded['dsh_nvim.activity'] = saved
+      check_eq(#applied, 1)
+      check_eq(applied[1].parent, 'p')
+    end)
+  end)
+
+  it('go_parentはmirrorの親セッションを開く', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local opened = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, {
+                  sessions = {
+                    { id = 'child', title = 'C', status = 'idle', parentId = 'root' },
+                    { id = 'root', title = 'R', status = 'idle' },
+                  },
+                })
+              elseif method == 'session.open' then
+                opened[#opened + 1] = params.sessionId
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function() end)
+      fresh.open('child')
+      fresh.go_parent()
+      check_eq(opened[#opened], 'root')
+    end)
+  end)
+
+  it('親が無ければgo_parentはエラーにする', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local opened = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 'solo', title = 'S', status = 'idle' } } })
+              elseif method == 'session.open' then
+                opened[#opened + 1] = params.sessionId
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function() end)
+      fresh.open('solo')
+      local before = #opened
+      fresh.go_parent()
+      check_eq(#opened, before)
+      check_true(notified[#notified]:find('親セッションがありません', 1, true) ~= nil)
+    end)
+  end)
+
+  it('一覧が無くてもactivityの親に戻る', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local opened = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                opened[#opened + 1] = params.sessionId
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('child')
+      local saved = package.loaded['dsh_nvim.activity']
+      package.loaded['dsh_nvim.activity'] = {
+        parent = function()
+          return 'child', 'root'
+        end,
+      }
+      local ok, err = pcall(fresh.go_parent)
+      package.loaded['dsh_nvim.activity'] = saved
+      if not ok then
+        error(err, 0)
+      end
+      check_eq(opened[#opened], 'root')
+    end)
+  end)
+
+  it('activityの親をmirrorの親より優先する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local opened = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, {
+                  sessions = {
+                    { id = 'child', title = 'C', status = 'idle', parentId = 'mirror-root' },
+                    { id = 'mirror-root', title = 'M', status = 'idle' },
+                    { id = 'activity-root', title = 'A', status = 'idle' },
+                  },
+                })
+              elseif method == 'session.open' then
+                opened[#opened + 1] = params.sessionId
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function() end)
+      fresh.open('child')
+      local saved = package.loaded['dsh_nvim.activity']
+      package.loaded['dsh_nvim.activity'] = {
+        parent = function()
+          return 'child', 'activity-root'
+        end,
+      }
+      local ok, err = pcall(fresh.go_parent)
+      package.loaded['dsh_nvim.activity'] = saved
+      if not ok then
+        error(err, 0)
+      end
+      check_eq(opened[#opened], 'activity-root')
+    end)
+  end)
+
+  it('activityのsnapshotが別セッションならmirrorの親を使う', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      local opened = {}
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, {
+                  sessions = {
+                    { id = 'child', title = 'C', status = 'idle', parentId = 'mirror-root' },
+                    { id = 'mirror-root', title = 'M', status = 'idle' },
+                  },
+                })
+              elseif method == 'session.open' then
+                opened[#opened + 1] = params.sessionId
+                callback(nil, {
+                  sessionId = params.sessionId,
+                  state = { status = 'idle', hasMore = false },
+                  items = {},
+                  revision = 0,
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.sessions(function() end)
+      fresh.open('child')
+      local saved = package.loaded['dsh_nvim.activity']
+      package.loaded['dsh_nvim.activity'] = {
+        parent = function()
+          return 'other-session', 'activity-root'
+        end,
+      }
+      local ok, err = pcall(fresh.go_parent)
+      package.loaded['dsh_nvim.activity'] = saved
+      if not ok then
+        error(err, 0)
+      end
+      check_eq(opened[#opened], 'mirror-root')
+    end)
+  end)
+
   local function connect_and_open_s1()
     local fresh = fresh_init()
     bridge_responses = {

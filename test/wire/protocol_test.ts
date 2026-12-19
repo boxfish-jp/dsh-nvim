@@ -159,6 +159,7 @@ describe('is_known_method', () => {
     assert.equal(is_known_method('hello'), true)
     assert.equal(is_known_method('session.open'), true)
     assert.equal(is_known_method('session.items'), true)
+    assert.equal(is_known_method('activity'), true)
   })
 
   it('未知methodを未知にする', () => {
@@ -332,8 +333,9 @@ describe('make_error_response', () => {
 })
 
 describe('is_transcript_item', () => {
-  it('5種のitemを通す', () => {
+  it('6種のitemを通す', () => {
     assert.equal(is_transcript_item({ kind: 'user', id: 'u1', seq: 2, text: 'hi' }), true)
+    assert.equal(is_transcript_item({ kind: 'agent', id: 'g1', seq: 7, text: 'task' }), true)
     assert.equal(is_transcript_item({ kind: 'assistant', id: 'a1', seq: 3, text: 'yo', streaming: false }), true)
     assert.equal(
       is_transcript_item({ kind: 'tool', id: 't1', seq: 4, name: 'bash', status: 'done', text: 'ok', args: '{}' }),
@@ -383,6 +385,7 @@ describe('is_transcript_item', () => {
 
   it('必須欠如を落とす', () => {
     assert.equal(is_transcript_item({ kind: 'user', id: 'u1', text: 'hi' }), false)
+    assert.equal(is_transcript_item({ kind: 'agent', id: 'g1', seq: 7 }), false)
     assert.equal(is_transcript_item({ kind: 'assistant', id: 'a1', seq: 1, text: 't' }), false)
     assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 1, status: 'done', text: 't' }), false)
     assert.equal(is_transcript_item({ kind: 'tool', id: 't1', seq: 1, name: 'bash', status: 'done', text: 't' }), false)

@@ -43,6 +43,14 @@ vim.api.nvim_create_user_command('DshChat', function()
   require('dsh_nvim.chat').toggle()
 end, { nargs = 0, desc = 'チャット画面を開く・戻る' })
 
+vim.api.nvim_create_user_command('DshActivity', function()
+  require('dsh_nvim.activity').toggle()
+end, { nargs = 0, desc = '右の一覧を開く・閉じる・フォーカスする' })
+
+vim.api.nvim_create_user_command('DshParent', function()
+  init().go_parent()
+end, { nargs = 0, desc = '親セッションに戻る' })
+
 vim.api.nvim_create_user_command('DshCancel', function()
   init().cancel()
 end, { nargs = 0, desc = '実行中を取り消す' })

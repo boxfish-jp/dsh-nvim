@@ -42,6 +42,17 @@ function chat.is_open()
   return tab_valid() and win_valid(hist_win) and win_valid(input_win)
 end
 
+function chat.is_current_tab()
+  return tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage
+end
+
+function chat.history_window()
+  if win_valid(hist_win) then
+    return hist_win
+  end
+  return nil
+end
+
 local function history_buffer()
   return vim.api.nvim_win_get_buf(hist_win)
 end
@@ -1572,6 +1583,10 @@ function chat.toggle()
     return
   end
   chat.open()
+end
+
+function chat.focus_input()
+  return_to_input_impl()
 end
 
 -- テスト用シーム。時刻を注入してダブルEsc検知を検証するためのもので、本番コードからは呼ばない

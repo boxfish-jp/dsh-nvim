@@ -1,32 +1,35 @@
+import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts'
-import { attach_interaction_broker, type ApprovalListener, type QuestionListener } from '../interactions/broker.ts'
+import type { JobFollowFrame, JobListFrame } from '@deepseek-ai/dsh-api-job-controller/types'
+import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { IWorkspaces, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types'
+import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client'
+import manifest from '../../package.json' with { type: 'json' }
+import { type ApprovalListener, attach_interaction_broker, type QuestionListener } from '../interactions/broker.ts'
 import { create_interaction_handlers } from '../interactions/handlers.ts'
+import { type BridgeVersions, type LineWriter, log_failure, type StdinLike, start } from '../main.ts'
+import { exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts'
 import { encode_line } from '../wire/framing.ts'
 import { make_notification } from '../wire/protocol.ts'
-import { log_failure, start, type BridgeVersions, type LineWriter, type StdinLike } from '../main.ts'
-import { resolve } from 'node:path'
-import { realpath } from 'node:fs/promises'
-import manifest from '../../package.json' with { type: 'json' }
-import type { IWorkspaces, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { create_activity_tracker, type JobRemote, type JobStream } from './activity.ts'
 import {
+  type BootOptions,
   boot_runtime,
   cookie_fetch,
-  wait_ready,
-  type BootOptions,
   type DshRuntime,
   type RuntimeFetch,
+  wait_ready,
 } from './dsh_client.ts'
+import { create_job_handlers } from './job_handlers.ts'
 import {
   create_session_handlers,
   type SessionCatalog,
   type SessionHandlerSet,
   type WorkspaceIdResolver,
 } from './session_handlers.ts'
-import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types'
-import type { SessionSelectModelValue } from '@deepseek-ai/dsh-api-session-controller/types'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
-import type { PermissionCatalog } from '@deepseek-ai/dsh-permission-presets/client'
 
 export type StartupArgs =
   | { readonly ok: true; readonly endpoint: TokenEndpoint }
@@ -58,6 +61,7 @@ export type BridgeRemote = {
 export type BridgeRuntime = {
   readonly sessions: SessionCatalog
   readonly workspaces?: IWorkspaces
+  readonly jobs?: JobRemote
   readonly remote: BridgeRemote
   readonly close: () => Promise<void>
   readonly ready: () => Promise<void>
@@ -68,11 +72,17 @@ const remote_member = (owner: unknown, name: string): unknown => {
   return Reflect.get(owner, name)
 }
 
-const call_remote = async (namespace: unknown, method: string, args: readonly unknown[]): Promise<unknown> => {
+const remote_function = (namespace: unknown, method: string): ((...args: unknown[]) => unknown) => {
   const fn = typeof namespace === 'object' && namespace !== null ? Reflect.get(namespace, method) : undefined
   if (typeof fn !== 'function') throw new Error(`runtime remote is missing ${method}`)
-  return Reflect.apply(fn, namespace, args)
+  return (...args) => Reflect.apply(fn, namespace, args)
 }
+
+const call_remote = async (namespace: unknown, method: string, args: readonly unknown[]): Promise<unknown> =>
+  await remote_function(namespace, method)(...args)
+
+const open_remote_stream = (namespace: unknown, method: string, args: readonly unknown[]): unknown =>
+  remote_function(namespace, method)(...args)
 
 const unwrap_remote = <T>(value: unknown): T => {
   if (typeof value !== 'object' || value === null) throw new Error('remote call returned no result')
@@ -124,6 +134,7 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
     list: sessions.list,
     retain: (target, options) => sessions.retain(target, options),
     refresh: () => sessions.refresh(),
+    refreshProjections: (session_id) => sessions.refreshProjections(session_id),
     create: (opts) => sessions.create(opts),
     search: (query, signal) => sessions.search(query, signal),
     scopeOf: (owner) => sessions.scopeOf(owner),
@@ -142,9 +153,22 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
         await call_remote(remote_member(remote_value, 'session'), 'selectModel', [request]),
       ),
   }
+  const job_namespace = remote_member(remote_value, 'job')
+  const jobs: JobRemote | undefined =
+    typeof job_namespace === 'object' && job_namespace !== null
+      ? {
+          list: (request, signal) =>
+            open_remote_stream(job_namespace, 'list', [request, signal]) as unknown as JobStream<JobListFrame>,
+          follow: (request, signal) =>
+            open_remote_stream(job_namespace, 'follow', [request, signal]) as unknown as JobStream<JobFollowFrame>,
+          kill: async (request) =>
+            unwrap_remote<{ readonly outcome: string }>(await call_remote(job_namespace, 'kill', [request])),
+        }
+      : undefined
   return {
     sessions: catalog,
     ...(runtime.workspaces === undefined ? {} : { workspaces: runtime.workspaces }),
+    ...(jobs === undefined ? {} : { jobs }),
     remote,
     close: () => runtime.close(),
     ready: () => wait_ready(runtime),
@@ -194,8 +218,9 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
     if (torn) return
     torn = true
     attached?.detach()
-    while (stops.length > 0) stops.pop()?.()
+    // session handlers first: their dispose notifies the activity tracker before it is disposed
     session_set?.dispose()
+    while (stops.length > 0) stops.pop()?.()
     if (runtime !== undefined) {
       const closing = runtime
       void closing.close().then(undefined, (cause) => log_failure(io.write_log, 'runtime close failed', cause))
@@ -215,6 +240,11 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
       }
     }
     const resolve_workspace_id = live.workspaces === undefined ? undefined : create_workspace_resolver(live.workspaces)
+    const activity = create_activity_tracker(live.sessions, (params) => emit('activity', params), {
+      ...(live.jobs === undefined ? {} : { jobs: live.jobs }),
+      output: (params) => emit('job.output', params),
+    })
+    stops.push(activity.dispose)
     const session = create_session_handlers(
       live.sessions,
       {
@@ -223,6 +253,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         meta: (params) => emit('session.meta', params),
       },
       resolve_workspace_id,
+      { lifecycle: activity },
     )
     session_set = session
     attached = attach_interaction_broker(
@@ -239,7 +270,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
       },
     )
     const interaction = create_interaction_handlers(attached)
-    const handlers = { ...session.handlers, ...interaction }
+    const handlers = { ...session.handlers, ...interaction, ...create_job_handlers(activity) }
     start(io.stdin, io.write_stdout, io.write_log, teardown, io.versions, handlers)
     return { teardown }
   } catch (cause) {

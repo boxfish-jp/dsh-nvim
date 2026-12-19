@@ -27,6 +27,8 @@
 :DshRelease                   開いているセッションを閉じる
 :DshPrompt                    入力して送信する
 :DshChat                      チャット画面を開く・戻る（トグル）
+:DshActivity                  右の一覧を開く・閉じる・フォーカスする
+:DshParent                    親セッションに戻る
 :DshKeys [word]               コマンドとキーの一覧を表示する（wordで絞り込み）
 :DshCancel                    実行中を取り消す
 :DshOlder                     古い履歴を読み込む
@@ -93,6 +95,44 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 `:x` や `ZZ` は `modified` を見て書き込むため送信しません。
 下書きはバッファに残りますが、Neovim を終了すると消えます。
 入力欄か履歴欄を閉じると、チャットの窓をまとめて閉じます。
+
+チャット画面を見ているとき、このセッション直下の subagent か
+job が実行中なら、チャットの右にアクティビティ一覧が
+自動で出ます。フォーカスは奪いません。
+`:DshActivity` はチャットを開いてから一覧の開閉とフォーカスを切り替えます。
+チャットの窓を閉じると一覧も閉じます。
+一覧にフォーカスがあるとき、j/k/g/G で選び、Enter で開きます
+（subagent はそのセッション、job は出力）。
+実行中が無くても開けます。表示する行が無いときは
+「実行中の処理はありません」と出ます。
+q か Esc で閉じます。一度閉じると、新しい行が現れるまで
+自動では再表示しません。`:DshActivity` で開き直せます。
+
+親があるときは先頭に「← 親に戻る」行が出て、Enter で親に戻ります。
+一覧で u か Backspace でも親に戻れます。
+親が無ければ `:DshParent`・u・Backspace はエラーになります。
+
+subagent と job の行の印は次のとおりです。
+  ● 実行中
+  ✓ 正常終了
+  ✗ エラーまたは中断
+  ■ ユーザー停止（x で止めた job）
+  ○ 状態不明
+「← 親に戻る」行の印は ← で、経過時間は出ません。
+job の行は `bash: コマンド` のように種類とラベルを出します。
+実行中の job の行で x を押すと停止します。1回目は
+「もう一度 x で停止」と表示し、3秒以内にもう一度 x で確定します。
+行を移動すると1回目は無効になります。
+job の出力は履歴の下に開き、出力窓で q を押すと閉じます
+（一覧側の q では閉じません）。セッションを切り替えると閉じます。
+
+実行中の行は立ち上げ順、終了した行は新しい終了が上で、
+実行中の行の下に残ります。
+行の右端は経過時間で、実行中の行は1秒ごとに更新します
+（幅が足りないときは省きます）。
+実行中の行が無くなると、自動で出した一覧は閉じます。
+手動で開いた一覧は閉じません。
+
 履歴の winbar はセッション名（空ならセッションid）、入力の winbar は
 `<provider>/<model>[:<effort>]/<permission>` を表示します。provider/model や
 権限が無い部分は `--`、セッションを開いていないときは空です。
@@ -195,5 +235,18 @@ DiagnosticError の順に見て、インラインコード
     end,
   })
 <
+
+アクティビティ一覧の行は次のグループで描く。
+
+DshActivityRunning    実行中の行の印。既定は DiagnosticInfo。
+DshActivityCompleted  正常終了の行の印。既定は DiagnosticOk。
+DshActivityFailed     エラーまたは中断の行の印。既定は DiagnosticError。
+DshActivityStopped    ユーザー停止の行の印。既定は DiagnosticWarn。
+DshActivityUnknown    状態が分からない行の印。既定は Comment。
+DshActivityParent     親に戻る行の印。既定は Title。
+DshActivityTime       経過時間。既定は Comment。
+
+アクティビティのハイライトも ColorScheme のたびに定義し直すため、
+色を変えるときは DshNvimUser* と同じく autocmd で設定し直す。
 
  vim:tw=78:ts=8:ft=help:norl:

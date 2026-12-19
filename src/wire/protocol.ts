@@ -42,6 +42,11 @@ export const KNOWN_METHODS = [
   'session.meta',
   'session.items',
   'session.stream',
+  'activity',
+  'job.output',
+  'jobs.kill',
+  'jobs.follow',
+  'jobs.unfollow',
   'interaction',
   'interaction.closed',
   'error',
@@ -282,8 +287,77 @@ export type SessionMetaParams = {
   readonly permission?: string
 }
 
+export type ActivityRowKind = 'subagent' | 'job'
+
+export type ActivityRowState = 'running' | 'completed' | 'failed' | 'stopped' | 'unknown'
+
+export type ActivityRow = {
+  readonly id: string
+  readonly kind: ActivityRowKind
+  readonly title: string
+  readonly state: ActivityRowState
+  readonly elapsedMs: number
+}
+
+export type ActivitySnapshotParams = {
+  readonly sessionId?: string
+  readonly rows: readonly ActivityRow[]
+  readonly parent?: string
+}
+
+export type JobsKillParams = {
+  readonly jobId: string
+}
+
+export type JobsKillResult = {
+  readonly outcome: string
+}
+
+export type JobsFollowParams = {
+  readonly jobId: string
+}
+
+export type JobsFollowResult = {
+  readonly started: boolean
+}
+
+export type JobsUnfollowParams = {
+  readonly jobId: string
+}
+
+export type JobsUnfollowResult = {
+  readonly done: true
+}
+
+export type JobOutputChunk = {
+  readonly text: string
+  readonly channel?: 'stdout' | 'stderr' | 'log'
+  readonly gapBefore?: true
+}
+
+export type JobOutputEvent =
+  | { readonly type: 'opened' }
+  | {
+      readonly type: 'output'
+      readonly chunks: readonly JobOutputChunk[]
+      readonly lossy?: true
+    }
+  | { readonly type: 'status'; readonly status: string; readonly detail?: string }
+
+export type JobOutputParams = {
+  readonly jobId: string
+  readonly frame: JobOutputEvent
+}
+
 export type TranscriptUserItem = {
   readonly kind: 'user'
+  readonly id: string
+  readonly seq: number
+  readonly text: string
+}
+
+export type TranscriptAgentItem = {
+  readonly kind: 'agent'
   readonly id: string
   readonly seq: number
   readonly text: string
@@ -326,6 +400,7 @@ export type TranscriptNoticeItem = {
 
 export type TranscriptItem =
   | TranscriptUserItem
+  | TranscriptAgentItem
   | TranscriptAssistantItem
   | TranscriptThinkingItem
   | TranscriptToolItem
@@ -561,6 +636,8 @@ export const is_transcript_item = (value: unknown): value is TranscriptItem => {
   if (!is_record(value) || !is_transcript_base(value)) return false
   switch (value['kind']) {
     case 'user':
+      return true
+    case 'agent':
       return true
     case 'assistant':
       return typeof value['streaming'] === 'boolean'

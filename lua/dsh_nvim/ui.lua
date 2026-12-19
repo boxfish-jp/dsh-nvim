@@ -334,8 +334,20 @@ local function push_notice(lines, kinds, item)
   end
 end
 
+local function push_agent(lines, kinds, item)
+  local summary = summary_line(item.text)
+  if summary == '' then
+    summary = '(空のメッセージ)'
+  end
+  push_line(lines, kinds, '- agent: ' .. summary, 'fold_head')
+  for _, line in ipairs(split_text(item.text)) do
+    push_line(lines, kinds, line, 'fold_body')
+  end
+end
+
 local pushers = {
   user = push_user,
+  agent = push_agent,
   assistant = push_assistant,
   thinking = push_thinking,
   tool = push_tool,
@@ -603,6 +615,8 @@ local KEY_LINES = {
   ':DshRelease — 開いているセッションを閉じる',
   ':DshPrompt — 入力して送信する',
   ':DshChat — チャット画面を開く・戻る',
+  ':DshActivity — 右の一覧を開閉・フォーカスする',
+  ':DshParent — 親セッションに戻る',
   ':DshCancel — 生成を取り消す',
   ':DshOlder — 古い履歴を読み込む',
   ':DshRename [title] — 名前を付ける',
@@ -619,6 +633,11 @@ local KEY_LINES = {
   'パネル j/k — 選択を移動する',
   'パネル <CR> — 決定する',
   'パネル <Esc> — 後回しにする',
+  'アクティビティ j/k/g/G — 選択を移動する',
+  'アクティビティ <CR> — セッションまたは job の出力を開く',
+  'アクティビティ x — 実行中の job を停止する（2回押し）',
+  'アクティビティ u / <BS> — 親セッションに戻る',
+  'アクティビティ q / <Esc> — 一覧を閉じる',
   'neo-tree a — 選んだ作業場所で空のセッションを作って開く',
   '※ <leader>e / <leader>c 等は nix run .#full の設定です',
 }

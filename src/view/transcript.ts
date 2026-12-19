@@ -187,10 +187,13 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         if (!isAppendSurfaceEvent(event)) break
         const message = deriveEventMessage(event)
         if (message === null || message.role !== 'user') break
-        if (message.source.kind !== 'user') break
         const text = text_of_blocks(message.content)
         if (text.trim() === '') break
-        items.push({ kind: 'user', id: `e${String(event.seq)}`, seq: event.seq, text })
+        if (message.source.kind === 'user') {
+          items.push({ kind: 'user', id: `e${String(event.seq)}`, seq: event.seq, text })
+        } else {
+          items.push({ kind: 'agent', id: `e${String(event.seq)}`, seq: event.seq, text })
+        }
         break
       }
       case 'assistant/message': {

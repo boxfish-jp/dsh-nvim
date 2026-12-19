@@ -37,6 +37,14 @@ local function chat_module()
   return nil
 end
 
+local function activity_module()
+  local ok, activity = pcall(require, 'dsh_nvim.activity')
+  if ok then
+    return activity
+  end
+  return nil
+end
+
 local function neotree_module()
   local ok, neo = pcall(require, 'dsh_nvim.neotree')
   if ok and type(neo.refresh) == 'function' then
@@ -160,6 +168,16 @@ local function on_notification(method, params)
     if state.close_interaction(mirror, params.id) ~= nil then
       notify_neotree_pending()
       refresh_chat_pending()
+    end
+  elseif method == 'activity' then
+    local activity = activity_module()
+    if activity ~= nil then
+      pcall(activity.apply, params)
+    end
+  elseif method == 'job.output' then
+    local activity = activity_module()
+    if activity ~= nil then
+      pcall(activity.apply_output, params)
     end
   end
 end
@@ -448,6 +466,10 @@ function init.connect(url)
       command_cache = { sessionId = nil, commands = {} }
       pending_commands = {}
       command_list_warned = false
+      local activity = activity_module()
+      if activity ~= nil then
+        pcall(activity.clear)
+      end
       if handle ~= nil then
         handle = nil
         drop_open_session()
@@ -686,6 +708,68 @@ function init.release()
     end
     ui.show_info('閉じました')
   end)
+end
+
+function init.go_parent()
+  if mirror.open == nil then
+    ui.show_error('開いているセッションがありません')
+    return
+  end
+  local parent_id = nil
+  local activity = activity_module()
+  if activity ~= nil and type(activity.parent) == 'function' then
+    local session_id, parent = activity.parent()
+    if parent ~= nil and session_id == mirror.open.id then
+      parent_id = parent
+    end
+  end
+  if parent_id == nil then
+    local session = mirror.sessions[mirror.open.id]
+    if session ~= nil and type(session.parentId) == 'string' and session.parentId ~= '' then
+      parent_id = session.parentId
+    end
+  end
+  if parent_id == nil then
+    ui.show_error('親セッションがありません')
+    return
+  end
+  init.open(parent_id)
+end
+
+function init.kill_job(job_id)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    return
+  end
+  rpc_handle.request('jobs.kill', { jobId = job_id }, function(err)
+    if err ~= nil then
+      ui.show_error(err.message)
+    end
+  end)
+end
+
+function init.follow_job(job_id, on_result)
+  local rpc_handle = need_handle()
+  if rpc_handle == nil then
+    if on_result ~= nil then
+      on_result({ message = '未接続です' })
+    end
+    return
+  end
+  rpc_handle.request('jobs.follow', { jobId = job_id }, function(err, result)
+    if on_result ~= nil then
+      on_result(err, result)
+    elseif err ~= nil then
+      ui.show_error(err.message)
+    end
+  end)
+end
+
+function init.unfollow_job(job_id)
+  if handle == nil then
+    return
+  end
+  handle.request('jobs.unfollow', { jobId = job_id }, function() end)
 end
 
 function init.current_transcript_buffer()
@@ -1380,6 +1464,10 @@ function init.shutdown()
     command_cache = { sessionId = nil, commands = {} }
     pending_commands = {}
     command_list_warned = false
+    local activity = activity_module()
+    if activity ~= nil then
+      pcall(activity.clear)
+    end
     ui.show_info('切断しました')
   end)
 end

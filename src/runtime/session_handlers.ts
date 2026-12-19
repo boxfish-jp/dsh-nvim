@@ -63,12 +63,14 @@ export type SessionListRow = {
   readonly origin?: unknown
   readonly cwd?: unknown
   readonly parentId?: unknown
+  readonly updatedAt?: unknown
 }
 
 export type SessionListView = {
   readonly ids: readonly string[]
   readonly byId: Readonly<Record<string, SessionListRow>>
   readonly phase: SessionListPhase
+  readonly projectionsBySession?: Readonly<Record<string, unknown>>
 }
 
 export type SessionWindowView = {
@@ -110,9 +112,12 @@ export type SessionSearchItem = {
 }
 
 export type SessionCatalog = {
-  readonly list: SnapshotReader<SessionListView>
+  readonly list: SnapshotReader<SessionListView> & {
+    readonly subscribe: (listener: () => void) => () => void
+  }
   readonly retain: (target: SessionTarget, options: SessionRetainOptions) => SessionRetainer
   readonly refresh: () => Promise<void>
+  readonly refreshProjections: (sessionId: SessionId) => Promise<void>
   readonly create: (opts?: {
     readonly cwd?: string
     readonly workspaceId?: WorkspaceId
@@ -373,13 +378,30 @@ export type SessionHandlerSinks = SessionSinks & {
   readonly meta: (params: SessionMetaParams) => void
 }
 
+export type SessionLifecycleObserver = {
+  readonly opened: (open: { readonly id: string; readonly projections: ProjectionsFace }) => void
+  readonly closed: (sessionId: string) => void
+}
+
+export type SessionHandlerOptions = {
+  readonly lifecycle?: SessionLifecycleObserver
+}
+
 export const create_session_handlers = (
   sessions: SessionCatalog,
   sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {} },
   resolve_workspace_id?: WorkspaceIdResolver,
+  options: SessionHandlerOptions = {},
 ): SessionHandlerSet => {
   const retained = new Map<string, RetainedSession>()
   const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session
+  const notify_lifecycle = (run: () => void): void => {
+    try {
+      run()
+    } catch {
+      return
+    }
+  }
 
   const backfill_context_window = async (session_id: string, entry: RetainedSession): Promise<void> => {
     if (entry.backfilling) return
@@ -400,7 +422,8 @@ export const create_session_handlers = (
   }
 
   const dispose = (): void => {
-    for (const entry of retained.values()) {
+    for (const [session_id, entry] of retained) {
+      notify_lifecycle(() => options.lifecycle?.closed(session_id))
       run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()])
     }
     retained.clear()
@@ -468,6 +491,12 @@ export const create_session_handlers = (
         const read = existing.feed.read()
         const probe = context_window_probe(existing.reference.binding.eventSource.getSnapshot().entries)
         const state = with_context_window(existing.context_window, read.state, probe)
+        notify_lifecycle(() =>
+          options.lifecycle?.opened({
+            id: session_id,
+            projections: existing.reference.binding.session.projections,
+          }),
+        )
         if (probe.kind === 'absent' && existing.context_window.value === undefined && read.hasMore) {
           void backfill_context_window(session_id, existing).catch(() => {})
         }
@@ -525,6 +554,7 @@ export const create_session_handlers = (
         if (probe.kind === 'absent' && read.hasMore) {
           void backfill_context_window(session_id, entry).catch(() => {})
         }
+        notify_lifecycle(() => options.lifecycle?.opened({ id: session_id, projections }))
         return make_response(id, {
           sessionId: session_id,
           state: initial,
@@ -544,6 +574,7 @@ export const create_session_handlers = (
       const entry = retained.get(session_id)
       if (entry === undefined) return missing_session(id, session_id)
       retained.delete(session_id)
+      notify_lifecycle(() => options.lifecycle?.closed(session_id))
       run_all_settled([entry.stop_meta, () => entry.feed.dispose(), () => entry.reference.release()])
       return make_response(id, { done: true })
     },

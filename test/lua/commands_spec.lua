@@ -66,6 +66,8 @@ describe('plugin commands', function()
         'DshRelease',
         'DshPrompt',
         'DshChat',
+        'DshActivity',
+        'DshParent',
         'DshCancel',
         'DshOlder',
         'DshRename',

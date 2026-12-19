@@ -1,33 +1,34 @@
+import { Buffer } from 'node:buffer'
 import { Context } from '@deepseek-ai/cordis'
+import { apply as apply_gateway } from '@deepseek-ai/dsh-api-gateway/client'
+import job_remote from '@deepseek-ai/dsh-api-job-controller/remote'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import session_remote from '@deepseek-ai/dsh-api-session-controller/remote'
+import settings_remote from '@deepseek-ai/dsh-api-settings-controller/remote'
+import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import workspace_remote from '@deepseek-ai/dsh-api-workspace-controller/remote'
 import {
-  installConnection,
   type ClientTransportHooks,
   type ConnectionHandle,
   type ConnectionWebSocket,
   type ConnectionWebSocketFactory,
+  installConnection,
   type RpcFetch,
 } from '@deepseek-ai/dsh-client-connection/client'
-import { apply as apply_gateway } from '@deepseek-ai/dsh-api-gateway/client'
-import { apply as apply_typert } from '@deepseek-ai/dsh-typert-registry/client'
-import {
-  apply_file_upload,
-  inject_file_upload,
-  apply_session_controller,
-  inject_session_controller,
-  apply_workspace_controller,
-  inject_workspace_controller,
-} from './client_entries.ts'
-import session_remote from '@deepseek-ai/dsh-api-session-controller/remote'
-import settings_remote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import commands_remote from '@deepseek-ai/dsh-commands/remote'
 import permission_remote from '@deepseek-ai/dsh-permission-presets/remote'
 import subagents_remote from '@deepseek-ai/dsh-subagent/remote'
-import workspace_remote from '@deepseek-ai/dsh-api-workspace-controller/remote'
+import { apply as apply_typert } from '@deepseek-ai/dsh-typert-registry/client'
 import { WebSocket as WsSocket } from 'ws'
-import { Buffer } from 'node:buffer'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { parse_token_url, exchange_cookie, type CookieFetch, type TokenEndpoint } from '../transport/connect.ts'
+import { type CookieFetch, exchange_cookie, parse_token_url, type TokenEndpoint } from '../transport/connect.ts'
+import {
+  apply_file_upload,
+  apply_session_controller,
+  apply_workspace_controller,
+  inject_file_upload,
+  inject_session_controller,
+  inject_workspace_controller,
+} from './client_entries.ts'
 
 export type RuntimeFetch = typeof fetch
 
@@ -150,6 +151,7 @@ export const boot_runtime = async (options: BootOptions): Promise<DshRuntime> =>
     await remote.$mount(commands_remote)
     await remote.$mount(permission_remote)
     await remote.$mount(subagents_remote)
+    await remote.$mount(job_remote)
     await ctx.plugin({ inject: inject_file_upload, apply: apply_file_upload })
     await ctx.plugin({ inject: inject_session_controller, apply: apply_session_controller })
     const sessions = await wait_for(

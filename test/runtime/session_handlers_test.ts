@@ -170,11 +170,13 @@ const sessions_with = (overrides?: Partial<SessionCatalog>): SessionCatalog => (
       phase: 'pending',
       projectionsBySession: {},
     }),
+    subscribe: () => () => {},
   },
   retain: () => {
     throw new Error('unexpected retain')
   },
   refresh: async () => {},
+  refreshProjections: async () => {},
   create: async () => 'created-id',
   search: async () => ({ ok: true, value: { items: [], hasMore: false } }),
   scopeOf: () => undefined,
@@ -226,6 +228,7 @@ describe('sessions.list', () => {
             phase: 'ready',
             projectionsBySession: {},
           }),
+          subscribe: () => () => {},
         },
       }),
     )
@@ -244,6 +247,7 @@ describe('sessions.list', () => {
       sessions_with({
         list: {
           getSnapshot: () => ({ ids: ['s9'], byId: {}, phase: 'ready', projectionsBySession: {} }),
+          subscribe: () => () => {},
         },
       }),
     )
@@ -267,6 +271,7 @@ describe('sessions.list', () => {
             phase: 'ready',
             projectionsBySession: {},
           }),
+          subscribe: () => () => {},
         },
       }),
     )
@@ -298,6 +303,7 @@ describe('sessions.list', () => {
             phase: 'ready',
             projectionsBySession: {},
           }),
+          subscribe: () => () => {},
         },
       }),
     )
@@ -324,6 +330,7 @@ describe('sessions.refresh', () => {
         },
         list: {
           getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+          subscribe: () => () => {},
         },
       }),
     )
@@ -2064,5 +2071,96 @@ describe('窓購読の状態通知', () => {
     await handlers['session.release']!('2', { sessionId: 's1' })
     feeder.publish([...base, durable(turn_end(2, 0, { kind: 'completed' }))], 2)
     assert.deepEqual(seen.states, [])
+  })
+})
+
+describe('activity連携', () => {
+  it('session.openでセッションを渡しsession.releaseで閉じる', async () => {
+    const opened: string[] = []
+    const closed: string[] = []
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: (open) => opened.push(open.id),
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    assert.deepEqual(opened, ['s1'])
+    assert.deepEqual(closed, ['s1'])
+  })
+
+  it('別セッションをreleaseしても開いているセッションは閉じない', async () => {
+    const closed: string[] = []
+    const first = reference_with(binding_with(face_with({}))).reference
+    const second = reference_with(binding_with(face_with({}))).reference
+    const by_target = (target: unknown) => (String(target) === 's1' ? first : second)
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: by_target }),
+      { items: () => {}, state: () => {}, meta: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: () => {},
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's2' })
+    await handlers['session.release']!('3', { sessionId: 's2' })
+    assert.deepEqual(closed, ['s2'])
+    await handlers['session.release']!('4', { sessionId: 's1' })
+    assert.deepEqual(closed, ['s2', 's1'])
+  })
+
+  it('lifecycleがthrowしてもopenとreleaseは成功する', async () => {
+    const made = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => made.reference }),
+      { items: () => {}, state: () => {}, meta: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: () => {
+            throw new Error('observer failed')
+          },
+          closed: () => {
+            throw new Error('observer failed')
+          },
+        },
+      },
+    )
+    const opened = await handlers['session.open']!('1', { sessionId: 's1' })
+    assert.equal('error' in opened, false)
+    const released = await handlers['session.release']!('2', { sessionId: 's1' })
+    assert.equal('error' in released, false)
+    assert.equal(made.released(), true)
+  })
+
+  it('disposeでも保持中のセッションをclosedで知らせる', async () => {
+    const closed: string[] = []
+    const made = reference_with(binding_with(face_with({})))
+    const { handlers, dispose } = create_session_handlers(
+      sessions_with({ retain: () => made.reference }),
+      { items: () => {}, state: () => {}, meta: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: () => {},
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    dispose()
+    assert.deepEqual(closed, ['s1'])
+    assert.equal(made.released(), true)
   })
 })
