@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
-import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { MessageId, type MessageSource, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -45,9 +45,54 @@ describe('project_entriesのuser行', () => {
     assert.deepEqual(items, [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }])
   })
 
-  it('人間以外のuserメッセージを落とす', () => {
+  it('人間以外のuserメッセージはagent行にする', () => {
     const items = project_entries([durable(user_event(2, 'ctx', false))])
-    assert.deepEqual(items, [])
+    assert.deepEqual(items, [{ kind: 'agent', id: 'e2', seq: 2, text: 'ctx' }])
+  })
+
+  it('agent-message由来のuserメッセージをagent行にする', () => {
+    const event: SessionEvent = {
+      type: 'user/message',
+      seq: seq_of(2),
+      time: 2,
+      data: {
+        role: 'user',
+        id: MessageId('m2'),
+        content: [text_block('Agent lead sent a message: task')],
+        source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent' } as unknown as MessageSource,
+      },
+      surfaceOp: 'append',
+    }
+    const items = project_entries([durable(event)])
+    assert.deepEqual(items, [{ kind: 'agent', id: 'e2', seq: 2, text: 'Agent lead sent a message: task' }])
+  })
+
+  it('assistant・tool・systemのメッセージはuser行にしない', () => {
+    const system: SessionEvent = {
+      type: 'system/message',
+      seq: seq_of(5),
+      time: 5,
+      data: {
+        turn: 0,
+        step: 0,
+        message: {
+          role: 'system',
+          id: MessageId('s5'),
+          content: [text_block('system')],
+          source: { kind: 'system-prompt' },
+        },
+      },
+      surfaceOp: 'append',
+    }
+    const items = project_entries([
+      durable(assistant_event(3, [text_block('hello')])),
+      durable(tool_result_event(4, 'c1', 'result')),
+      durable(system),
+    ])
+    assert.deepEqual(
+      items.filter((item) => item.kind === 'user' || item.kind === 'agent'),
+      [],
+    )
   })
 
   it('空の発話を落とす', () => {

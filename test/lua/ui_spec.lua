@@ -118,6 +118,23 @@ describe('ui.render', function()
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { ' thinking', ' why', ' because' })
   end)
 
+  it('agentメッセージを見出しと本文の折り畳みで描く', function()
+    local bufnr = rendered({
+      { kind = 'agent', id = 'e2', seq = 2, text = 'Agent lead sent a message: task\nsecond line' },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
+      ' - agent: Agent lead sent a message: task',
+      ' Agent lead sent a message: task',
+      ' second line',
+    })
+    check_eq(vim.b[bufnr].dsh_line_kinds, { 'fold_head', 'fold_body', 'fold_body' })
+    check_eq(user_sign_lines(bufnr), {})
+    check_eq(user_marks(bufnr), {})
+    vim.api.nvim_set_current_buf(bufnr)
+    check_eq(ui.fold_expr(1), '>1')
+    check_eq(ui.fold_expr(2), '1')
+  end)
+
   it('行種別をbuffer変数に記録する', function()
     local bufnr = rendered({
       { kind = 'user', id = 'e2', seq = 2, text = 'hello\nworld' },
@@ -1237,7 +1254,7 @@ describe('ui.key_lines', function()
       check_true(line:find('パネル', 1, true) ~= nil)
     end
     local commands = ui.key_lines(':Dsh')
-    check_eq(#commands, 17)
+    check_eq(#commands, 19)
     for _, line in ipairs(commands) do
       check_true(line:find(':Dsh', 1, true) ~= nil)
     end
