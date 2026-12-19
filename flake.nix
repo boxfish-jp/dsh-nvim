@@ -14,11 +14,6 @@
           pkgs = import nixpkgs { inherit system; };
           pkgsUnstable = import nixpkgs-unstable { inherit system; };
           bridge = pkgs.callPackage ./nix/bridge.nix { };
-          dsh = pkgsUnstable.callPackage ./nix/dsh.nix { };
-          dshTuiProfile = pkgsUnstable.callPackage ./nix/dsh_tui_profile.nix { };
-          dshTui = pkgsUnstable.callPackage ./nix/dsh_tui.nix {
-            inherit dsh dshTuiProfile;
-          };
           vimPlugin = pkgs.vimUtils.buildVimPlugin {
             pname = "dsh-nvim";
             version = "0.1.0";
@@ -65,18 +60,12 @@
         in
         {
           packages.bridge = bridge;
-          packages.dsh = dsh;
-          packages.dshTui = dshTui;
           packages.vimPlugin = vimPlugin;
           packages.default = pkgs.callPackage ./nix/nvim.nix {
             inherit vimPlugin bridge;
           };
           packages.full = pkgs.callPackage ./nix/nvim-full.nix {
             inherit vimPlugin bridge;
-          };
-          apps.dsh-tui = {
-            type = "app";
-            program = pkgsUnstable.lib.getExe dshTui;
           };
           apps.test = {
             type = "app";
@@ -91,7 +80,7 @@
             program = "${formatApp}/bin/format";
           };
           devShells.default = pkgsUnstable.mkShell {
-            packages = [ pkgsUnstable.nodejs_24 pkgsUnstable.neovim pkgsUnstable.stylua pkgsUnstable.lua5_1.pkgs.luacheck pkgsUnstable.biome dsh ];
+            packages = [ pkgsUnstable.nodejs_24 pkgsUnstable.neovim pkgsUnstable.stylua pkgsUnstable.lua5_1.pkgs.luacheck pkgsUnstable.biome ];
           };
         };
       column = attr: builtins.listToAttrs (map
