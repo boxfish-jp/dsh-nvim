@@ -12,13 +12,21 @@ import {
   type ModelView,
   type ModelsListResult,
   type PermissionOptionView,
+  type SessionStateView,
   type SessionSummaryView,
   type SessionUpdateQueueAction,
   type WireId,
   type WireResponse,
 } from '../wire/protocol.ts'
 import type { SessionHandlers } from '../wire/server.ts'
-import { create_session_feed, type SessionEventFeed, type SessionFeed, type SessionSinks } from './session_feed.ts'
+import {
+  context_window_probe,
+  create_session_feed,
+  type ContextWindowProbe,
+  type SessionEventFeed,
+  type SessionFeed,
+  type SessionSinks,
+} from './session_feed.ts'
 import type {
   ProjectionsFace,
   SessionEventLikeEntry,
@@ -184,6 +192,35 @@ const run_all_settled = (steps: readonly (() => void)[]): void => {
   }
 }
 
+const CONTEXT_BACKFILL_PAGE_LIMIT = 8
+
+type ContextWindowCell = { value: number | undefined }
+
+type RetainedSession = {
+  readonly reference: SessionRetainer
+  readonly feed: SessionFeed
+  readonly stop_meta: () => void
+  readonly context_window: ContextWindowCell
+  backfilling: boolean
+}
+
+const with_context_window = (
+  cell: ContextWindowCell,
+  state: SessionStateView,
+  probe: ContextWindowProbe,
+): SessionStateView => {
+  if (probe.kind === 'known') {
+    cell.value = probe.value
+    return state
+  }
+  if (probe.kind === 'unknown') {
+    cell.value = undefined
+    return state
+  }
+  if (cell.value === undefined) return state
+  return { ...state, metrics: { ...(state.metrics ?? {}), contextWindow: cell.value } }
+}
+
 const selection_view = (value: unknown): ModelSelectionView | undefined => {
   const provider = string_field(value, 'provider')
   const model = string_field(value, 'model')
@@ -341,15 +378,26 @@ export const create_session_handlers = (
   sinks: SessionHandlerSinks = { items: () => {}, state: () => {}, meta: () => {} },
   resolve_workspace_id?: WorkspaceIdResolver,
 ): SessionHandlerSet => {
-  const retained = new Map<
-    string,
-    {
-      readonly reference: SessionRetainer
-      readonly feed: SessionFeed
-      readonly stop_meta: () => void
-    }
-  >()
+  const retained = new Map<string, RetainedSession>()
   const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session
+
+  const backfill_context_window = async (session_id: string, entry: RetainedSession): Promise<void> => {
+    if (entry.backfilling) return
+    entry.backfilling = true
+    try {
+      for (let page = 0; page < CONTEXT_BACKFILL_PAGE_LIMIT; page += 1) {
+        if (retained.get(session_id) !== entry || entry.context_window.value !== undefined) return
+        if (!entry.reference.binding.eventSource.getSnapshot().hasMore) return
+        try {
+          await entry.reference.binding.session.loadOlder()
+        } catch {
+          return
+        }
+      }
+    } finally {
+      entry.backfilling = false
+    }
+  }
 
   const dispose = (): void => {
     for (const entry of retained.values()) {
@@ -418,9 +466,14 @@ export const create_session_handlers = (
       const existing = retained.get(session_id)
       if (existing !== undefined) {
         const read = existing.feed.read()
+        const probe = context_window_probe(existing.reference.binding.eventSource.getSnapshot().entries)
+        const state = with_context_window(existing.context_window, read.state, probe)
+        if (probe.kind === 'absent' && existing.context_window.value === undefined && read.hasMore) {
+          void backfill_context_window(session_id, existing).catch(() => {})
+        }
         return make_response(id, {
           sessionId: session_id,
-          state: read.state,
+          state,
           items: read.items,
           revision: read.revision,
           meta: session_meta(session_id, existing.reference.binding.session.projections),
@@ -445,7 +498,14 @@ export const create_session_handlers = (
       }
       let feed: SessionFeed | undefined
       try {
-        feed = create_session_feed(session_id, opened.binding.eventSource, sinks)
+        const context_window: ContextWindowCell = { value: undefined }
+        const probe_window = (): ContextWindowProbe =>
+          context_window_probe(opened.binding.eventSource.getSnapshot().entries)
+        const session_sinks: SessionSinks = {
+          items: sinks.items,
+          state: (state) => sinks.state(with_context_window(context_window, state, probe_window())),
+        }
+        feed = create_session_feed(session_id, opened.binding.eventSource, session_sinks)
         const projections = opened.binding.session.projections
         const meta = session_meta(session_id, projections)
         let previous = meta
@@ -457,11 +517,17 @@ export const create_session_handlers = (
         }
         stops.push(projections.faceOf('modelSelection').subscribe(notify))
         stops.push(projections.faceOf('permissions').subscribe(notify))
-        retained.set(session_id, { reference: opened, feed, stop_meta })
+        const entry: RetainedSession = { reference: opened, feed, stop_meta, context_window, backfilling: false }
+        retained.set(session_id, entry)
         const read = feed.read()
+        const probe = probe_window()
+        const initial = with_context_window(context_window, read.state, probe)
+        if (probe.kind === 'absent' && read.hasMore) {
+          void backfill_context_window(session_id, entry).catch(() => {})
+        }
         return make_response(id, {
           sessionId: session_id,
-          state: read.state,
+          state: initial,
           items: read.items,
           revision: read.revision,
           meta,

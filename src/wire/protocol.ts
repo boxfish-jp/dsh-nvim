@@ -259,12 +259,19 @@ export type SessionSelectModelResult = {
   readonly selected: ModelSelectionView
 }
 
+export type SessionMetricsView = {
+  readonly promptTokens?: number
+  readonly contextWindow?: number
+  readonly tokensPerSecond?: number
+}
+
 export type SessionStateView = {
   readonly sessionId: string
   readonly status: SessionStatus
   readonly hasMore: boolean
   readonly revision: number
   readonly turnStartedAt?: number
+  readonly metrics?: SessionMetricsView
 }
 
 export type SessionMetaParams = {

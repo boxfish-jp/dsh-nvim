@@ -2471,6 +2471,48 @@ describe('init open_session_state', function()
     end)
   end)
 
+  it('open時のmetricsを返す', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({
+        status = 'idle',
+        hasMore = false,
+        metrics = { promptTokens = 12345, contextWindow = 128000, tokensPerSecond = 12.5 },
+      })
+      check_eq(fresh.open_session_state(), {
+        status = 'idle',
+        metrics = { prompt_tokens = 12345, context_window = 128000, tokens_per_second = 12.5 },
+      })
+    end)
+  end)
+
+  it('通知でmetricsを更新する', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({ status = 'idle', hasMore = false })
+      bridge_options.on_notification('session.state', {
+        sessionId = 's1',
+        status = 'busy',
+        hasMore = false,
+        revision = 2,
+        metrics = { promptTokens = 100, contextWindow = 1000, tokensPerSecond = 5 },
+      })
+      check_eq(fresh.open_session_state(), {
+        status = 'busy',
+        metrics = { prompt_tokens = 100, context_window = 1000, tokens_per_second = 5 },
+      })
+    end)
+  end)
+
+  it('不正なmetrics値は捨てる', function()
+    with_stubs({}, nil, function()
+      local fresh = connect_open({
+        status = 'idle',
+        hasMore = false,
+        metrics = { promptTokens = math.huge, contextWindow = 'many', tokensPerSecond = 0 / 0 },
+      })
+      check_eq(fresh.open_session_state(), { status = 'idle' })
+    end)
+  end)
+
   it('通知で状態を更新する', function()
     with_stubs({}, nil, function()
       local updates = 0
@@ -2594,7 +2636,7 @@ describe('init open_session_state', function()
       end
       check_true(input ~= nil)
       check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分')
+      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分  ctx --  -- tok/s')
       bridge_options.on_exit()
       check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
       check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')

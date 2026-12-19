@@ -1,5 +1,6 @@
 local bridge = require('dsh_nvim.bridge')
 local interaction = require('dsh_nvim.interaction')
+local metrics = require('dsh_nvim.metrics')
 local state = require('dsh_nvim.state')
 local ui = require('dsh_nvim.ui')
 
@@ -132,6 +133,7 @@ local function on_notification(method, params)
       has_more = params.hasMore,
       revision = params.revision,
       turn_started_at = params.turnStartedAt,
+      metrics = metrics.from_wire(params.metrics),
     })
     if applied then
       refresh_chat_statusline()
@@ -635,6 +637,7 @@ function init.open(session_id)
       has_more = result.state.hasMore,
       revision = result.revision or 0,
       turn_started_at = result.state.turnStartedAt,
+      metrics = metrics.from_wire(result.state.metrics),
     })
     state.apply_meta(mirror, result.meta)
     command_cache = { sessionId = result.sessionId, commands = {} }
@@ -729,6 +732,7 @@ function init.open_session_state()
   return {
     status = mirror.open.status,
     turn_started_at = mirror.open.turn_started_at,
+    metrics = mirror.open.metrics,
   }
 end
 

@@ -1,12 +1,14 @@
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { diff_items, project_entries } from '../view/transcript.ts'
 import type {
   ItemsChange,
   SessionItemsParams,
+  SessionMetricsView,
   SessionStateView,
   SessionStatus,
   TranscriptItem,
 } from '../wire/protocol.ts'
-import { diff_items, project_entries } from '../view/transcript.ts'
 
 export type SessionFeedSnapshot = {
   readonly entries: readonly SessionEventLikeEntry[]
@@ -70,8 +72,66 @@ export const window_turn_state = (entries: readonly SessionEventLikeEntry[]): Wi
 export const window_status = (entries: readonly SessionEventLikeEntry[]): SessionStatus =>
   window_turn_state(entries).status
 
+const prompt_tokens_of = (usage: TokenUsage): number =>
+  usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+
+export type ContextWindowProbe =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'known'; readonly value: number }
+
+export const context_window_probe = (entries: readonly SessionEventLikeEntry[]): ContextWindowProbe => {
+  let probe: ContextWindowProbe = { kind: 'absent' }
+  for (const entry of entries) {
+    if (entry.type === 'transient') continue
+    const event = entry.event
+    if (event.type !== 'request/context') continue
+    probe =
+      event.data.contextWindow === undefined ? { kind: 'unknown' } : { kind: 'known', value: event.data.contextWindow }
+  }
+  return probe
+}
+
+export const window_metrics = (entries: readonly SessionEventLikeEntry[]): SessionMetricsView | undefined => {
+  let step_started_at: number | undefined
+  let promptTokens: number | undefined
+  let tokensPerSecond: number | undefined
+  for (const entry of entries) {
+    if (entry.type === 'transient') continue
+    const event = entry.event
+    if (event.type === 'step/start') {
+      step_started_at = event.time
+    } else if (event.type === 'assistant/message') {
+      const usage = event.data.usage
+      if (usage === undefined) continue
+      promptTokens = prompt_tokens_of(usage)
+      const elapsed = step_started_at === undefined ? undefined : event.time - step_started_at
+      tokensPerSecond = elapsed === undefined || elapsed <= 0 ? undefined : usage.outputTokens / (elapsed / 1000)
+    }
+  }
+  const probe = context_window_probe(entries)
+  const contextWindow = probe.kind === 'known' ? probe.value : undefined
+  if (promptTokens === undefined && contextWindow === undefined && tokensPerSecond === undefined) return undefined
+  return {
+    ...(promptTokens === undefined ? {} : { promptTokens }),
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+  }
+}
+
+const same_metrics = (left: SessionMetricsView | undefined, right: SessionMetricsView | undefined): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.promptTokens === right.promptTokens &&
+    left.contextWindow === right.contextWindow &&
+    left.tokensPerSecond === right.tokensPerSecond)
+
 const same_state = (left: SessionStateView, right: SessionStateView): boolean =>
-  left.status === right.status && left.hasMore === right.hasMore && left.turnStartedAt === right.turnStartedAt
+  left.status === right.status &&
+  left.hasMore === right.hasMore &&
+  left.turnStartedAt === right.turnStartedAt &&
+  same_metrics(left.metrics, right.metrics)
 
 export type TurnClock = () => number
 
@@ -97,12 +157,14 @@ export const create_session_feed = (
   const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {
     const turn = window_turn_state(snapshot.entries)
     const started_at = turn_started_at(turn, previous_state, now)
+    const metrics = window_metrics(snapshot.entries)
     return {
       sessionId: session_id,
       status: turn.status,
       hasMore: snapshot.hasMore,
       revision: snapshot.revision,
       ...(started_at === undefined ? {} : { turnStartedAt: started_at }),
+      ...(metrics === undefined ? {} : { metrics }),
     }
   }
   const read = (): SessionFeedRead => {

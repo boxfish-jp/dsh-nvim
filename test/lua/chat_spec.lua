@@ -2093,28 +2093,113 @@ describe('chat statusline', function()
   it('状態と経過時間を組み立てる', function()
     local chat = fresh_chat()
     check_eq(chat._statusline_text(nil, 0), '--')
-    check_eq(chat._statusline_text({ status = 'idle' }, 0), '待機中')
-    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 42000), '実行中 41秒')
-    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 181000), '実行中 3分')
-    check_eq(chat._statusline_text({ status = 'busy' }, 0), '実行中')
-    check_eq(chat._statusline_text({ status = 'error' }, 0), 'エラー')
+    check_eq(chat._statusline_text({ status = 'idle' }, 0), '待機中  ctx --  -- tok/s')
+    check_eq(
+      chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 42000),
+      '実行中 41秒  ctx --  -- tok/s'
+    )
+    check_eq(
+      chat._statusline_text({ status = 'busy', turn_started_at = 1000 }, 181000),
+      '実行中 3分  ctx --  -- tok/s'
+    )
+    check_eq(chat._statusline_text({ status = 'busy' }, 0), '実行中  ctx --  -- tok/s')
+    check_eq(chat._statusline_text({ status = 'error' }, 0), 'エラー  ctx --  -- tok/s')
   end)
 
   it('負の経過時間は0秒に丸める', function()
     local chat = fresh_chat()
-    check_eq(chat._statusline_text({ status = 'busy', turn_started_at = 5000 }, 1000), '実行中 0秒')
+    check_eq(
+      chat._statusline_text({ status = 'busy', turn_started_at = 5000 }, 1000),
+      '実行中 0秒  ctx --  -- tok/s'
+    )
   end)
 
   it('セグメントを分けて返す', function()
     local chat = fresh_chat()
-    check_eq(chat._statusline_segments({ status = 'idle' }, 0), { '待機中' })
+    check_eq(chat._statusline_segments({ status = 'idle' }, 0), { '待機中', 'ctx --', '-- tok/s' })
+  end)
+
+  it('コンテキストの割合とトークン数を組み立てる', function()
+    local chat = fresh_chat()
+    local state = {
+      status = 'idle',
+      metrics = { prompt_tokens = 12345, context_window = 128000, tokens_per_second = 12.34 },
+    }
+    check_eq(chat._statusline_text(state, 0), '待機中  ctx 10% 12.3k/128k  12.3 tok/s')
+  end)
+
+  it('100万以上のトークンはMで表す', function()
+    local chat = fresh_chat()
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 1500000, context_window = 2000000 } }, 0),
+      '待機中  ctx 75% 1.5M/2M  -- tok/s'
+    )
+  end)
+
+  it('片方だけの数値は残して表示する', function()
+    local chat = fresh_chat()
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 999 } }, 0),
+      '待機中  ctx 999  -- tok/s'
+    )
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { context_window = 64000 } }, 0),
+      '待機中  ctx --/64k  -- tok/s'
+    )
+  end)
+
+  it('速度0は0として表示する', function()
+    local chat = fresh_chat()
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { tokens_per_second = 0 } }, 0),
+      '待機中  ctx --  0 tok/s'
+    )
+  end)
+
+  it('不正なmetrics値は無視する', function()
+    local chat = fresh_chat()
+    local nan = 0 / 0
+    check_eq(
+      chat._statusline_text(
+        { status = 'idle', metrics = { prompt_tokens = -1, context_window = 0, tokens_per_second = nan } },
+        0
+      ),
+      '待機中  ctx --  -- tok/s'
+    )
+  end)
+
+  it('丸めで1000になる数は上の単位に上げる', function()
+    local chat = fresh_chat()
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 999949, context_window = 1000000 } }, 0),
+      '待機中  ctx 100% 999.9k/1M  -- tok/s'
+    )
+    check_eq(
+      chat._statusline_text({ status = 'idle', metrics = { prompt_tokens = 999950, context_window = 1000000 } }, 0),
+      '待機中  ctx 100% 1M/1M  -- tok/s'
+    )
+  end)
+
+  it('metrics入りのstatuslineを%をエスケープして設定する', function()
+    local chat, input = open_with_state(function()
+      return {
+        status = 'busy',
+        turn_started_at = os.time() * 1000 - 125000,
+        metrics = { prompt_tokens = 12345, context_window = 128000, tokens_per_second = 12.5 },
+      }
+    end)
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      '実行中 2分  ctx 10%% 12.3k/128k  12.5 tok/s'
+    )
+    chat._stop_status_timer()
   end)
 
   it('入力欄のstatuslineに表示する', function()
     local chat, input = open_with_state(function()
       return { status = 'busy', turn_started_at = os.time() * 1000 - 125000 }
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分')
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分  ctx --  -- tok/s')
     chat._stop_status_timer()
   end)
 
@@ -2130,10 +2215,10 @@ describe('chat statusline', function()
     local chat, input = open_with_state(function()
       return session_state
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中')
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中  ctx --  -- tok/s')
     session_state = { status = 'busy', turn_started_at = os.time() * 1000 - 61000 }
     chat.update_statusline()
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 1分')
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 1分  ctx --  -- tok/s')
     chat._stop_status_timer()
   end)
 
@@ -2153,7 +2238,7 @@ describe('chat statusline', function()
     local _, input, hist = open_with_state(function()
       return { status = 'idle' }
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中')
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中  ctx --  -- tok/s')
     check_true(vim.api.nvim_get_option_value('statusline', { win = hist }):find('待機中', 1, true) == nil)
   end)
 
