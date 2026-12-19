@@ -1,3 +1,5 @@
+local codec = require('dsh_nvim.codec')
+
 local ui = {}
 
 local kinds_cache = {}
@@ -123,12 +125,195 @@ local function push_thinking(lines, kinds, item)
   end
 end
 
-local function push_tool(lines, kinds, item)
-  local name = item.name
-  if type(item.title) == 'string' and item.title:find('%S') ~= nil then
-    name = item.title
+local TOOL_VARIANTS = {
+  bash = 'bash',
+  pwsh = 'bash',
+  read = 'read',
+  read_image = 'read',
+  web_fetch = 'read',
+  cordis_package_inspect = 'read',
+  cordis_runtime_inspect = 'read',
+  web_search = 'search',
+  grep = 'search',
+  glob = 'search',
+  write = 'write',
+  edit = 'edit',
+  apply_patch = 'edit',
+  run_code = 'code',
+  cua_run_code = 'code',
+}
+
+local TOOL_SUMMARY_KEYS = {
+  bash = { 'description', 'command' },
+  read = { 'path', 'file_path', 'url' },
+  search = { 'query', 'pattern', 'url' },
+  write = { 'path', 'file_path' },
+  edit = { 'path', 'file_path' },
+  code = { 'description' },
+}
+
+local function tool_variant(name)
+  return TOOL_VARIANTS[name] or 'others'
+end
+
+local SUMMARY_MAX_WIDTH = 200
+
+local function truncate_summary(text)
+  if vim.fn.strdisplaywidth(text) <= SUMMARY_MAX_WIDTH then
+    return text
   end
-  push_line(lines, kinds, '- tool ' .. name .. ' (' .. item.status .. ')', 'fold_head')
+  local ellipsis = '…'
+  local budget = SUMMARY_MAX_WIDTH - vim.fn.strdisplaywidth(ellipsis)
+  local kept = math.min(vim.fn.strchars(text), budget + 1)
+  while kept > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, kept)) > budget do
+    kept = kept - 1
+  end
+  return vim.fn.strcharpart(text, 0, kept) .. ellipsis
+end
+
+local function summary_line(text)
+  return truncate_summary((text:match('^[^\n]*'):gsub('%c', ' ')))
+end
+
+local function decoded_object(text)
+  if type(text) ~= 'string' then
+    return nil
+  end
+  local decoded = codec.decode_line(text)
+  if decoded.kind ~= 'value' or type(decoded.value) ~= 'table' then
+    return nil
+  end
+  return decoded.value
+end
+
+local function tool_args(item)
+  if type(item.args) == 'string' then
+    return decoded_object(item.args)
+  end
+  if item.status ~= 'running' then
+    return nil
+  end
+  return decoded_object(item.text)
+end
+
+local function pick_string(args, keys)
+  for _, key in ipairs(keys) do
+    local value = args[key]
+    if type(value) == 'string' and value ~= '' then
+      return value
+    end
+  end
+  return nil
+end
+
+local function first_string_argument(args)
+  for _, value in ipairs(args) do
+    if type(value) == 'string' and value ~= '' then
+      return value
+    end
+  end
+  local keys = {}
+  for key, value in pairs(args) do
+    if type(key) == 'string' and type(value) == 'string' and value ~= '' then
+      keys[#keys + 1] = key
+    end
+  end
+  table.sort(keys)
+  if #keys == 0 then
+    return nil
+  end
+  return args[keys[1]]
+end
+
+local function queries_summary(args)
+  if type(args.queries) ~= 'table' then
+    return nil
+  end
+  local queries = {}
+  for _, query in ipairs(args.queries) do
+    if type(query) == 'string' and query ~= '' then
+      queries[#queries + 1] = summary_line(query)
+    end
+  end
+  if #queries == 0 then
+    return nil
+  end
+  return table.concat(queries, ', ')
+end
+
+local function patch_summary(args)
+  if type(args.input) ~= 'string' then
+    return nil
+  end
+  local paths = {}
+  for line in args.input:gmatch('[^\n]+') do
+    local path = line:match('^%*%*%* .-File: (.+)$') or line:match('^%*%*%* Move to: (.+)$')
+    if path ~= nil then
+      paths[#paths + 1] = path
+    end
+  end
+  if #paths == 0 then
+    return nil
+  end
+  return summary_line(table.concat(paths, ', '))
+end
+
+local function argument_summary(name, variant, args)
+  if name == 'apply_patch' then
+    local patch = patch_summary(args)
+    if patch ~= nil then
+      return patch
+    end
+  end
+  if variant == 'search' then
+    local queries = queries_summary(args)
+    if queries ~= nil then
+      return queries
+    end
+  end
+  local picked = pick_string(args, TOOL_SUMMARY_KEYS[variant] or {})
+  if picked ~= nil then
+    return summary_line(picked)
+  end
+  local fallback = first_string_argument(args)
+  if fallback ~= nil then
+    return summary_line(fallback)
+  end
+  return nil
+end
+
+local function tool_label(name, variant)
+  if variant ~= 'others' then
+    return variant
+  end
+  if type(name) == 'string' and name ~= '' then
+    return name
+  end
+  return 'tool'
+end
+
+local function tool_summary(item, variant)
+  local args = tool_args(item)
+  if args ~= nil then
+    local summary = argument_summary(item.name, variant, args)
+    if summary ~= nil and summary ~= '' then
+      return summary
+    end
+  end
+  if type(item.title) == 'string' and item.title:find('%S') ~= nil then
+    return summary_line(item.title)
+  end
+  return nil
+end
+
+local function push_tool(lines, kinds, item)
+  local variant = tool_variant(item.name)
+  local header = '- ' .. tool_label(item.name, variant)
+  local summary = tool_summary(item, variant)
+  if summary ~= nil and summary ~= '' then
+    header = header .. ': ' .. summary
+  end
+  push_line(lines, kinds, header .. ' (' .. item.status .. ')', 'fold_head')
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then

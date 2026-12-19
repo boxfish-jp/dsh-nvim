@@ -245,6 +245,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
             seq: event.seq,
             name: event.data.name,
             status: 'running',
+            args: event.data.arguments,
             text: event.data.arguments,
             ...(title === undefined ? {} : { title }),
           })
@@ -258,6 +259,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
               seq: row.seq,
               name: event.data.name,
               status: row.status,
+              args: event.data.arguments,
               text: event.data.arguments,
               ...(title === undefined ? {} : { title }),
             }
@@ -288,6 +290,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
             seq: event.seq,
             name: 'unknown',
             status,
+            args: '',
             text: body,
           })
         } else {
@@ -371,6 +374,7 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
         seq: tool.seq,
         name: tool.name,
         status: 'running',
+        args: tool.args,
         text: tool.args,
         ...(title === undefined ? {} : { title }),
       })
