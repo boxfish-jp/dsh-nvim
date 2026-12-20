@@ -1,6 +1,7 @@
 local support = require('support')
 local close_extra_tabs = support.close_extra_tabs
 local status_line = support.status_line
+local ui = require('dsh_nvim.ui')
 
 local submitted
 local submit_result
@@ -615,6 +616,50 @@ describe('chat window', function()
       '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#100%%%*'
     )
     check_eq(input_title(input), ' p%/m:h% · 100% ')
+  end)
+
+  it('winbarフックで履歴と入力の見出しを差し替える', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local seen = {}
+    ui.configure({
+      winbar = function(kind, context)
+        seen[#seen + 1] = { kind = kind, session_id = context.session_id }
+        return 'custom-' .. kind
+      end,
+    })
+    local ok, err = pcall(chat.open)
+    ui.reset()
+    if not ok then
+      error(err, 2)
+    end
+    local hist, input = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 'custom-history')
+    check_eq(input_title(input), 'custom-input')
+    check_eq(seen[1].kind, 'history')
+    check_eq(seen[2].kind, 'input')
+  end)
+
+  it('statuslineフックで入力ゾーンの表示を差し替える', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    local context = nil
+    ui.configure({
+      statusline = function(given)
+        context = given
+        return 'custom-status'
+      end,
+    })
+    local ok, err = pcall(chat.open)
+    ui.reset()
+    if not ok then
+      error(err, 2)
+    end
+    local _, _, zone = chat_wins()
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = zone }), 'custom-status')
+    check_true(context ~= nil)
+    check_true(type(context.now_ms) == 'number')
+    check_true(context.session_state == nil or type(context.session_state) == 'table')
   end)
 
   it('開くたびに空の無名バッファを増やさない', function()

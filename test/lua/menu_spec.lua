@@ -88,8 +88,7 @@ describe('menu.open', function()
       menu.open()
       check_eq(#picked.items, 1)
       check_eq(picked.opts.prompt, 'dsh command:')
-      check_eq(picked.opts.format_item(picked.items[1]), ':DshList')
-      check_eq(picked.opts.render_item(picked.items[1]), { text = 'DshList', detail = '一覧を出す' })
+      check_eq(picked.opts.format_item(picked.items[1]), ':DshList  一覧を出す')
       check_eq(executed, { { name = 'DshList', args = nil } })
     end)
   end)
@@ -183,6 +182,23 @@ describe('menu.open', function()
       check_eq(selected, false)
       check_eq(warned, { 'DSH コマンドがありません' })
     end)
+  end)
+
+  it('menuフックがあればそれを使う', function()
+    local called = 0
+    ui.configure({
+      menu = function()
+        called = called + 1
+        return 'custom'
+      end,
+    })
+    local ok, result = pcall(menu.open)
+    ui.reset()
+    if not ok then
+      error(result, 2)
+    end
+    check_eq(result, 'custom')
+    check_eq(called, 1)
   end)
 end)
 

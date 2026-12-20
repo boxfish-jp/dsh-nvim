@@ -2,10 +2,12 @@ local codec = require('dsh_nvim.codec')
 local float = require('dsh_nvim.float')
 local highlights = require('dsh_nvim.highlights')
 local icons = require('dsh_nvim.icons')
-local input_ui = require('dsh_nvim.input')
-local picker = require('dsh_nvim.picker')
 
 local ui = {}
+
+local HOOK_NAMES = { 'select', 'input', 'notify', 'winbar', 'statusline', 'renderers', 'show_keys', 'menu' }
+
+local hooks = {}
 
 local kinds_cache = {}
 local items_cache = {}
@@ -20,6 +22,53 @@ local transcript_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_transcript_m
 local USER_TEXT_PRIORITY = (vim.highlight and vim.highlight.priorities and vim.highlight.priorities.user) or 200
 
 vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = highlights.user_sign_group })
+
+local function validate_hook(name, value)
+  if name == 'renderers' then
+    if type(value) ~= 'table' then
+      error('dsh_nvim: ui.renderers はテーブルで指定してください', 3)
+    end
+    for kind, renderer in pairs(value) do
+      if type(renderer) ~= 'function' then
+        error('dsh_nvim: ui.renderers.' .. tostring(kind) .. ' は関数で指定してください', 3)
+      end
+    end
+    return
+  end
+  if type(value) ~= 'function' then
+    error('dsh_nvim: ui.' .. name .. ' は関数で指定してください', 3)
+  end
+end
+
+function ui.configure(options)
+  if options == nil then
+    return
+  end
+  if type(options) ~= 'table' then
+    error('dsh_nvim: ui 設定はテーブルで指定してください', 2)
+  end
+  for name, value in pairs(options) do
+    if not vim.tbl_contains(HOOK_NAMES, name) then
+      error('dsh_nvim: 不明な ui 設定です: ' .. tostring(name), 2)
+    end
+    validate_hook(name, value)
+  end
+  for name, value in pairs(options) do
+    if name == 'renderers' then
+      hooks.renderers = vim.tbl_extend('force', hooks.renderers or {}, value)
+    else
+      hooks[name] = value
+    end
+  end
+end
+
+function ui.reset()
+  hooks = {}
+end
+
+function ui.hook(name)
+  return hooks[name]
+end
 
 local function split_text(text)
   local lines = {}
@@ -349,6 +398,14 @@ local pushers = {
   notice = push_notice,
 }
 
+local function renderer_for(kind)
+  local custom = hooks.renderers
+  if custom ~= nil and custom[kind] ~= nil then
+    return custom[kind]
+  end
+  return pushers[kind]
+end
+
 local function place_user_signs(bufnr, lnums)
   vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
   local signs = {}
@@ -474,7 +531,7 @@ function ui.render(bufnr, items)
   local idmap = {}
   local user_lines = {}
   for _, item in ipairs(items) do
-    local push = pushers[item.kind]
+    local push = renderer_for(item.kind)
     if push ~= nil then
       local first = #lines + 1
       idmap[item.id] = first
@@ -694,6 +751,9 @@ function ui.key_lines(filter)
 end
 
 function ui.show_keys(filter)
+  if hooks.show_keys ~= nil then
+    return hooks.show_keys(filter)
+  end
   local lines = ui.key_lines(filter)
   local handle = float.open({
     lines = lines,
@@ -740,16 +800,9 @@ function ui.show_sessions(sessions, callback)
   end
   ui.select(sessions, {
     prompt = 'dsh session:',
-    format_item = ui.session_label,
-    render_item = function(session)
+    format_item = function(session)
       local icon = icons.session_status(session)
-      return {
-        icon = icon.text,
-        icon_hl = icon.highlight,
-        text = ui.session_label(session, false),
-        detail = type(session.cwd) == 'string' and session.cwd ~= '' and session.cwd or nil,
-        detail_hl = highlights.groups.picker_detail,
-      }
+      return icon.text .. ' ' .. ui.session_label(session)
     end,
   }, function(choice)
     callback(choice)
@@ -775,11 +828,18 @@ function ui.title_input(callback)
 end
 
 function ui.select(items, opts, on_choice)
-  return picker.select(items, opts, on_choice)
+  local handler = hooks.select or vim.ui.select
+  return handler(items, opts, on_choice)
 end
 
 function ui.input(opts, on_confirm)
-  return input_ui.open(opts, on_confirm)
+  local handler = hooks.input or vim.ui.input
+  return handler(opts, on_confirm)
+end
+
+function ui.notify(message, level, opts)
+  local handler = hooks.notify or vim.notify
+  return handler(message, level, opts)
 end
 
 function ui.status_string(connected, open_state, pending_count, busy_count)
@@ -818,15 +878,15 @@ local function notification_text(text, fallback)
 end
 
 function ui.show_error(text)
-  vim.notify(notification_text(text, 'エラーが発生しました'), vim.log.levels.ERROR)
+  ui.notify(notification_text(text, 'エラーが発生しました'), vim.log.levels.ERROR)
 end
 
 function ui.show_warn(text)
-  vim.notify('dsh-nvim: ' .. text, vim.log.levels.WARN)
+  ui.notify('dsh-nvim: ' .. text, vim.log.levels.WARN)
 end
 
 function ui.show_info(text)
-  vim.notify(notification_text(text, '処理が完了しました'), vim.log.levels.INFO)
+  ui.notify(notification_text(text, '処理が完了しました'), vim.log.levels.INFO)
 end
 
 return ui

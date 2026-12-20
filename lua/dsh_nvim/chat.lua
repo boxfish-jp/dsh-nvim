@@ -1940,6 +1940,17 @@ local function statusline_highlighted(session_state, now_ms)
   return table.concat(parts, '  ')
 end
 
+local function resolve_statusline(session_state, now_ms)
+  local hook = ui.hook('statusline')
+  if hook ~= nil then
+    local text = hook({ session_state = session_state, now_ms = now_ms })
+    if type(text) == 'string' then
+      return text
+    end
+  end
+  return statusline_highlighted(session_state, now_ms)
+end
+
 local function stop_status_timer()
   if status_timer == nil then
     return
@@ -1956,7 +1967,7 @@ local function apply_statusline()
   end
   local session_state = open_session_state()
   if win_valid(zone_win) then
-    local text = statusline_highlighted(session_state, os.time() * 1000)
+    local text = resolve_statusline(session_state, os.time() * 1000)
     pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = zone_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
@@ -1990,20 +2001,36 @@ local function title_text(session_id)
   return literal_text(session_id)
 end
 
+local function winbar_text(kind, context, default)
+  local hook = ui.hook('winbar')
+  if hook == nil then
+    return default
+  end
+  local text = hook(kind, context)
+  if type(text) == 'string' then
+    return text
+  end
+  return default
+end
+
 local function apply_winbars()
   local meta, session_id = visible_meta()
   local title = ''
   local meta_line = ''
+  local context = { session_id = session_id, meta = meta, title = '' }
   if session_id ~= nil then
+    context.title = title_text(session_id)
     title = '%#'
       .. highlights.groups.winbar_brand
       .. '#dsh%* %#'
       .. highlights.groups.winbar_title
       .. '#'
-      .. title_text(session_id)
+      .. context.title
       .. '%*'
     meta_line = ' ' .. meta_label(meta) .. ' '
   end
+  title = winbar_text('history', context, title)
+  meta_line = winbar_text('input', context, meta_line)
   if win_valid(hist_win) then
     pcall(vim.api.nvim_set_option_value, 'winbar', title, { win = hist_win })
   end

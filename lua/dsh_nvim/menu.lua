@@ -31,6 +31,10 @@ function menu.execute(name, args)
 end
 
 function menu.open()
+  local custom = ui.hook('menu')
+  if custom ~= nil then
+    return custom()
+  end
   local entries = menu.entries()
   if #entries == 0 then
     ui.show_warn('DSH コマンドがありません')
@@ -39,10 +43,10 @@ function menu.open()
   ui.select(entries, {
     prompt = 'dsh command:',
     format_item = function(entry)
-      return ':' .. entry.name
-    end,
-    render_item = function(entry)
-      return { text = entry.name, detail = entry.desc }
+      if entry.desc == '' then
+        return ':' .. entry.name
+      end
+      return ':' .. entry.name .. '  ' .. entry.desc
     end,
   }, function(entry)
     if entry == nil then

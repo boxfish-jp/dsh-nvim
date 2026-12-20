@@ -220,6 +220,7 @@ function init.setup(options)
     bridge_entry = given.bridge_entry or env_value('DSH_NVIM_BRIDGE') or default_bridge_entry(),
     token_url = given.token_url,
   }
+  ui.configure(given.ui)
 end
 
 local function resolved_config()
@@ -1384,7 +1385,6 @@ function init.select_model(spec)
           model_name = model.name,
           efforts = model.efforts or {},
           default_effort = model.defaultEffort,
-          label = group.name .. ' / ' .. model.name,
         }
       end
     end
@@ -1403,9 +1403,6 @@ function init.select_model(spec)
     ui.select(choices, {
       prompt = prompt,
       format_item = function(choice)
-        return choice.label
-      end,
-      render_item = function(choice)
         local detail = choice.provider_name or choice.provider
         if
           type(catalog.default) == 'table'
@@ -1414,7 +1411,7 @@ function init.select_model(spec)
         then
           detail = detail .. ' (default)'
         end
-        return { text = choice.model_name, detail = detail }
+        return choice.model_name .. '  ' .. detail
       end,
     }, function(choice)
       if choice == nil then
@@ -1443,12 +1440,6 @@ function init.select_model(spec)
             return effort.name .. ' (default)'
           end
           return effort.name
-        end,
-        render_item = function(effort)
-          return {
-            text = effort.name,
-            detail = effort.id == choice.default_effort and 'default' or nil,
-          }
         end,
       }, function(effort)
         if effort == nil then
@@ -1494,34 +1485,20 @@ function init.select_permission()
         local description = type(option.description) == 'string' and option.description ~= '' and option.description
           or nil
         local is_default = option.value == result.defaultPreset
-        local label = name
-        if label ~= option.value then
-          label = label .. ' (' .. option.value .. ')'
-        end
-        if is_default then
-          label = label .. ' (default)'
-        end
-        if description ~= nil then
-          label = label .. ' - ' .. description
-        end
         choices[#choices + 1] = {
           value = option.value,
-          label = label,
           name = name,
           description = description,
           is_default = is_default,
         }
       end
     end
-    choices[#choices + 1] = { custom = true, label = '自由入力…' }
+    choices[#choices + 1] = { custom = true }
     ui.select(choices, {
       prompt = prompt,
       format_item = function(choice)
-        return choice.label
-      end,
-      render_item = function(choice)
         if choice.custom then
-          return { icon = '+', text = '自由入力…' }
+          return '+ 自由入力…'
         end
         local detail = choice.value
         if choice.description ~= nil then
@@ -1530,7 +1507,7 @@ function init.select_permission()
         if choice.is_default then
           detail = 'default · ' .. detail
         end
-        return { text = choice.name, detail = detail }
+        return choice.name .. '  ' .. detail
       end,
     }, function(choice)
       if choice == nil then

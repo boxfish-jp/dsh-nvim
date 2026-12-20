@@ -12,9 +12,6 @@ describe('highlights', function()
       'DshNvimFloatBorder',
       'DshNvimFloatTitle',
       'DshNvimFloatFooter',
-      'DshNvimPickerTitle',
-      'DshNvimPickerIcon',
-      'DshNvimPickerDetail',
       'DshNvimInputTitle',
       'DshNvimWinbarTitle',
       'DshNvimHistoryCursor',
@@ -54,7 +51,6 @@ describe('highlights', function()
     check_eq(resolved('DshNvimStatusBusy'), resolved('DiagnosticWarn'))
     check_eq(resolved('DshNvimStatusIdle'), resolved('DiagnosticOk'))
     check_eq(resolved('DshNvimStatusError'), resolved('DiagnosticError'))
-    check_eq(resolved('DshNvimPickerSelected'), resolved('PmenuSel'))
     check_eq(resolved('DshNvimHistoryCursor'), resolved('Normal'))
     check_eq(resolved('DshNvimHistoryStatusLine'), resolved('Normal'))
   end)
