@@ -2061,6 +2061,7 @@ describe('chat pending panel', function()
     chat.open()
     chat.on_pending()
     check_true(panel_wins() ~= nil)
+    vim.api.nvim_win_set_cursor(panel_wins(), { 3, 0 })
     local other = make_transcript({ '> two' })
     chat.show(other)
     check_eq(panel_wins(), nil)
@@ -2070,6 +2071,30 @@ describe('chat pending panel', function()
     check_true(panel_wins() ~= nil)
     local lines = panel_lines()
     check_eq(lines[1], '戻る?')
+    check_eq(vim.api.nvim_win_get_cursor(panel_wins())[1], 3)
+  end)
+
+  it('窓カーソルを直接動かしてもその行を選ぶ', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qcur',
+      sessionId = 's1',
+      questions = { { id = 'qq', question = 'どれ?', options = { { label = 'A' }, { label = 'B' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    vim.api.nvim_win_set_cursor(panel_wins(), { 3, 0 })
+    check_true(press('n', '<CR>'))
+    check_eq(
+      responded,
+      { { id = 'qcur', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'B' } } } } }
+    )
+    panel_request = nil
   end)
 
   it('表示中のリクエストが閉じたらパネルを閉じる', function()
