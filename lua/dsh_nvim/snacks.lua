@@ -8,7 +8,7 @@ local function loaded()
   return module
 end
 
-function snacks.picker()
+function snacks.select()
   local module = loaded()
   if module == nil then
     return nil
@@ -17,7 +17,7 @@ function snacks.picker()
   if type(picker) ~= 'table' or type(picker.select) ~= 'function' then
     return nil
   end
-  return picker
+  return picker.select
 end
 
 function snacks.input()

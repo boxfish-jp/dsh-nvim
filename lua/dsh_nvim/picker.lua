@@ -73,9 +73,9 @@ end
 
 function picker.select(items, opts, on_choice)
   opts = opts or {}
-  local snacks_picker = snacks.picker()
-  if snacks_picker ~= nil then
-    snacks_picker.select(items, opts, on_choice)
+  local snacks_select = snacks.select()
+  if snacks_select ~= nil then
+    snacks_select(items, opts, on_choice)
     return
   end
   local source = items or {}
