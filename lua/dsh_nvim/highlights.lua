@@ -1,104 +1,58 @@
 local highlights = {}
 
-local GROUP_NAMES = {
-  float_normal = 'DshNvimFloatNormal',
-  float_border = 'DshNvimFloatBorder',
-  float_title = 'DshNvimFloatTitle',
-  float_footer = 'DshNvimFloatFooter',
-  picker_normal = 'DshNvimPickerNormal',
-  picker_border = 'DshNvimPickerBorder',
-  picker_title = 'DshNvimPickerTitle',
-  picker_footer = 'DshNvimPickerFooter',
-  picker_icon = 'DshNvimPickerIcon',
-  picker_detail = 'DshNvimPickerDetail',
-  picker_empty = 'DshNvimPickerEmpty',
-  picker_selected = 'DshNvimPickerSelected',
-  input_normal = 'DshNvimInputNormal',
-  input_border = 'DshNvimInputBorder',
-  input_title = 'DshNvimInputTitle',
-  winbar_normal = 'DshNvimWinbarNormal',
-  winbar_brand = 'DshNvimWinbarBrand',
-  winbar_title = 'DshNvimWinbarTitle',
-  history_cursor = 'DshNvimHistoryCursor',
-  history_statusline = 'DshNvimHistoryStatusLine',
-  status_normal = 'DshNvimStatusNormal',
-  status_busy = 'DshNvimStatusBusy',
-  status_idle = 'DshNvimStatusIdle',
-  status_error = 'DshNvimStatusError',
-  status_unknown = 'DshNvimStatusUnknown',
-  status_context = 'DshNvimStatusContext',
-  status_speed = 'DshNvimStatusSpeed',
-  session_pending = 'DshNvimSessionPending',
-  session_busy = 'DshNvimSessionBusy',
-  session_idle = 'DshNvimSessionIdle',
-  tool_header = 'DshNvimToolHeader',
-  tool_running = 'DshNvimToolRunning',
-  tool_done = 'DshNvimToolDone',
-  tool_error = 'DshNvimToolError',
-  notice_info = 'DshNvimNoticeInfo',
-  notice_warn = 'DshNvimNoticeWarn',
-  notice_error = 'DshNvimNoticeError',
-  panel_title = 'DshNvimPanelTitle',
-  panel_question = 'DshNvimPanelQuestion',
-  panel_option = 'DshNvimPanelOption',
-  panel_selected = 'DshNvimPanelSelected',
-  panel_detail = 'DshNvimPanelDetail',
-  panel_error = 'DshNvimPanelError',
-  panel_footer = 'DshNvimPanelFooter',
-  thinking = 'DshNvimThinking',
-  streaming = 'DshNvimStreaming',
+local SPECS = {
+  float_normal = { name = 'DshNvimFloatNormal', link = 'NormalFloat' },
+  float_border = { name = 'DshNvimFloatBorder', link = 'FloatBorder' },
+  float_title = { name = 'DshNvimFloatTitle', link = 'Title' },
+  float_footer = { name = 'DshNvimFloatFooter', link = 'Comment' },
+  picker_normal = { name = 'DshNvimPickerNormal', link = 'NormalFloat' },
+  picker_border = { name = 'DshNvimPickerBorder', link = 'FloatBorder' },
+  picker_title = { name = 'DshNvimPickerTitle', link = 'Title' },
+  picker_footer = { name = 'DshNvimPickerFooter', link = 'Comment' },
+  picker_icon = { name = 'DshNvimPickerIcon', link = 'Special' },
+  picker_detail = { name = 'DshNvimPickerDetail', link = 'Comment' },
+  picker_empty = { name = 'DshNvimPickerEmpty', link = 'Comment' },
+  picker_selected = { name = 'DshNvimPickerSelected', link = 'PmenuSel' },
+  input_normal = { name = 'DshNvimInputNormal', link = 'NormalFloat' },
+  input_border = { name = 'DshNvimInputBorder', link = 'FloatBorder' },
+  input_title = { name = 'DshNvimInputTitle', link = 'Title' },
+  winbar_normal = { name = 'DshNvimWinbarNormal', link = 'WinBar' },
+  winbar_brand = { name = 'DshNvimWinbarBrand', link = 'Comment' },
+  winbar_title = { name = 'DshNvimWinbarTitle', link = 'Title' },
+  history_cursor = { name = 'DshNvimHistoryCursor', link = 'Normal' },
+  history_statusline = { name = 'DshNvimHistoryStatusLine', link = 'Normal' },
+  status_normal = { name = 'DshNvimStatusNormal', link = 'StatusLine' },
+  status_busy = { name = 'DshNvimStatusBusy', link = 'DiagnosticWarn' },
+  status_idle = { name = 'DshNvimStatusIdle', link = 'DiagnosticOk' },
+  status_error = { name = 'DshNvimStatusError', link = 'DiagnosticError' },
+  status_unknown = { name = 'DshNvimStatusUnknown', link = 'Comment' },
+  status_context = { name = 'DshNvimStatusContext', link = 'Comment' },
+  status_speed = { name = 'DshNvimStatusSpeed', link = 'Comment' },
+  session_pending = { name = 'DshNvimSessionPending', link = 'DiagnosticWarn' },
+  session_busy = { name = 'DshNvimSessionBusy', link = 'DiagnosticOk' },
+  session_idle = { name = 'DshNvimSessionIdle', link = 'Comment' },
+  tool_header = { name = 'DshNvimToolHeader', link = 'Title' },
+  tool_running = { name = 'DshNvimToolRunning', link = 'DiagnosticWarn' },
+  tool_done = { name = 'DshNvimToolDone', link = 'DiagnosticOk' },
+  tool_error = { name = 'DshNvimToolError', link = 'DiagnosticError' },
+  notice_info = { name = 'DshNvimNoticeInfo', link = 'DiagnosticInfo' },
+  notice_warn = { name = 'DshNvimNoticeWarn', link = 'DiagnosticWarn' },
+  notice_error = { name = 'DshNvimNoticeError', link = 'DiagnosticError' },
+  panel_title = { name = 'DshNvimPanelTitle', link = 'Title' },
+  panel_question = { name = 'DshNvimPanelQuestion', link = 'Title' },
+  panel_option = { name = 'DshNvimPanelOption', link = 'Identifier' },
+  panel_selected = { name = 'DshNvimPanelSelected', link = 'PmenuSel' },
+  panel_detail = { name = 'DshNvimPanelDetail', link = 'Comment' },
+  panel_error = { name = 'DshNvimPanelError', link = 'DiagnosticError' },
+  panel_footer = { name = 'DshNvimPanelFooter', link = 'Comment' },
+  thinking = { name = 'DshNvimThinking', link = 'Comment', opts = { italic = true } },
+  streaming = { name = 'DshNvimStreaming', link = 'Comment', opts = { italic = true } },
 }
 
-local LINKS = {
-  float_normal = 'NormalFloat',
-  float_border = 'FloatBorder',
-  float_title = 'Title',
-  float_footer = 'Comment',
-  picker_normal = 'NormalFloat',
-  picker_border = 'FloatBorder',
-  picker_title = 'Title',
-  picker_footer = 'Comment',
-  picker_icon = 'Special',
-  picker_detail = 'Comment',
-  picker_empty = 'Comment',
-  picker_selected = 'PmenuSel',
-  input_normal = 'NormalFloat',
-  input_border = 'FloatBorder',
-  input_title = 'Title',
-  winbar_normal = 'WinBar',
-  winbar_brand = 'Comment',
-  winbar_title = 'Title',
-  history_cursor = 'Normal',
-  history_statusline = 'Normal',
-  status_normal = 'StatusLine',
-  status_busy = 'DiagnosticWarn',
-  status_idle = 'DiagnosticOk',
-  status_error = 'DiagnosticError',
-  status_unknown = 'Comment',
-  status_context = 'Comment',
-  status_speed = 'Comment',
-  session_pending = 'DiagnosticWarn',
-  session_busy = 'DiagnosticOk',
-  session_idle = 'Comment',
-  tool_header = 'Title',
-  tool_running = 'DiagnosticWarn',
-  tool_done = 'DiagnosticOk',
-  tool_error = 'DiagnosticError',
-  notice_info = 'DiagnosticInfo',
-  notice_warn = 'DiagnosticWarn',
-  notice_error = 'DiagnosticError',
-  panel_title = 'Title',
-  panel_question = 'Title',
-  panel_option = 'Identifier',
-  panel_selected = 'PmenuSel',
-  panel_detail = 'Comment',
-  panel_error = 'DiagnosticError',
-  panel_footer = 'Comment',
-  thinking = { link = 'Comment', italic = true },
-  streaming = { link = 'Comment', italic = true },
-}
-
-highlights.groups = GROUP_NAMES
+highlights.groups = {}
+for key, spec in pairs(SPECS) do
+  highlights.groups[key] = spec.name
+end
 
 local USER_SIGN_GROUP = 'DshNvimUserSign'
 local USER_TEXT_GROUP = 'DshNvimUserText'
@@ -153,18 +107,13 @@ local function apply_user_highlights(default)
   vim.api.nvim_set_hl(0, USER_TEXT_GROUP, text_options)
 end
 
-local function options_for(source)
-  if type(source) ~= 'table' then
-    return { link = source }
+local function options_for(spec)
+  if spec.opts == nil then
+    return { link = spec.link }
   end
-  local options = {}
-  for key, value in pairs(source) do
-    if key ~= 'link' then
-      options[key] = value
-    end
-  end
-  if source.link ~= nil then
-    local linked = vim.api.nvim_get_hl(0, { name = source.link, link = false })
+  local options = vim.deepcopy(spec.opts)
+  if spec.link ~= nil then
+    local linked = vim.api.nvim_get_hl(0, { name = spec.link, link = false })
     options.fg = options.fg or linked.fg
     options.ctermfg = options.ctermfg or linked.ctermfg
     options.bg = options.bg or linked.bg
@@ -176,14 +125,14 @@ end
 local applied = {}
 
 local function apply_ui_highlights(force)
-  for key, name in pairs(GROUP_NAMES) do
-    local source = LINKS[key]
-    local options = options_for(source)
+  for key, spec in pairs(SPECS) do
+    local name = spec.name
+    local options = options_for(spec)
     local applied_now = false
     if not force then
       options.default = true
       applied_now = vim.fn.hlexists(name) == 0
-    elseif type(source) ~= 'table' then
+    elseif spec.opts == nil then
       options.default = true
     else
       local previous = applied[key]
