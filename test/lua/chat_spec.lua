@@ -1630,6 +1630,42 @@ describe('chat pending panel', function()
     panel_request = nil
   end)
 
+  it('Ctrl-j/kの移動順は履歴・承認パネル・キュー・入力欄の順になる', function()
+    panel_request = { kind = 'approval', id = 'af', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.open_queue_panel()
+    chat.on_pending()
+    local hist, input = chat_wins()
+    local panel_win = panel_wins()
+    local queue_win = queue_wins()
+    check_true(panel_win ~= nil and queue_win ~= nil)
+    local function press_key(winid, lhs)
+      local map = keymap_of(vim.api.nvim_win_get_buf(winid), 'n', lhs)
+      check_true(map ~= nil and type(map.callback) == 'function')
+      map.callback()
+    end
+    vim.api.nvim_set_current_win(input)
+    press_key(input, '<C-k>')
+    check_eq(vim.api.nvim_get_current_win(), queue_win)
+    press_key(queue_win, '<C-k>')
+    check_eq(vim.api.nvim_get_current_win(), panel_win)
+    press_key(panel_win, '<C-k>')
+    check_eq(vim.api.nvim_get_current_win(), hist)
+    press_key(hist, '<C-j>')
+    check_eq(vim.api.nvim_get_current_win(), panel_win)
+    press_key(panel_win, '<C-j>')
+    check_eq(vim.api.nvim_get_current_win(), queue_win)
+    press_key(queue_win, '<C-j>')
+    check_eq(vim.api.nvim_get_current_win(), input)
+    panel_request = nil
+  end)
+
   it('キューの行数が増えると承認パネルも上へ動く', function()
     panel_request = { kind = 'approval', id = 'aqh', sessionId = 's1', toolName = 'bash' }
     responded = {}
@@ -2750,6 +2786,29 @@ describe('chat message queue', function()
     queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
     check_true(chat.open_queue_panel())
     check_eq(vim.api.nvim_get_current_win(), queue_panel_wins())
+  end)
+
+  it('Ctrl-j/kで入力欄・キュー・履歴を上下に移動する', function()
+    local chat = open_chat()
+    local hist, input = chat_wins()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    local queue_win = queue_panel_wins()
+    check_true(queue_win ~= nil)
+    local function press_key(winid, lhs)
+      local map = keymap_of(vim.api.nvim_win_get_buf(winid), 'n', lhs)
+      check_true(map ~= nil and type(map.callback) == 'function')
+      map.callback()
+    end
+    vim.api.nvim_set_current_win(input)
+    press_key(input, '<C-k>')
+    check_eq(vim.api.nvim_get_current_win(), queue_win)
+    press_key(queue_win, '<C-k>')
+    check_eq(vim.api.nvim_get_current_win(), hist)
+    press_key(hist, '<C-j>')
+    check_eq(vim.api.nvim_get_current_win(), queue_win)
+    press_key(queue_win, '<C-j>')
+    check_eq(vim.api.nvim_get_current_win(), input)
   end)
 
   it('手動で閉じても次のキュー更新で開き直す', function()

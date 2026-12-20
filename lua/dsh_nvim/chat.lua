@@ -626,11 +626,7 @@ local function return_to_input_impl()
   open_queue_if_needed()
 end
 
-local function focus_history()
-  if win_valid(hist_win) then
-    vim.api.nvim_set_current_win(hist_win)
-  end
-end
+local move_focus = function() end
 
 draw_panel = draw_panel_impl
 return_to_input = return_to_input_impl
@@ -838,6 +834,12 @@ local function wire_panel_buf(bufnr)
   vim.keymap.set('n', 'k', panel_up, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<CR>', panel_enter, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', panel_cancel, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-j>', function()
+    move_focus(1)
+  end, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-k>', function()
+    move_focus(-1)
+  end, { buffer = bufnr, silent = true })
   local group = vim.api.nvim_create_augroup('dsh_nvim_chat_panel_' .. tostring(bufnr), { clear = true })
   vim.api.nvim_create_autocmd('BufWipeout', {
     group = group,
@@ -1152,6 +1154,43 @@ queue_anchor_win = function()
   return nil
 end
 
+local function focus_order()
+  local order = {}
+  if win_valid(hist_win) then
+    order[#order + 1] = hist_win
+  end
+  if panel_visible() then
+    order[#order + 1] = panel_win
+  end
+  if queue_panel_valid() then
+    order[#order + 1] = queue_panel_win
+  end
+  if win_valid(input_win) then
+    order[#order + 1] = input_win
+  end
+  return order
+end
+
+move_focus = function(delta)
+  local order = focus_order()
+  if #order == 0 then
+    return
+  end
+  local current = vim.api.nvim_get_current_win()
+  local index = nil
+  for position, winid in ipairs(order) do
+    if winid == current then
+      index = position
+      break
+    end
+  end
+  if index == nil then
+    index = delta < 0 and 1 or #order
+  end
+  local target = math.max(1, math.min(#order, index + delta))
+  vim.api.nvim_set_current_win(order[target])
+end
+
 bottom_reserve = function()
   local reserve = 0
   if panel_window_valid() then
@@ -1369,6 +1408,12 @@ local function wire_queue_panel_buf(bufnr)
   vim.keymap.set('n', 'd', queue_panel_remove, { buffer = bufnr, silent = true })
   vim.keymap.set('n', 'q', close_queue_panel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', close_queue_panel, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-j>', function()
+    move_focus(1)
+  end, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-k>', function()
+    move_focus(-1)
+  end, { buffer = bufnr, silent = true })
   vim.api.nvim_create_autocmd('CursorMoved', {
     buffer = bufnr,
     callback = function()
@@ -1654,7 +1699,12 @@ local function ensure_input_buf()
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
   vim.keymap.set('n', '<Esc>', escape_input_normal, { buffer = input_buf, silent = true })
   vim.keymap.set('i', '<Esc>', escape_input_insert, { buffer = input_buf, silent = true })
-  vim.keymap.set('n', '<C-k>', focus_history, { buffer = input_buf, silent = true })
+  vim.keymap.set('n', '<C-j>', function()
+    move_focus(1)
+  end, { buffer = input_buf, silent = true })
+  vim.keymap.set('n', '<C-k>', function()
+    move_focus(-1)
+  end, { buffer = input_buf, silent = true })
   return input_buf
 end
 
@@ -2319,7 +2369,12 @@ function chat.show(bufnr)
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
   vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = bufnr, silent = true })
-  vim.keymap.set('n', '<C-j>', return_to_input, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-j>', function()
+    move_focus(1)
+  end, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-k>', function()
+    move_focus(-1)
+  end, { buffer = bufnr, silent = true })
   ui.apply_folds(hist_win)
   if switching then
     ui.rerender(bufnr)
