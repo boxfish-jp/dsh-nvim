@@ -2230,10 +2230,16 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = hist_win })
   vim.api.nvim_set_option_value('breakindent', true, { win = hist_win })
   vim.api.nvim_set_option_value('cursorline', true, { win = hist_win })
+  vim.api.nvim_set_option_value('cursorlineopt', 'line', { win = hist_win })
   vim.api.nvim_set_option_value('statusline', ' ', { win = hist_win })
   vim.api.nvim_set_option_value(
     'winhighlight',
-    'WinBar:' .. highlights.groups.winbar_normal .. ',Cursor:' .. highlights.groups.history_cursor,
+    'WinBar:'
+      .. highlights.groups.winbar_normal
+      .. ',Cursor:'
+      .. highlights.groups.history_cursor
+      .. ',CursorLineSign:'
+      .. highlights.groups.history_cursor,
     { win = hist_win }
   )
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
