@@ -2,27 +2,6 @@ local codec = {}
 
 codec.null = {}
 
-local escapes = {
-  ['"'] = '"',
-  ['\\'] = '\\',
-  ['/'] = '/',
-  ['b'] = '\b',
-  ['f'] = '\f',
-  ['n'] = '\n',
-  ['r'] = '\r',
-  ['t'] = '\t',
-}
-
-local function encode_unicode(code)
-  if code < 0x80 then
-    return string.char(code)
-  elseif code < 0x800 then
-    return string.char(0xC0 + math.floor(code / 0x40), 0x80 + (code % 0x40))
-  else
-    return string.char(0xE0 + math.floor(code / 0x1000), 0x80 + (math.floor(code / 0x40) % 0x40), 0x80 + (code % 0x40))
-  end
-end
-
 local function encode_string(text)
   return '"'
     .. text:gsub('[%z\1-\31\\"]', function(char)
@@ -101,145 +80,6 @@ function codec.encode_line(value)
   return encode_value(value) .. '\n'
 end
 
-local function decode_error(text, position, what)
-  return nil, 'invalid JSON at ' .. position .. ': ' .. what .. ' in ' .. text:sub(1, 40)
-end
-
-local function skip_space(text, position)
-  while position <= #text and text:sub(position, position):match('%s') do
-    position = position + 1
-  end
-  return position
-end
-
-local parse_value
-
-local function parse_string(text, position)
-  local out = {}
-  position = position + 1
-  while position <= #text do
-    local char = text:sub(position, position)
-    if char == '"' then
-      return table.concat(out), position + 1
-    elseif char == '\\' then
-      local mark = text:sub(position + 1, position + 1)
-      if mark == 'u' then
-        local hex = text:sub(position + 2, position + 5)
-        local code = tonumber(hex, 16)
-        if code == nil then
-          return decode_error(text, position, 'bad unicode escape')
-        end
-        out[#out + 1] = encode_unicode(code)
-        position = position + 6
-      else
-        local mapped = escapes[mark]
-        if mapped == nil then
-          return decode_error(text, position, 'bad escape')
-        end
-        out[#out + 1] = mapped
-        position = position + 2
-      end
-    else
-      out[#out + 1] = char
-      position = position + 1
-    end
-  end
-  return decode_error(text, position, 'unterminated string')
-end
-
-local function parse_number(text, position)
-  local tail = text:sub(position)
-  local digits = tail:match('^-?%d+%.?%d*[eE]?[+-]?%d*')
-  if digits == nil or digits == '' or digits == '-' then
-    return decode_error(text, position, 'bad number')
-  end
-  if digits:match('[eE]$') or digits:match('[eE][+-]$') then
-    return decode_error(text, position, 'bad number')
-  end
-  local value = tonumber(digits)
-  if value == nil then
-    return decode_error(text, position, 'bad number')
-  end
-  return value, position + #digits
-end
-
-local function parse_array(text, position)
-  local out = {}
-  position = skip_space(text, position + 1)
-  if text:sub(position, position) == ']' then
-    return out, position + 1
-  end
-  while true do
-    local value, next_position = parse_value(text, position)
-    if value == nil and next_position == nil then
-      return nil, nil
-    end
-    out[#out + 1] = value
-    position = skip_space(text, next_position)
-    local mark = text:sub(position, position)
-    if mark == ']' then
-      return out, position + 1
-    elseif mark ~= ',' then
-      return decode_error(text, position, 'expected , or ]')
-    end
-    position = skip_space(text, position + 1)
-  end
-end
-
-local function parse_object(text, position)
-  local out = {}
-  position = skip_space(text, position + 1)
-  if text:sub(position, position) == '}' then
-    return out, position + 1
-  end
-  while true do
-    if text:sub(position, position) ~= '"' then
-      return decode_error(text, position, 'expected string key')
-    end
-    local key, next_position = parse_string(text, position)
-    if key == nil then
-      return nil, nil
-    end
-    position = skip_space(text, next_position)
-    if text:sub(position, position) ~= ':' then
-      return decode_error(text, position, 'expected :')
-    end
-    local value, after_value = parse_value(text, skip_space(text, position + 1))
-    if value == nil and after_value == nil then
-      return nil, nil
-    end
-    out[key] = value
-    position = skip_space(text, after_value)
-    local mark = text:sub(position, position)
-    if mark == '}' then
-      return out, position + 1
-    elseif mark ~= ',' then
-      return decode_error(text, position, 'expected , or }')
-    end
-    position = skip_space(text, position + 1)
-  end
-end
-
-parse_value = function(text, position)
-  position = skip_space(text, position)
-  local char = text:sub(position, position)
-  if char == '"' then
-    return parse_string(text, position)
-  elseif char == '{' then
-    return parse_object(text, position)
-  elseif char == '[' then
-    return parse_array(text, position)
-  elseif text:sub(position, position + 3) == 'true' then
-    return true, position + 4
-  elseif text:sub(position, position + 4) == 'false' then
-    return false, position + 5
-  elseif text:sub(position, position + 3) == 'null' then
-    return codec.null, position + 4
-  else
-    return parse_number(text, position)
-  end
-end
-
 function codec.decode_line(line)
   local body = line
   if body:sub(-1) == '\r' then
@@ -248,12 +88,8 @@ function codec.decode_line(line)
   if body:match('^%s*$') then
     return { kind = 'empty' }
   end
-  local value, position = parse_value(body, 1)
-  if value == nil then
-    return { kind = 'invalid', raw = line }
-  end
-  position = skip_space(body, position)
-  if position <= #body then
+  local ok, value = pcall(vim.json.decode, body)
+  if not ok then
     return { kind = 'invalid', raw = line }
   end
   return { kind = 'value', value = value }
