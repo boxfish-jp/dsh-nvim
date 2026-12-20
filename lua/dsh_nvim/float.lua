@@ -1,15 +1,19 @@
+local highlights = require('dsh_nvim.highlights')
+
 local float = {}
 
 local DEFAULT_CLOSE_KEYS = { 'q', '<Esc>', '<C-c>' }
 
 local DEFAULT_HIGHLIGHTS = {
-  Normal = 'DshNvimFloatNormal',
-  FloatBorder = 'DshNvimFloatBorder',
-  FloatTitle = 'DshNvimFloatTitle',
-  FloatFooter = 'DshNvimFloatFooter',
+  Normal = highlights.groups.float_normal,
+  FloatBorder = highlights.groups.float_border,
+  FloatTitle = highlights.groups.float_title,
+  FloatFooter = highlights.groups.float_footer,
 }
 
 local MIN_WIDTH = 10
+
+local generation_count = 0
 
 local function max_line_width(lines)
   local width = 0
@@ -160,30 +164,42 @@ function float.open(opts)
   vim.api.nvim_set_option_value('winhighlight', winhighlight(opts.highlights), { win = win })
   apply_win_options(win, opts.win_options)
 
-  local handle = { buf = buf, win = win, closed = false }
+  local handle = { buf = buf, win = win }
+  local on_close = opts.on_close
+  local close_notified = false
+
+  local function notify_closed()
+    if close_notified then
+      return
+    end
+    close_notified = true
+    if on_close ~= nil then
+      on_close()
+    end
+  end
 
   local function invalidate()
-    handle.closed = true
     handle.win = nil
+    notify_closed()
   end
 
   function handle.is_valid()
-    return not handle.closed
-      and type(handle.win) == 'number'
+    return type(handle.win) == 'number'
       and vim.api.nvim_win_is_valid(handle.win)
       and type(handle.buf) == 'number'
       and vim.api.nvim_buf_is_valid(handle.buf)
   end
 
   function handle.close()
-    if handle.closed then
+    local winid = handle.win
+    if winid == nil then
       return
     end
-    local winid = handle.win
-    invalidate()
-    if type(winid) == 'number' and vim.api.nvim_win_is_valid(winid) then
+    handle.win = nil
+    if vim.api.nvim_win_is_valid(winid) then
       pcall(vim.api.nvim_win_close, winid, true)
     end
+    notify_closed()
   end
 
   function handle.set_lines(new_lines)
@@ -213,6 +229,14 @@ function float.open(opts)
     if resized.relative == 'win' then
       update.win = resized.win
     end
+    if state.title ~= nil then
+      update.title = truncate_to_width(state.title, resized.width)
+      update.title_pos = 'center'
+    end
+    if state.footer ~= nil then
+      update.footer = truncate_to_width(state.footer, resized.width)
+      update.footer_pos = 'center'
+    end
     pcall(vim.api.nvim_win_set_config, handle.win, update)
   end
 
@@ -241,7 +265,9 @@ function float.open(opts)
     end)
   end
 
-  local group = vim.api.nvim_create_augroup('dsh_nvim_float_' .. tostring(buf), { clear = true })
+  generation_count = generation_count + 1
+  local generation = generation_count
+  local group = vim.api.nvim_create_augroup('dsh_nvim_float_' .. tostring(generation), { clear = true })
   vim.api.nvim_create_autocmd('WinClosed', {
     group = group,
     pattern = tostring(win),

@@ -1296,6 +1296,77 @@ describe('model and permission pickers', function()
     end)
   end)
 
+  it('モデルとエフォートのrender_itemを組み立てる', function()
+    with_stubs({ 1, 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+        ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat', effort = 'high' } },
+      }, requests)
+      local seen = {}
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
+        seen[#seen + 1] = { items = items, options = options }
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_model)
+      ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      check_eq(#seen, 2)
+      local model_entry = seen[1].options.render_item(seen[1].items[1])
+      check_eq(model_entry.text, 'Chat')
+      check_eq(model_entry.detail, 'DeepSeek (default)')
+      local default_effort = seen[2].options.render_item(seen[2].items[1])
+      check_eq(default_effort.text, 'High')
+      check_eq(default_effort.detail, 'default')
+      local other_effort = seen[2].options.render_item(seen[2].items[2])
+      check_eq(other_effort.text, 'Low')
+      check_eq(other_effort.detail, nil)
+    end)
+  end)
+
+  it('権限のrender_itemを組み立てる', function()
+    with_stubs({ 1 }, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          current = 'workspace-write',
+          defaultPreset = 'workspace-write',
+          options = {
+            { value = 'read-only', name = 'read-only' },
+            { value = 'workspace-write', name = 'workspace-write', description = '書ける' },
+          },
+        },
+        ['session.command'] = { matched = true },
+      })
+      local seen = nil
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
+        seen = { items = items, options = options }
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_permission)
+      ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      local plain = seen.options.render_item(seen.items[1])
+      check_eq(plain.text, 'read-only')
+      check_eq(plain.detail, 'read-only')
+      local default = seen.options.render_item(seen.items[2])
+      check_eq(default.text, 'workspace-write')
+      check_eq(default.detail, 'default · workspace-write · 書ける')
+      local custom = seen.options.render_item(seen.items[3])
+      check_eq(custom.icon, '+')
+      check_eq(custom.text, '自由入力…')
+    end)
+  end)
+
   it('カタログ取得失敗を知らせる', function()
     with_stubs({}, nil, function()
       local fresh = connected_open({

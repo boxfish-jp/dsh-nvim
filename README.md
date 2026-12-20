@@ -43,10 +43,6 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 | `bridge_entry` | bridge の入口（`src/runtime/startup.ts`） |
 | `token_url` | 接続先 URL の事前指定（省略可） |
 
-選択画面と入力プロンプトは、既定ではプラグイン自前のフロート UI で開きます。
-`snacks.nvim` が入っていれば、その UI に切り替わります（任意）。
-選択画面は `j` / `k` で移動、`/` で絞り込み、`Enter` で決定します。
-
 ### bridge_entry の前提
 
 - 手元 clone では、`src/runtime/startup.ts` と同じ clone の `node_modules`（`npm ci` 済み）が必要です。
@@ -67,3 +63,9 @@ URL と token は `dsh web` の表示に置き換えます。
 3. `:DshList` でセッションを選ぶとチャットが開きます。新しいセッションは `:DshNew [path]` です。
 4. 入力欄に書いて `:w` で送信します。送信できたら入力欄は空になります。
 5. 生成中は `Ctrl+C` で止めます。チャット画面の開閉は `:DshChat`、切断は `:DshShutdown` です。
+
+## 画面 UI
+
+選択画面と入力プロンプトは、既定ではプラグイン自前のフロート UI で開きます。
+`snacks.nvim` が入っていれば、その UI に切り替わります（任意）。
+選択画面は `j` / `k` で移動、`/` で絞り込み、`Enter` で決定します。

@@ -715,15 +715,15 @@ end
 
 local function session_status_icon(session)
   if session.pending_icon == '!' then
-    return { text = '!', highlight = highlights.groups.status_busy }
+    return { text = '!', highlight = highlights.groups.session_pending }
   end
   if session.pending_icon == '?' then
-    return { text = '?', highlight = highlights.groups.picker_filter }
+    return { text = '?', highlight = highlights.groups.session_pending }
   end
   if session.status == 'busy' then
-    return { text = '●', highlight = highlights.groups.status_busy }
+    return { text = '●', highlight = highlights.groups.session_busy }
   end
-  return { text = '○', highlight = highlights.groups.status_idle }
+  return { text = '○', highlight = highlights.groups.session_idle }
 end
 
 function ui.show_sessions(sessions, callback)
@@ -773,7 +773,7 @@ function ui.select(items, opts, on_choice)
 end
 
 function ui.input(opts, on_confirm)
-  return input_ui.input(opts, on_confirm)
+  return input_ui.open(opts, on_confirm)
 end
 
 function ui.status_string(connected, open_state, pending_count, busy_count)

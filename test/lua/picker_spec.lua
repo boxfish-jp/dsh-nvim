@@ -20,6 +20,22 @@ local function press(bufnr, mode, lhs)
   return false
 end
 
+local function picker_win()
+  return find_window('dsh-nvim-picker')
+end
+
+local function press_picker(mode, lhs)
+  local winid = picker_win()
+  if winid == nil then
+    return false
+  end
+  return press(vim.api.nvim_win_get_buf(winid), mode, lhs)
+end
+
+local function picker_cursor()
+  return vim.api.nvim_win_get_cursor(picker_win())[1]
+end
+
 local function lines_of(winid)
   return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(winid), 0, -1, false)
 end
@@ -37,12 +53,13 @@ end
 local function with_picker(items, opts, fn)
   with_snacks({}, function()
     local choices = {}
-    local handle = picker.select(items, opts, function(choice)
+    picker.select(items, opts, function(choice)
       choices[#choices + 1] = { value = choice }
     end)
-    local ok, err = pcall(fn, handle, choices)
-    if type(handle) == 'table' and type(handle.is_valid) == 'function' and handle.is_valid() then
-      handle.close()
+    local ok, err = pcall(fn, choices)
+    local winid = picker_win()
+    if winid ~= nil then
+      vim.api.nvim_win_close(winid, true)
     end
     if not ok then
       error(err, 2)
@@ -59,33 +76,42 @@ describe('picker.select', function()
           seen.items = items
           seen.opts = opts
           seen.callback = callback
-          return 'delegated'
         end,
       },
     }, function()
-      local result = picker.select({ 'a' }, { prompt = 'p' }, function() end)
-      check_eq(result, 'delegated')
+      picker.select({ 'a' }, { prompt = 'p' }, function() end)
       check_eq(seen.items, { 'a' })
       check_eq(seen.opts.prompt, 'p')
       check_true(type(seen.callback) == 'function')
     end)
   end)
 
+  it('何も返さない', function()
+    with_snacks({
+      picker = { select = function() end },
+    }, function()
+      check_eq(picker.select({ 'a' }, {}, function() end), nil)
+    end)
+    with_picker({ 'a' }, {}, function()
+      check_true(picker_win() ~= nil)
+    end)
+  end)
+
   it('snacksにpicker.selectが無ければ自前で開く', function()
     with_picker({ 'a' }, { prompt = 'p:' }, function()
-      check_true(find_window('dsh-nvim-picker') ~= nil)
+      check_true(picker_win() ~= nil)
     end)
-    check_eq(find_window('dsh-nvim-picker'), nil)
+    check_eq(picker_win(), nil)
   end)
 
   it('項目をプロンプト付きのフロートに並べる', function()
-    with_picker({ 'alpha', 'beta' }, { prompt = 'test:' }, function(handle)
-      check_true(handle.is_valid())
-      local config = vim.api.nvim_win_get_config(handle.win)
+    with_picker({ 'alpha', 'beta' }, { prompt = 'test:' }, function()
+      local winid = picker_win()
+      local config = vim.api.nvim_win_get_config(winid)
       check_eq(config.relative, 'editor')
       check_eq(config.border[1], '╭')
       check_eq(config.title, { { ' test: ' } })
-      check_eq(lines_of(handle.win), { ' alpha', ' beta' })
+      check_eq(lines_of(winid), { ' alpha', ' beta' })
     end)
   end)
 
@@ -94,8 +120,8 @@ describe('picker.select', function()
       format_item = function(item)
         return item.label
       end,
-    }, function(handle)
-      check_eq(lines_of(handle.win), { ' L1', ' L2' })
+    }, function()
+      check_eq(lines_of(picker_win()), { ' L1', ' L2' })
     end)
   end)
 
@@ -104,18 +130,20 @@ describe('picker.select', function()
       render_item = function()
         return {
           icon = '!',
-          icon_hl = 'DshNvimStatusBusy',
+          icon_hl = 'DshNvimSessionPending',
           text = 'hello',
           detail = '/tmp',
           detail_hl = 'DshNvimPickerDetail',
         }
       end,
-    }, function(handle)
-      check_eq(lines_of(handle.win), { ' ! hello  /tmp' })
+    }, function()
+      local winid = picker_win()
+      check_eq(lines_of(winid), { ' ! hello  /tmp' })
       local namespace = vim.api.nvim_get_namespaces()['dsh_nvim_picker']
-      local marks = vim.api.nvim_buf_get_extmarks(handle.buf, namespace, 0, -1, { details = true })
       local seen = {}
-      for _, mark in ipairs(marks) do
+      for _, mark in
+        ipairs(vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(winid), namespace, 0, -1, { details = true }))
+      do
         seen[#seen + 1] = {
           start = mark[3],
           end_col = mark[4].end_col,
@@ -123,120 +151,146 @@ describe('picker.select', function()
         }
       end
       check_eq(seen, {
-        { start = 1, end_col = 2, group = 'DshNvimStatusBusy' },
+        { start = 1, end_col = 2, group = 'DshNvimSessionPending' },
         { start = 10, end_col = 14, group = 'DshNvimPickerDetail' },
       })
     end)
   end)
 
   it('jとkで選択を移動する', function()
-    with_picker({ 'a', 'b', 'c' }, {}, function(handle)
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 1)
-      check_true(press(handle.buf, 'n', 'j'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 2)
-      press(handle.buf, 'n', 'j')
-      press(handle.buf, 'n', 'j')
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 3)
-      check_true(press(handle.buf, 'n', 'k'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 2)
+    with_picker({ 'a', 'b', 'c' }, {}, function()
+      check_eq(picker_cursor(), 1)
+      check_true(press_picker('n', 'j'))
+      check_eq(picker_cursor(), 2)
+      press_picker('n', 'j')
+      press_picker('n', 'j')
+      check_eq(picker_cursor(), 3)
+      check_true(press_picker('n', 'k'))
+      check_eq(picker_cursor(), 2)
     end)
   end)
 
   it('DownとUpでも選択を移動する', function()
-    with_picker({ 'a', 'b' }, {}, function(handle)
-      check_true(press(handle.buf, 'n', '<Down>'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 2)
-      check_true(press(handle.buf, 'n', '<Up>'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 1)
+    with_picker({ 'a', 'b' }, {}, function()
+      check_true(press_picker('n', '<Down>'))
+      check_eq(picker_cursor(), 2)
+      check_true(press_picker('n', '<Up>'))
+      check_eq(picker_cursor(), 1)
     end)
   end)
 
   it('ggとGで先頭と末尾へ移動する', function()
-    with_picker({ 'a', 'b', 'c' }, {}, function(handle)
-      check_true(press(handle.buf, 'n', 'G'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 3)
-      check_true(press(handle.buf, 'n', 'gg'))
-      check_eq(vim.api.nvim_win_get_cursor(handle.win)[1], 1)
+    with_picker({ 'a', 'b', 'c' }, {}, function()
+      check_true(press_picker('n', 'G'))
+      check_eq(picker_cursor(), 3)
+      check_true(press_picker('n', 'gg'))
+      check_eq(picker_cursor(), 1)
     end)
   end)
 
   it('Enterで選択を確定して閉じる', function()
-    with_picker({ 'a', 'b' }, {}, function(handle, choices)
-      press(handle.buf, 'n', 'j')
-      check_true(press(handle.buf, 'n', '<CR>'))
-      check_eq(handle.is_valid(), false)
+    with_picker({ 'a', 'b' }, {}, function(choices)
+      press_picker('n', 'j')
+      check_true(press_picker('n', '<CR>'))
+      check_eq(picker_win(), nil)
       check_eq(choices, { { value = 'b' } })
     end)
   end)
 
+  it('窓カーソルの行を選ぶ', function()
+    with_picker({ 'a', 'b', 'c' }, {}, function(choices)
+      vim.api.nvim_win_set_cursor(picker_win(), { 3, 0 })
+      check_true(press_picker('n', '<CR>'))
+      check_eq(choices, { { value = 'c' } })
+    end)
+  end)
+
   it('Escでnilを返して閉じる', function()
-    with_picker({ 'a' }, {}, function(handle, choices)
-      check_true(press(handle.buf, 'n', '<Esc>'))
-      check_eq(handle.is_valid(), false)
+    with_picker({ 'a' }, {}, function(choices)
+      check_true(press_picker('n', '<Esc>'))
+      check_eq(picker_win(), nil)
       check_eq(#choices, 1)
       check_eq(choices[1].value, nil)
     end)
   end)
 
   it('qでも閉じる', function()
-    with_picker({ 'a' }, {}, function(handle, choices)
-      check_true(press(handle.buf, 'n', 'q'))
-      check_eq(handle.is_valid(), false)
+    with_picker({ 'a' }, {}, function(choices)
+      check_true(press_picker('n', 'q'))
+      check_eq(picker_win(), nil)
       check_eq(#choices, 1)
       check_eq(choices[1].value, nil)
     end)
   end)
 
+  it('Ctrl-cでも閉じる', function()
+    with_picker({ 'a' }, {}, function(choices)
+      check_true(press_picker('n', '<C-c>'))
+      check_eq(picker_win(), nil)
+      check_eq(#choices, 1)
+      check_eq(choices[1].value, nil)
+    end)
+  end)
+
+  it('外から窓を閉じるとnilで一度だけ完了する', function()
+    with_picker({ 'a' }, {}, function(choices)
+      vim.api.nvim_win_close(picker_win(), true)
+      check_eq(#choices, 1)
+      check_eq(choices[1].value, nil)
+      vim.wait(10)
+      check_eq(#choices, 1)
+    end)
+  end)
+
   it('/で部分一致に絞り込みCtrl-lで解除する', function()
-    with_picker({ 'alpha', 'beta', 'gamma' }, { prompt = 'test:' }, function(handle)
-      check_true(press(handle.buf, 'n', '/'))
+    with_picker({ 'alpha', 'beta', 'gamma' }, { prompt = 'test:' }, function()
+      check_true(press_picker('n', '/'))
       local prompt_win = find_window('dsh-nvim-prompt')
       check_true(prompt_win ~= nil)
       local prompt_buf = vim.api.nvim_win_get_buf(prompt_win)
       vim.api.nvim_buf_set_lines(prompt_buf, 0, -1, false, { 'et' })
       check_true(press(prompt_buf, 'n', '<CR>'))
-      check_eq(lines_of(handle.win), { ' beta' })
-      check_eq(vim.api.nvim_win_get_config(handle.win).title, { { ' test: [et] ' } })
-      check_true(press(handle.buf, 'n', '<C-l>'))
-      check_eq(lines_of(handle.win), { ' alpha', ' beta', ' gamma' })
+      check_eq(lines_of(picker_win()), { ' beta' })
+      check_eq(vim.api.nvim_win_get_config(picker_win()).title, { { ' test: [et] ' } })
+      check_true(press_picker('n', '<C-l>'))
+      check_eq(lines_of(picker_win()), { ' alpha', ' beta', ' gamma' })
     end)
   end)
 
   it('絞り込みをキャンセルすると元の一覧を保つ', function()
-    with_picker({ 'a', 'b' }, { prompt = 'test:' }, function(handle)
-      press(handle.buf, 'n', '/')
-      local prompt_win = find_window('dsh-nvim-prompt')
-      local prompt_buf = vim.api.nvim_win_get_buf(prompt_win)
+    with_picker({ 'a', 'b' }, { prompt = 'test:' }, function()
+      press_picker('n', '/')
+      local prompt_buf = vim.api.nvim_win_get_buf(find_window('dsh-nvim-prompt'))
       vim.api.nvim_buf_set_lines(prompt_buf, 0, -1, false, { 'a' })
       check_true(press(prompt_buf, 'n', '<Esc>'))
-      check_eq(lines_of(handle.win), { ' a', ' b' })
-      check_eq(vim.api.nvim_win_get_config(handle.win).title, { { ' test: ' } })
+      check_eq(lines_of(picker_win()), { ' a', ' b' })
+      check_eq(vim.api.nvim_win_get_config(picker_win()).title, { { ' test: ' } })
     end)
   end)
 
   it('0件なら該当なしを出しEnterでは閉じない', function()
-    with_picker({ 'a' }, {}, function(handle, choices)
-      press(handle.buf, 'n', '/')
+    with_picker({ 'a' }, {}, function(choices)
+      press_picker('n', '/')
       local prompt_buf = vim.api.nvim_win_get_buf(find_window('dsh-nvim-prompt'))
       vim.api.nvim_buf_set_lines(prompt_buf, 0, -1, false, { 'zzz' })
       press(prompt_buf, 'n', '<CR>')
-      check_eq(lines_of(handle.win), { ' 該当なし' })
-      check_true(press(handle.buf, 'n', '<CR>'))
-      check_true(handle.is_valid())
+      check_eq(lines_of(picker_win()), { ' 該当なし' })
+      check_true(press_picker('n', '<CR>'))
+      check_true(picker_win() ~= nil)
       check_eq(#choices, 0)
-      press(handle.buf, 'n', '<Esc>')
+      press_picker('n', '<Esc>')
       check_eq(#choices, 1)
     end)
   end)
 
   it('空のitemsでも閉じるキーだけ効く', function()
-    with_picker({}, {}, function(handle, choices)
-      check_eq(lines_of(handle.win), { ' 該当なし' })
-      check_true(press(handle.buf, 'n', '<CR>'))
-      check_true(handle.is_valid())
+    with_picker({}, {}, function(choices)
+      check_eq(lines_of(picker_win()), { ' 該当なし' })
+      check_true(press_picker('n', '<CR>'))
+      check_true(picker_win() ~= nil)
       check_eq(#choices, 0)
-      check_true(press(handle.buf, 'n', '<Esc>'))
-      check_eq(handle.is_valid(), false)
+      check_true(press_picker('n', '<Esc>'))
+      check_eq(picker_win(), nil)
       check_eq(#choices, 1)
     end)
   end)

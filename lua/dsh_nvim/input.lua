@@ -6,11 +6,12 @@ local input = {}
 
 local PROMPT_NAME = 'dsh-nvim-prompt'
 
-function input.input(opts, on_confirm)
+function input.open(opts, on_confirm)
   opts = opts or {}
   local snacks_input = snacks.input()
   if snacks_input ~= nil then
-    return snacks_input(opts, on_confirm)
+    snacks_input(opts, on_confirm)
+    return
   end
   local default = type(opts.default) == 'string' and opts.default or ''
   local prompt = type(opts.prompt) == 'string' and opts.prompt or 'input:'
@@ -18,7 +19,7 @@ function input.input(opts, on_confirm)
   local finished = false
   local handle
   local function current_text()
-    return vim.api.nvim_buf_get_lines(handle.buf, 0, -1, false)[1] or ''
+    return table.concat(vim.api.nvim_buf_get_lines(handle.buf, 0, -1, false), '\n')
   end
   local function finish(text)
     if finished then
@@ -37,6 +38,10 @@ function input.input(opts, on_confirm)
     width = width,
     height = 1,
     close_keys = {},
+    win_options = { wrap = false },
+    on_close = function()
+      finish(nil)
+    end,
     highlights = {
       Normal = highlights.groups.input_normal,
       FloatBorder = highlights.groups.input_border,
@@ -69,7 +74,6 @@ function input.input(opts, on_confirm)
   vim.api.nvim_set_option_value('modifiable', true, { buf = handle.buf })
   vim.api.nvim_win_set_cursor(handle.win, { 1, #default })
   vim.cmd('startinsert!')
-  return handle
 end
 
 return input

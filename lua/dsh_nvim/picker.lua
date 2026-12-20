@@ -75,34 +75,46 @@ function picker.select(items, opts, on_choice)
   opts = opts or {}
   local snacks_picker = snacks.picker()
   if snacks_picker ~= nil then
-    return snacks_picker.select(items, opts, on_choice)
+    snacks_picker.select(items, opts, on_choice)
+    return
   end
+  local source = items or {}
   local state = {
-    items = items or {},
     visible = {},
-    selected = 1,
     filter = nil,
     finished = false,
     handle = nil,
-    opts = opts,
-    width = MIN_WIDTH,
   }
   local prompt = type(opts.prompt) == 'string' and opts.prompt or 'select:'
   local namespace = vim.api.nvim_create_namespace(MARKS_NAMESPACE)
 
   local function refresh()
     state.visible = {}
-    for index, item in ipairs(state.items) do
+    for index, item in ipairs(source) do
       if matches(entry_of(item, index, opts), state.filter) then
         state.visible[#state.visible + 1] = { item = item, index = index }
       end
     end
-    if state.selected > #state.visible then
-      state.selected = #state.visible
+  end
+
+  local function set_cursor(row)
+    if state.handle == nil or not state.handle.is_valid() or #state.visible == 0 then
+      return nil
     end
-    if state.selected < 1 then
-      state.selected = 1
+    local target = math.max(1, math.min(#state.visible, row))
+    pcall(vim.api.nvim_win_set_cursor, state.handle.win, { target, 0 })
+    return target
+  end
+
+  local function cursor_row()
+    if state.handle == nil or not state.handle.is_valid() then
+      return 1
     end
+    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, state.handle.win)
+    if not ok or type(cursor) ~= 'table' or type(cursor[1]) ~= 'number' then
+      return 1
+    end
+    return cursor[1]
   end
 
   local function draw()
@@ -125,7 +137,7 @@ function picker.select(items, opts, on_choice)
         { group = highlights.groups.picker_empty, start = 0, finish = #lines[1] },
       }
     end
-    state.width = math.min(math.max(MIN_WIDTH, width), math.max(MIN_WIDTH, vim.o.columns - 4))
+    local target_width = math.min(math.max(MIN_WIDTH, width), math.max(MIN_WIDTH, vim.o.columns - 4))
     handle.set_lines(lines)
     vim.api.nvim_buf_clear_namespace(handle.buf, namespace, 0, -1)
     for row, marks in ipairs(row_marks) do
@@ -136,30 +148,21 @@ function picker.select(items, opts, on_choice)
         })
       end
     end
-    handle.resize(state.width, math.min(#lines, MAX_HEIGHT))
+    handle.resize(target_width, math.min(#lines, MAX_HEIGHT))
     local title = ' ' .. prompt .. ' '
     if state.filter ~= nil and state.filter ~= '' then
       title = ' ' .. prompt .. ' [' .. state.filter .. '] '
     end
     handle.set_title(title)
-    pcall(vim.api.nvim_win_set_cursor, handle.win, { state.selected, 0 })
+    set_cursor(cursor_row())
   end
 
   local function move(delta)
-    if #state.visible == 0 then
-      return
-    end
-    local selected = math.max(1, math.min(#state.visible, state.selected + delta))
-    state.selected = selected
-    pcall(vim.api.nvim_win_set_cursor, state.handle.win, { selected, 0 })
+    set_cursor(cursor_row() + delta)
   end
 
-  local function jump(selected)
-    if #state.visible == 0 then
-      return
-    end
-    state.selected = math.max(1, math.min(#state.visible, selected))
-    pcall(vim.api.nvim_win_set_cursor, state.handle.win, { state.selected, 0 })
+  local function jump(row)
+    set_cursor(row)
   end
 
   local function finish(item)
@@ -172,7 +175,7 @@ function picker.select(items, opts, on_choice)
   end
 
   local function choose()
-    local visible = state.visible[state.selected]
+    local visible = state.visible[cursor_row()]
     if visible == nil then
       return
     end
@@ -184,12 +187,11 @@ function picker.select(items, opts, on_choice)
   end
 
   local function open_filter()
-    input_ui.input({ prompt = '絞り込み: ', default = state.filter or '' }, function(text)
+    input_ui.open({ prompt = '絞り込み: ', default = state.filter or '' }, function(text)
       if text == nil then
         return
       end
       state.filter = text ~= '' and text or nil
-      state.selected = 1
       refresh()
       draw()
       if state.handle ~= nil and state.handle.is_valid() then
@@ -200,22 +202,23 @@ function picker.select(items, opts, on_choice)
 
   local function clear_filter()
     state.filter = nil
-    state.selected = 1
     refresh()
     draw()
   end
 
   refresh()
-  local height = math.min(math.max(#state.items, 1), MAX_HEIGHT)
   state.handle = float.open({
     lines = {},
-    title = prompt,
+    title = ' ' .. prompt .. ' ',
     footer = ' j/k 移動  / 絞り込み  <CR> 選択  <Esc> 閉じる ',
     name = PICKER_NAME,
     width = MIN_WIDTH,
-    height = height,
+    height = math.min(math.max(#source, 1), MAX_HEIGHT),
     close_keys = {},
     win_options = { cursorline = true, wrap = false },
+    on_close = function()
+      finish(nil)
+    end,
     highlights = {
       Normal = highlights.groups.picker_normal,
       FloatBorder = highlights.groups.picker_border,
@@ -262,13 +265,13 @@ function picker.select(items, opts, on_choice)
       },
       { lhs = '<CR>', callback = choose },
       { lhs = '<Esc>', callback = cancel },
+      { lhs = '<C-c>', callback = cancel },
       { lhs = 'q', callback = cancel },
       { lhs = '/', callback = open_filter },
       { lhs = '<C-l>', callback = clear_filter },
     },
   })
   draw()
-  return state.handle
 end
 
 return picker

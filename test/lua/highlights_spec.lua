@@ -24,6 +24,9 @@ describe('highlights', function()
       'DshNvimStatusError',
       'DshNvimStatusContext',
       'DshNvimStatusSpeed',
+      'DshNvimSessionPending',
+      'DshNvimSessionBusy',
+      'DshNvimSessionIdle',
       'DshNvimToolHeader',
       'DshNvimToolRunning',
       'DshNvimToolDone',
@@ -80,6 +83,15 @@ describe('highlights', function()
     )
   end)
 
+  it('ColorSchemeでユーザー行の背景の上書きを消さない', function()
+    local marker = 0x654321
+    local saved_line = vim.api.nvim_get_hl(0, { name = 'DshNvimUserLine' })
+    vim.api.nvim_set_hl(0, 'DshNvimUserLine', { bg = marker })
+    vim.cmd('doautocmd ColorScheme')
+    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserLine' }).bg, marker)
+    restore_hl('DshNvimUserLine', saved_line)
+  end)
+
   it('色の無い候補をアクセントに選ばない', function()
     local saved_info = vim.api.nvim_get_hl(0, { name = 'DiagnosticInfo' })
     vim.api.nvim_set_hl(0, 'DiagnosticInfo', {})
@@ -88,8 +100,16 @@ describe('highlights', function()
     local warn_fg = vim.api.nvim_get_hl(0, { name = 'DiagnosticWarn', link = false }).fg
     restore_hl('DiagnosticInfo', saved_info)
     vim.cmd('doautocmd ColorScheme')
-    vim.api.nvim_del_augroup_by_name('dsh_nvim_user_highlights')
+    local saved_autocmds = vim.api.nvim_get_autocmds({ group = 'dsh_nvim_user_highlights' })
+    vim.api.nvim_clear_autocmds({ group = 'dsh_nvim_user_highlights' })
     check_true(sign_fg ~= nil)
     check_eq(sign_fg, warn_fg)
+    for _, autocmd in ipairs(saved_autocmds) do
+      vim.api.nvim_create_autocmd(autocmd.event, {
+        group = 'dsh_nvim_user_highlights',
+        pattern = autocmd.pattern,
+        callback = autocmd.callback,
+      })
+    end
   end)
 end)

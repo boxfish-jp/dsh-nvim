@@ -298,6 +298,8 @@ DshNvimFloatNormal    フロートの背景。既定は NormalFloat。
 DshNvimFloatBorder    フロートの枠。既定は FloatBorder。
 DshNvimFloatTitle     フロートのタイトル。既定は Title。
 DshNvimFloatFooter    フロートのフッター。既定は Comment。
+DshNvimPickerNormal   選択画面の背景。既定は NormalFloat。
+DshNvimPickerBorder   選択画面の枠。既定は FloatBorder。
 DshNvimPickerTitle    選択画面のタイトル。既定は Title。
 DshNvimPickerFooter   選択画面のフッター。既定は Comment。
 DshNvimPickerIcon     行のアイコン。既定は Special。
@@ -337,5 +339,8 @@ DshNvimStatusError    エラーの状態。既定は DiagnosticError。
 DshNvimStatusUnknown  状態が無いとき。既定は Comment。
 DshNvimStatusContext  コンテキスト使用量。既定は Comment。
 DshNvimStatusSpeed    生成速度。既定は Comment。
+DshNvimSessionPending 承認待ち・質問待ちのセッション。既定は DiagnosticWarn。
+DshNvimSessionBusy    実行中のセッション。既定は DiagnosticOk。
+DshNvimSessionIdle    待機中のセッション。既定は Comment。
 
  vim:tw=78:ts=8:ft=help:norl:

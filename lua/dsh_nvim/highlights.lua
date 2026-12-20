@@ -29,6 +29,9 @@ local GROUP_NAMES = {
   status_unknown = 'DshNvimStatusUnknown',
   status_context = 'DshNvimStatusContext',
   status_speed = 'DshNvimStatusSpeed',
+  session_pending = 'DshNvimSessionPending',
+  session_busy = 'DshNvimSessionBusy',
+  session_idle = 'DshNvimSessionIdle',
   tool_header = 'DshNvimToolHeader',
   tool_running = 'DshNvimToolRunning',
   tool_done = 'DshNvimToolDone',
@@ -76,6 +79,9 @@ local LINKS = {
   status_unknown = 'Comment',
   status_context = 'Comment',
   status_speed = 'Comment',
+  session_pending = 'DiagnosticWarn',
+  session_busy = 'DiagnosticOk',
+  session_idle = 'Comment',
   tool_header = 'Title',
   tool_running = 'DiagnosticWarn',
   tool_done = 'DiagnosticOk',
@@ -132,7 +138,7 @@ local function choose_user_accent()
 end
 
 local function apply_user_highlights(default)
-  vim.api.nvim_set_hl(0, USER_LINE_GROUP, { link = 'CursorLine', default = default })
+  vim.api.nvim_set_hl(0, USER_LINE_GROUP, { link = 'CursorLine', default = true })
   local accent = choose_user_accent()
   local accent_hl = resolved_hl(accent)
   local line_hl = resolved_hl(USER_LINE_GROUP)

@@ -1221,17 +1221,6 @@ local function speed_segment(session_state)
   return trimmed_decimal(speed) .. ' tok/s'
 end
 
-local function statusline_segments(session_state, now_ms)
-  if type(session_state) ~= 'table' then
-    return { turn_segment(session_state, now_ms) }
-  end
-  return { turn_segment(session_state, now_ms), context_segment(session_state), speed_segment(session_state) }
-end
-
-local function statusline_text(session_state, now_ms)
-  return table.concat(statusline_segments(session_state, now_ms), '  ')
-end
-
 local STATUS_GROUPS = {
   busy = highlights.groups.status_busy,
   idle = highlights.groups.status_idle,
@@ -1249,15 +1238,35 @@ local function turn_group(session_state)
   return highlights.groups.status_unknown
 end
 
-local function statusline_highlighted(session_state, now_ms)
+local function statusline_highlighted_segments(session_state, now_ms)
   if type(session_state) ~= 'table' then
-    return status_segment(turn_group(session_state), turn_segment(session_state, now_ms))
+    return { { group = turn_group(session_state), text = turn_segment(session_state, now_ms) } }
   end
-  return table.concat({
-    status_segment(turn_group(session_state), turn_segment(session_state, now_ms)),
-    status_segment(highlights.groups.status_context, context_segment(session_state)),
-    status_segment(highlights.groups.status_speed, speed_segment(session_state)),
-  }, '  ')
+  return {
+    { group = turn_group(session_state), text = turn_segment(session_state, now_ms) },
+    { group = highlights.groups.status_context, text = context_segment(session_state) },
+    { group = highlights.groups.status_speed, text = speed_segment(session_state) },
+  }
+end
+
+local function statusline_segments(session_state, now_ms)
+  local segments = {}
+  for index, segment in ipairs(statusline_highlighted_segments(session_state, now_ms)) do
+    segments[index] = segment.text
+  end
+  return segments
+end
+
+local function statusline_text(session_state, now_ms)
+  return table.concat(statusline_segments(session_state, now_ms), '  ')
+end
+
+local function statusline_highlighted(session_state, now_ms)
+  local parts = {}
+  for index, segment in ipairs(statusline_highlighted_segments(session_state, now_ms)) do
+    parts[index] = status_segment(segment.group, segment.text)
+  end
+  return table.concat(parts, '  ')
 end
 
 local function open_session_state()

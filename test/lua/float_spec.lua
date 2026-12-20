@@ -132,12 +132,52 @@ describe('float.open', function()
     check_eq(handle.is_valid(), false)
   end)
 
-  it('窓を手で閉じるとhandleが無効になる', function()
-    local handle = float.open({ lines = { 'x' } })
+  it('窓を手で閉じるとhandleが無効になりon_closeを一度だけ呼ぶ', function()
+    local closed = 0
+    local handle = float.open({
+      lines = { 'x' },
+      on_close = function()
+        closed = closed + 1
+      end,
+    })
     vim.api.nvim_win_close(handle.win, true)
+    check_eq(handle.win, nil)
     check_eq(handle.is_valid(), false)
+    check_eq(closed, 1)
     local ok = pcall(handle.close)
     check_true(ok)
+    check_eq(closed, 1)
+  end)
+
+  it('handle.closeでもon_closeを一度だけ呼ぶ', function()
+    local closed = 0
+    local handle = float.open({
+      lines = { 'x' },
+      on_close = function()
+        closed = closed + 1
+      end,
+    })
+    handle.close()
+    handle.close()
+    check_eq(closed, 1)
+  end)
+
+  it('同じバッファで閉じて開き直しても新しいaugroupを消さない', function()
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    local first = float.open({ buf = bufnr, lines = { 'a' } })
+    first.close()
+    local closed = 0
+    local second = float.open({
+      buf = bufnr,
+      lines = { 'b' },
+      on_close = function()
+        closed = closed + 1
+      end,
+    })
+    vim.wait(20)
+    vim.api.nvim_win_close(second.win, true)
+    check_eq(closed, 1)
+    vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
 
   it('set_linesで内容を差し替える', function()
@@ -161,6 +201,13 @@ describe('float.open', function()
     with_float({ lines = { 'x' }, title = ' before ' }, function(handle)
       handle.set_title(' after ')
       check_eq(vim.api.nvim_win_get_config(handle.win).title, { { ' after ' } })
+    end)
+  end)
+
+  it('長いタイトルを窓幅に切り詰める', function()
+    with_float({ lines = { 'x' }, width = 10, title = ' こんにちは世界 ' }, function(handle)
+      local title = vim.api.nvim_win_get_config(handle.win).title[1][1]
+      check_true(vim.fn.strdisplaywidth(title) <= 10)
     end)
   end)
 

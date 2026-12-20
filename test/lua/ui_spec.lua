@@ -899,6 +899,29 @@ describe('ui.render transcript marks', function()
     check_eq(marked_text(bufnr, marks[1]), '…')
   end)
 
+  it('日本語の行でもバイト位置でextmarkを置く', function()
+    local bufnr = rendered({
+      {
+        kind = 'tool',
+        id = 'tool:1',
+        seq = 1,
+        name = 'bash',
+        status = 'done',
+        args = '{"command":"日本語のコマンド"}',
+        text = '',
+      },
+      { kind = 'notice', id = 'n1', seq = 2, level = 'warn', text = '注意' },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(marks[1].group, 'DshNvimToolHeader')
+    check_eq(marks[1].start, 1)
+    check_eq(marked_text(bufnr, marks[1]), '- bash: 日本語のコマンド (done)')
+    check_eq(marks[2].group, 'DshNvimToolDone')
+    check_eq(marked_text(bufnr, marks[2]), '(done)')
+    check_eq(marks[3].group, 'DshNvimNoticeWarn')
+    check_eq(marked_text(bufnr, marks[3]), '! [warn]')
+  end)
+
   it('ユーザー行のextmarkとは別のnamespaceに置く', function()
     local bufnr = rendered({
       { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
