@@ -146,6 +146,23 @@ local function scroll_bottom()
   end
   local last_col = last_column(layout.last_line)
   vim.api.nvim_win_call(hist_win, function()
+    local function topline_above(lnum, rows)
+      local remaining = rows
+      local current = lnum - 1
+      while current >= 1 and remaining > 0 do
+        local fold_start = vim.fn.foldclosed(current)
+        if fold_start ~= -1 then
+          remaining = remaining - 1
+          current = fold_start - 1
+        else
+          local text = vim.api.nvim_buf_get_lines(layout.buf, current - 1, current, false)[1] or ''
+          local display = math.max(1, math.ceil(vim.fn.strdisplaywidth(text) / layout.width))
+          remaining = remaining - display
+          current = current - 1
+        end
+      end
+      return current + 1
+    end
     local reserve = math.min(bottom_reserve(), math.max(0, layout.height - 1))
     if layout.rows > layout.height - reserve then
       local skipcol =
@@ -160,6 +177,10 @@ local function scroll_bottom()
     vim.api.nvim_win_set_cursor(hist_win, { layout.count, last_col })
     if vim.fn.winsaveview().skipcol == head_skipcol then
       vim.api.nvim_win_set_cursor(hist_win, { layout.count, 0 })
+    end
+    local fold_start = vim.fn.foldclosed(layout.count)
+    if reserve > 0 and fold_start ~= -1 then
+      vim.fn.winrestview({ topline = topline_above(fold_start, layout.height - reserve - 1), skipcol = 0 })
     end
   end)
 end
@@ -366,6 +387,7 @@ local suppress_panel_close = false
 local function hide_panel_window(dismissed)
   if dismissed and panel_state ~= nil then
     panel_state.dismissed = true
+    panel_state.custom = false
   end
   if panel_window_valid() then
     suppress_panel_close = true
@@ -628,6 +650,9 @@ local function draw_panel_impl()
   decorate_panel(marks, lines)
   pcall(vim.api.nvim_win_set_cursor, panel_win, { cursor, 0 })
   apply_history_padding()
+  if follow then
+    scroll_bottom()
+  end
 end
 
 local function panel_down()
@@ -1349,6 +1374,9 @@ local function draw_queue_panel()
     reposition_panel(true)
   end
   apply_history_padding()
+  if follow then
+    scroll_bottom()
+  end
 end
 
 local function close_queue_panel()
@@ -1357,6 +1385,9 @@ local function close_queue_panel()
     queue_panel_float = nil
     reposition_panel()
     apply_history_padding()
+    if follow then
+      scroll_bottom()
+    end
     return
   end
   local focused = vim.api.nvim_get_current_win() == queue_panel_win
@@ -1368,6 +1399,9 @@ local function close_queue_panel()
   end
   reposition_panel()
   apply_history_padding()
+  if follow then
+    scroll_bottom()
+  end
 end
 
 local function queue_panel_selected()
@@ -1581,7 +1615,10 @@ local function send_from_input(bufnr)
     return
   end
   local custom_state = panel_state
-  local custom_answer = custom_state ~= nil and custom_state.custom and interaction.is_question(custom_state.request)
+  local custom_answer = custom_state ~= nil
+    and custom_state.custom
+    and not custom_state.dismissed
+    and interaction.is_question(custom_state.request)
   if custom_answer then
     if text:find('%S') == nil then
       clear_input(captured)
@@ -2379,6 +2416,10 @@ vim.api.nvim_create_autocmd('WinResized', {
   callback = function()
     if input_float_valid() then
       input_float.resize(input_width(), INPUT_HEIGHT)
+    end
+    if chat_tab_current() then
+      draw_panel()
+      draw_queue_panel()
     end
     if not win_valid(hist_win) then
       return

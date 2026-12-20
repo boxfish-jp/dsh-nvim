@@ -50,6 +50,18 @@ local function truncate_to_width(text, width)
   return vim.fn.strcharpart(text, 0, kept)
 end
 
+local function single_line(text)
+  return (tostring(text):gsub('[\r\n]+', ' '))
+end
+
+local function single_lines(lines)
+  local normalized = {}
+  for index, line in ipairs(lines or {}) do
+    normalized[index] = single_line(line)
+  end
+  return normalized
+end
+
 local function compute(state)
   local width = state.width or math.max(MIN_WIDTH, max_line_width(state.lines))
   local height = state.height or math.max(1, #state.lines)
@@ -125,10 +137,7 @@ end
 
 function float.open(opts)
   opts = opts or {}
-  local lines = {}
-  for index, line in ipairs(opts.lines or {}) do
-    lines[index] = line
-  end
+  local lines = single_lines(opts.lines)
   local buf = opts.buf
   if buf == nil or not vim.api.nvim_buf_is_valid(buf) then
     buf = vim.api.nvim_create_buf(false, true)
@@ -206,6 +215,7 @@ function float.open(opts)
     if not handle.is_valid() then
       return
     end
+    new_lines = single_lines(new_lines)
     state.lines = new_lines
     vim.api.nvim_set_option_value('modifiable', true, { buf = handle.buf })
     vim.api.nvim_buf_set_lines(handle.buf, 0, -1, false, new_lines)

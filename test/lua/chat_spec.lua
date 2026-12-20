@@ -2118,6 +2118,135 @@ describe('chat pending panel', function()
     check_eq(responded, { { id = 'a8', outcome = 'allowed-once' } })
   end)
 
+  it('改行を含む理由を1行にまとめて描く', function()
+    panel_request = {
+      kind = 'approval',
+      id = 'an',
+      sessionId = 's1',
+      toolName = 'bash',
+      reason = '一行目\n二行目',
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local ok, err = pcall(chat.on_pending)
+    if not ok then
+      error(err, 2)
+    end
+    check_eq(panel_lines()[2], '一行目 二行目')
+    panel_request = nil
+  end)
+
+  it('パネルを開くと最終行がパネルの上に見える', function()
+    panel_request = { kind = 'approval', id = 'ap', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    local lines = {}
+    for i = 1, 100 do
+      lines[i] = 'line ' .. i
+    end
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist = chat_wins()
+    chat.on_pending()
+    local panel = panel_wins()
+    check_true(panel ~= nil)
+    local last = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(hist))
+    local last_row = vim.fn.screenpos(hist, last, 1).row
+    local panel_top = vim.api.nvim_win_get_position(panel)[1] + 1
+    check_true(last_row > 0)
+    check_true(last_row < panel_top)
+    panel_request = nil
+  end)
+
+  it('畳まれた最終行でもパネルの上に余白が残る', function()
+    panel_request = { kind = 'approval', id = 'af', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    local lines = {}
+    local kinds = {}
+    for i = 1, 30 do
+      lines[i] = 'line ' .. i
+      kinds[i] = 'other'
+    end
+    lines[31] = '- [tool bash (done)]'
+    kinds[31] = 'fold_head'
+    for i = 32, 40 do
+      lines[i] = '  out' .. i
+      kinds[i] = 'fold_body'
+    end
+    transcript_buf = make_transcript(lines)
+    vim.b[transcript_buf].dsh_line_kinds = kinds
+    chat.open()
+    local hist = chat_wins()
+    chat.on_pending()
+    local panel = panel_wins()
+    check_true(panel ~= nil)
+    local fold_row = vim.fn.screenpos(hist, 31, 1).row
+    local panel_top = vim.api.nvim_win_get_position(panel)[1] + 1
+    check_true(fold_row > 0)
+    check_true(fold_row < panel_top)
+    panel_request = nil
+  end)
+
+  it('自由入力を後回しにすると:wは通常送信になる', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qc',
+      sessionId = 's1',
+      questions = { { id = 'qq', question = '自由?', options = { { label = 'A' } } } },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', '<Esc>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '通常メッセージ' })
+    vim.cmd('write')
+    check_eq(responded, {})
+    check_eq(submitted, { '通常メッセージ' })
+    panel_request = nil
+  end)
+
+  it('WinResizedでパネルの位置を追随する', function()
+    panel_request = { kind = 'approval', id = 'ar', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local saved_columns = vim.o.columns
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local before = vim.api.nvim_win_get_config(panel_wins()).col
+    local ok, err = pcall(function()
+      vim.o.columns = saved_columns + 40
+      vim.cmd('wincmd =')
+      vim.api.nvim_exec_autocmds('WinResized', {})
+      check_true(vim.api.nvim_win_get_config(panel_wins()).col ~= before)
+    end)
+    vim.o.columns = saved_columns
+    vim.cmd('wincmd =')
+    panel_request = nil
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
   it('複数質問の途中項目を自由入力しても送らず次の質問へ進む', function()
     panel_request = {
       kind = 'question',
