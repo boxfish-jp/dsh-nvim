@@ -1,3 +1,7 @@
+local support = require('support')
+local close_extra_tabs = support.close_extra_tabs
+local status_line = support.status_line
+
 local submitted
 local submit_result
 local defer_submit
@@ -21,17 +25,6 @@ local queue_action_error
 local queue_state
 local defer_queue_action
 local pending_queue_action_cb
-
-local function close_extra_tabs()
-  local tabs = vim.api.nvim_list_tabpages()
-  for i = #tabs, 2, -1 do
-    vim.api.nvim_set_current_tabpage(tabs[i])
-    vim.cmd('tabclose')
-  end
-  if tabs[1] ~= nil then
-    vim.api.nvim_set_current_tabpage(tabs[1])
-  end
-end
 
 local function make_transcript(lines)
   local buf = vim.api.nvim_create_buf(false, true)
@@ -164,14 +157,6 @@ local function chat_wins()
     end
   end
   return hist, input, zone
-end
-
-local function status_line(parts)
-  local segments = {}
-  for _, part in ipairs(parts) do
-    segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
-  end
-  return table.concat(segments, '  ')
 end
 
 local function keymap_of(bufnr, mode, lhs)

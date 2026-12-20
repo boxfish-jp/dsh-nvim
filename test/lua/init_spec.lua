@@ -1,19 +1,12 @@
+local support = require('support')
+local close_extra_tabs = support.close_extra_tabs
+local status_line = support.status_line
+
 package.loaded['dsh_nvim.bridge'] = nil
 package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
 local ui = require('dsh_nvim.ui')
-
-local function close_extra_tabs()
-  local tabs = vim.api.nvim_list_tabpages()
-  for i = #tabs, 2, -1 do
-    vim.api.nvim_set_current_tabpage(tabs[i])
-    vim.cmd('tabclose')
-  end
-  if tabs[1] ~= nil then
-    vim.api.nvim_set_current_tabpage(tabs[1])
-  end
-end
 
 local function check_padded_line(bufnr, lnum, text, right_aligned)
   local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
@@ -174,14 +167,6 @@ end
 local function float_title(winid)
   local title = vim.api.nvim_win_get_config(winid).title
   return title ~= nil and title[1][1] or ''
-end
-
-local function status_line(parts)
-  local segments = {}
-  for _, part in ipairs(parts) do
-    segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
-  end
-  return table.concat(segments, '  ')
 end
 
 describe('init connect', function()
