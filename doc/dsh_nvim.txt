@@ -361,6 +361,7 @@ DshNvimStreaming      生成中の「…」。既定は Comment（italic）。
 DshNvimWinbarNormal   winbar の地。既定は WinBar。
 DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
 DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
+DshNvimHistoryCursor  履歴のカーソル。既定は Normal（カーソルを見せない）。
 DshNvimStatusNormal   statusline の地。既定は StatusLine。
 DshNvimStatusBusy     実行中の状態。既定は DiagnosticWarn。
 DshNvimStatusIdle     待機中の状態。既定は DiagnosticOk。
