@@ -10,6 +10,7 @@ let
       vimPlugins.plenary-nvim
       vimPlugins.nui-nvim
       vimPlugins.nvim-web-devicons
+      vimPlugins.snacks-nvim
     ];
     wrapRc = true;
     wrapperArgs = [
@@ -23,6 +24,11 @@ let
     luaRcContent = ''
       vim.g.mapleader = ' '
       vim.g.have_nerd_font = true
+      require('snacks').setup({
+        input = { enabled = true },
+        picker = { enabled = true, ui_select = true },
+        notifier = { enabled = true },
+      })
       require('dsh_nvim').setup({
         node_cmd = '${node}',
         bridge_entry = '${entry}',

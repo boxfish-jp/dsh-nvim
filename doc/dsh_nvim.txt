@@ -79,6 +79,9 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 一覧をツリーで見る構成は `nix run .#full` で起動する。
 `nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
+`nix run .#full` には snacks.nvim が同梱され、選択画面と入力プロンプトに
+snacks の UI を使う。これは wrapper の設定で、プラグイン本体は
+vim.ui.select / vim.ui.input を上書きしない。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
 `nix run .#full` では `<leader>e`（space+e）でツリーを開閉し、
 `<leader>D`（space+D）で DSH コマンドの一覧を開きます。
