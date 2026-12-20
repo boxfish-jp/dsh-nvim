@@ -93,22 +93,34 @@ end
 
 local history_padding_ns = vim.api.nvim_create_namespace('dsh_nvim_history_padding')
 
+local function history_layout()
+  if not win_valid(hist_win) then
+    return nil
+  end
+  local bufnr = history_buffer()
+  local count = vim.api.nvim_buf_line_count(bufnr)
+  if count == 0 then
+    return nil
+  end
+  local last_line = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ''
+  local wininfo = vim.fn.getwininfo(hist_win)[1]
+  local width = math.max(1, vim.api.nvim_win_get_width(hist_win) - (wininfo ~= nil and wininfo.textoff or 0))
+  local height = vim.api.nvim_win_get_height(hist_win)
+  local rows = math.max(1, math.ceil(vim.fn.strdisplaywidth(last_line) / width))
+  return { buf = bufnr, count = count, last_line = last_line, width = width, height = height, rows = rows }
+end
+
 local function apply_history_padding()
   if not win_valid(hist_win) then
     return
   end
   local bufnr = history_buffer()
   vim.api.nvim_buf_clear_namespace(bufnr, history_padding_ns, 0, -1)
-  local count = vim.api.nvim_buf_line_count(bufnr)
-  if count == 0 then
+  local layout = history_layout()
+  if layout == nil then
     return
   end
-  local height = vim.api.nvim_win_get_height(hist_win)
-  local wininfo = vim.fn.getwininfo(hist_win)[1]
-  local text_width = math.max(1, vim.api.nvim_win_get_width(hist_win) - (wininfo ~= nil and wininfo.textoff or 0))
-  local last_line = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ''
-  local last_rows = math.max(1, math.ceil(vim.fn.strdisplaywidth(last_line) / text_width))
-  local reserve = math.min(bottom_reserve(), math.max(0, height - last_rows - 1))
+  local reserve = math.min(bottom_reserve(), math.max(0, layout.height - layout.rows - 1))
   local virt_lines = {}
   for index = 1, reserve do
     virt_lines[index] = { { ' ', 'Normal' } }
@@ -116,7 +128,7 @@ local function apply_history_padding()
   if #virt_lines == 0 then
     return
   end
-  vim.api.nvim_buf_set_extmark(bufnr, history_padding_ns, count - 1, 0, { virt_lines = virt_lines })
+  vim.api.nvim_buf_set_extmark(bufnr, history_padding_ns, layout.count - 1, 0, { virt_lines = virt_lines })
 end
 
 local function last_column(line)
@@ -128,34 +140,26 @@ local function last_column(line)
 end
 
 local function scroll_bottom()
-  if not win_valid(hist_win) then
+  local layout = history_layout()
+  if layout == nil then
     return
   end
-  local bufnr = history_buffer()
-  local count = history_line_count()
-  if count == 0 then
-    return
-  end
-  local last_line = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ''
-  local last_col = last_column(last_line)
+  local last_col = last_column(layout.last_line)
   vim.api.nvim_win_call(hist_win, function()
-    local height = vim.api.nvim_win_get_height(hist_win)
-    local info = vim.fn.getwininfo(hist_win)[1]
-    local width = math.max(1, vim.api.nvim_win_get_width(hist_win) - (info ~= nil and info.textoff or 0))
-    local reserve = math.min(bottom_reserve(), math.max(0, height - 1))
-    local rows = math.max(1, math.ceil(vim.fn.strdisplaywidth(last_line) / width))
-    if rows > height - reserve then
-      local skipcol = math.max(0, vim.fn.strdisplaywidth(last_line) - (height - reserve - 1) * width)
-      vim.api.nvim_win_set_cursor(hist_win, { count, last_col })
-      vim.fn.winrestview({ topline = count, skipcol = skipcol })
+    local reserve = math.min(bottom_reserve(), math.max(0, layout.height - 1))
+    if layout.rows > layout.height - reserve then
+      local skipcol =
+        math.max(0, vim.fn.strdisplaywidth(layout.last_line) - (layout.height - reserve - 1) * layout.width)
+      vim.api.nvim_win_set_cursor(hist_win, { layout.count, last_col })
+      vim.fn.winrestview({ topline = layout.count, skipcol = skipcol })
       return
     end
-    vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+    vim.api.nvim_win_set_cursor(hist_win, { layout.count, 0 })
     vim.cmd('normal! zb')
     local head_skipcol = vim.fn.winsaveview().skipcol
-    vim.api.nvim_win_set_cursor(hist_win, { count, last_col })
+    vim.api.nvim_win_set_cursor(hist_win, { layout.count, last_col })
     if vim.fn.winsaveview().skipcol == head_skipcol then
-      vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
+      vim.api.nvim_win_set_cursor(hist_win, { layout.count, 0 })
     end
   end)
 end
