@@ -903,12 +903,12 @@ local function open_panel_for(request)
   return true
 end
 
-local function reposition_panel()
-  if not panel_visible() then
+local function reposition_panel(force)
+  if not panel_visible() or not chat_tab_current() then
     return
   end
   local target = queue_anchor_win() or input_win
-  if panel_anchor == target then
+  if not force and panel_anchor == target then
     return
   end
   local state = panel_state
@@ -1212,10 +1212,15 @@ local function draw_queue_panel()
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
     vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
   end
-  queue_panel_float.resize(queue_panel_width(lines), math.max(1, math.min(#lines, QUEUE_PANEL_MAX_LINES)))
+  local previous_height = vim.api.nvim_win_get_height(queue_panel_win)
+  local next_height = math.max(1, math.min(#lines, QUEUE_PANEL_MAX_LINES))
+  queue_panel_float.resize(queue_panel_width(lines), next_height)
   local cursor = vim.api.nvim_win_get_cursor(queue_panel_win)
   if cursor[1] ~= selected then
     pcall(vim.api.nvim_win_set_cursor, queue_panel_win, { selected, 0 })
+  end
+  if previous_height ~= next_height then
+    reposition_panel(true)
   end
   apply_history_padding()
 end
@@ -1225,6 +1230,7 @@ local function close_queue_panel()
     queue_panel_win = nil
     queue_panel_float = nil
     reposition_panel()
+    apply_history_padding()
     return
   end
   local focused = vim.api.nvim_get_current_win() == queue_panel_win
@@ -1235,6 +1241,7 @@ local function close_queue_panel()
     vim.api.nvim_set_current_win(input_win)
   end
   reposition_panel()
+  apply_history_padding()
 end
 
 local function queue_panel_selected()
@@ -2077,6 +2084,7 @@ vim.api.nvim_create_autocmd('TabEnter', {
       rerender_history()
       sync_panel_with_pending(true)
       chat.refresh_queue()
+      reposition_panel()
     end
   end,
 })

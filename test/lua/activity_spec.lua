@@ -58,6 +58,20 @@ local function run(fn)
   end
 end
 
+local function with_open_session(id, fn)
+  local saved = package.loaded['dsh_nvim']
+  package.loaded['dsh_nvim'] = {
+    open_session_id = function()
+      return id
+    end,
+  }
+  local ok, err = pcall(fn)
+  package.loaded['dsh_nvim'] = saved
+  if not ok then
+    error(err, 2)
+  end
+end
+
 describe('activity window', function()
   it('右に非フロートの全高な分割で開き、フォーカスを奪わない', function()
     run(function()
@@ -126,10 +140,12 @@ describe('activity window', function()
 
   it('親を持つセッションを開いている間は実行中0件でも表示する', function()
     run(function()
-      activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
-      local win = activity._test.window()
-      check_true(win ~= nil and vim.api.nvim_win_is_valid(win))
-      check_eq(activity._test.mode(), 'auto')
+      with_open_session('child', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+        local win = activity._test.window()
+        check_true(win ~= nil and vim.api.nvim_win_is_valid(win))
+        check_eq(activity._test.mode(), 'auto')
+      end)
     end)
   end)
 
@@ -142,23 +158,62 @@ describe('activity window', function()
 
   it('suppressedのまま同じセッションへ再適用しても閉じたままにする', function()
     run(function()
-      activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+      with_open_session('child', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+      end)
       activity.close()
       check_eq(activity._test.window(), nil)
-      activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
-      check_eq(activity._test.window(), nil)
-      check_eq(activity._test.mode(), 'suppressed')
+      with_open_session('child', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+        check_eq(activity._test.window(), nil)
+        check_eq(activity._test.mode(), 'suppressed')
+      end)
     end)
   end)
 
   it('suppressedのまま別の子セッションへ移ると再表示する', function()
     run(function()
-      activity.apply({ sessionId = 'child1', parent = 'root', rows = {} })
+      with_open_session('child1', function()
+        activity.apply({ sessionId = 'child1', parent = 'root', rows = {} })
+      end)
       activity.close()
       check_eq(activity._test.window(), nil)
-      activity.apply({ sessionId = 'child2', parent = 'root', rows = {} })
-      check_true(activity._test.window() ~= nil)
-      check_eq(activity._test.mode(), 'auto')
+      with_open_session('child2', function()
+        activity.apply({ sessionId = 'child2', parent = 'root', rows = {} })
+        check_true(activity._test.window() ~= nil)
+        check_eq(activity._test.mode(), 'auto')
+      end)
+    end)
+  end)
+
+  it('開いているセッションと一致しないsnapshotではparentを根拠に表示しない', function()
+    run(function()
+      with_open_session('other', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+        check_eq(activity._test.window(), nil)
+      end)
+      with_open_session('child', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+        check_true(activity._test.window() ~= nil)
+      end)
+    end)
+  end)
+
+  it('裏タブでの更新からチャットタブへ戻ると一覧を出す', function()
+    run(function()
+      local chat_tab_page = vim.api.nvim_get_current_tabpage()
+      vim.cmd('tabnew')
+      with_open_session('child', function()
+        activity.apply({ sessionId = 'child', parent = 'root', rows = {} })
+        check_eq(activity._test.window(), nil)
+      end)
+      vim.api.nvim_set_current_tabpage(chat_tab_page)
+      vim.api.nvim_exec_autocmds('WinEnter', {})
+      with_open_session('child', function()
+        check_true(vim.wait(500, function()
+          return activity._test.window() ~= nil
+        end))
+      end)
     end)
   end)
 

@@ -75,8 +75,17 @@ local function running_count()
   return count
 end
 
+local function belongs_to_open_session()
+  local app = require('dsh_nvim')
+  if type(app.open_session_id) ~= 'function' then
+    return false
+  end
+  local ok, open_id = pcall(app.open_session_id)
+  return ok and snapshot.sessionId ~= nil and snapshot.sessionId == open_id
+end
+
 local function should_auto_show()
-  return running_count() > 0 or snapshot.parent ~= nil
+  return running_count() > 0 or (snapshot.parent ~= nil and belongs_to_open_session())
 end
 
 local function apply_highlights(force)

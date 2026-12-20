@@ -64,6 +64,20 @@ describe('highlights', function()
     end
   end)
 
+  it('ColorSchemeでthinkingの色を解決し直す', function()
+    local saved_comment = vim.api.nvim_get_hl(0, { name = 'Comment' })
+    local ok, err = pcall(function()
+      vim.api.nvim_set_hl(0, 'Comment', { fg = 0x112233 })
+      vim.cmd('doautocmd ColorScheme')
+      check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimThinking', link = false }).fg, 0x112233)
+    end)
+    restore_hl('Comment', saved_comment)
+    vim.cmd('doautocmd ColorScheme')
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
   it('既にあるユーザー定義をdefaultで上書きしない', function()
     local marker = 0x123456
     local saved_text_hl = vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' })

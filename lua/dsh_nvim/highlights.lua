@@ -169,20 +169,42 @@ local function options_for(source)
   return options
 end
 
-local function apply_ui_highlights()
+local applied = {}
+
+local function apply_ui_highlights(force)
   for key, name in pairs(GROUP_NAMES) do
-    local options = options_for(LINKS[key])
-    options.default = true
+    local source = LINKS[key]
+    local options = options_for(source)
+    local applied_now = false
+    if not force then
+      options.default = true
+      applied_now = vim.fn.hlexists(name) == 0
+    elseif type(source) ~= 'table' then
+      options.default = true
+    else
+      local previous = applied[key]
+      local current = vim.api.nvim_get_hl(0, { name = name, link = false })
+      if previous ~= nil and current.fg == previous.fg and (current.italic or false) == (previous.italic or false) then
+        options.default = false
+        applied_now = true
+      else
+        options.default = true
+        applied_now = vim.fn.hlexists(name) == 0
+      end
+    end
     vim.api.nvim_set_hl(0, name, options)
+    if applied_now then
+      applied[key] = { fg = options.fg, italic = options.italic }
+    end
   end
 end
 
 function highlights.apply()
-  apply_ui_highlights()
+  apply_ui_highlights(true)
   apply_user_highlights(false)
 end
 
-apply_ui_highlights()
+apply_ui_highlights(false)
 apply_user_highlights(true)
 
 vim.api.nvim_create_autocmd('ColorScheme', {

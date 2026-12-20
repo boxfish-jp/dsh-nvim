@@ -717,20 +717,25 @@ describe('chat window', function()
     check_eq(chat.is_open(), false)
   end)
 
-  it('履歴の窓を閉じても入力フロートと設定を片付ける', function()
+  it('履歴の窓を閉じると入力フロートも閉じる', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     chat.open()
     local hist, input = chat_wins()
     vim.cmd('belowright split')
     local spare = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_close(hist, true)
-    check_true(vim.wait(1000, function()
-      return not vim.api.nvim_win_is_valid(input)
-    end))
-    check_eq(chat.is_open(), false)
+    local ok, err = pcall(function()
+      vim.api.nvim_win_close(hist, true)
+      check_true(vim.wait(1000, function()
+        return not vim.api.nvim_win_is_valid(input)
+      end))
+      check_eq(chat.is_open(), false)
+    end)
     if vim.api.nvim_win_is_valid(spare) then
       vim.api.nvim_win_close(spare, true)
+    end
+    if not ok then
+      error(err, 2)
     end
   end)
 
@@ -1476,6 +1481,57 @@ describe('chat pending panel', function()
     check_true(panel_wins() ~= nil)
     chat.refresh_queue()
     check_eq(queue_wins(), nil)
+    panel_request = nil
+  end)
+
+  it('キューの行数が増えると承認パネルも上へ動く', function()
+    panel_request = { kind = 'approval', id = 'aqh', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.open_queue_panel()
+    chat.on_pending()
+    local first = panel_wins()
+    check_true(first ~= nil)
+    local row_before = vim.api.nvim_win_get_config(first).row
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+    }
+    chat.refresh_queue()
+    local second = panel_wins()
+    check_true(second ~= nil)
+    check_true(vim.api.nvim_win_get_config(second).row < row_before)
+    panel_request = nil
+  end)
+
+  it('裏タブでのキュー更新では承認パネルを移さない', function()
+    panel_request = { kind = 'approval', id = 'aqt', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.open_queue_panel()
+    chat.on_pending()
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    local chat_tab_page = vim.api.nvim_get_current_tabpage()
+    vim.cmd('tabnew')
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+    }
+    chat.refresh_queue()
+    check_true(vim.api.nvim_win_is_valid(winid))
+    check_eq(vim.api.nvim_win_get_tabpage(winid), chat_tab_page)
+    vim.api.nvim_set_current_tabpage(chat_tab_page)
     panel_request = nil
   end)
 
@@ -2480,6 +2536,9 @@ describe('chat message queue', function()
     queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
     chat.open_queue_panel()
     check_true(padding_count() > before)
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(padding_count(), before)
   end)
 
   local function panel_lines()
