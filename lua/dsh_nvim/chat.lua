@@ -9,7 +9,7 @@ local chat = {}
 
 local INPUT_NAME = 'dsh-nvim-input'
 local PANEL_NAME = 'dsh-nvim-pending'
-local INPUT_HEIGHT = 6
+local INPUT_HEIGHT = 3
 local INPUT_MARGIN = 2
 local INPUT_MIN_WIDTH = 20
 local INPUT_RESERVE = INPUT_HEIGHT + 4
@@ -609,6 +609,12 @@ local function return_to_input_impl()
     vim.api.nvim_set_current_win(input_win)
   end
   open_queue_if_needed()
+end
+
+local function focus_history()
+  if win_valid(hist_win) then
+    vim.api.nvim_set_current_win(hist_win)
+  end
 end
 
 draw_panel = draw_panel_impl
@@ -1633,6 +1639,7 @@ local function ensure_input_buf()
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
   vim.keymap.set('n', '<Esc>', escape_input_normal, { buffer = input_buf, silent = true })
   vim.keymap.set('i', '<Esc>', escape_input_insert, { buffer = input_buf, silent = true })
+  vim.keymap.set('n', '<C-k>', focus_history, { buffer = input_buf, silent = true })
   return input_buf
 end
 
@@ -2215,6 +2222,7 @@ function chat.show(bufnr)
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
   vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<C-j>', return_to_input, { buffer = bufnr, silent = true })
   ui.apply_folds(hist_win)
   if switching then
     ui.rerender(bufnr)
