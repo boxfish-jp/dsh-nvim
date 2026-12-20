@@ -389,7 +389,7 @@ local function buffer_window(bufnr)
   return nil
 end
 
-local function buffer_text_width(bufnr)
+local function buffer_text_metrics(bufnr)
   local winid = buffer_window(bufnr)
   if winid == nil then
     return nil
@@ -398,16 +398,7 @@ local function buffer_text_width(bufnr)
   if info == nil then
     return nil
   end
-  return vim.api.nvim_win_get_width(winid) - info.textoff
-end
-
-local function buffer_text_offset(bufnr)
-  local winid = buffer_window(bufnr)
-  if winid == nil then
-    return 0
-  end
-  local info = vim.fn.getwininfo(winid)[1]
-  return info ~= nil and info.textoff or 0
+  return { width = vim.api.nvim_win_get_width(winid) - info.textoff, textoff = info.textoff }
 end
 
 local function line_paddings(lines, lnums, width, right_margin)
@@ -495,8 +486,9 @@ function ui.render(bufnr, items)
       end
     end
   end
-  local width = buffer_text_width(bufnr)
-  local right_margin = buffer_text_offset(bufnr) + 1
+  local text_metrics = buffer_text_metrics(bufnr)
+  local width = text_metrics ~= nil and text_metrics.width or nil
+  local right_margin = (text_metrics ~= nil and text_metrics.textoff or 0) + 1
   local paddings = line_paddings(lines, user_lines, width, right_margin)
   for index = 1, #lines do
     local line = string.rep(' ', paddings[index]) .. lines[index]
