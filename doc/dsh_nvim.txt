@@ -52,6 +52,7 @@
     bridge_entry = nil,    -- 既定は DSH_NVIM_BRIDGE、なければ
                            -- <plugin>/src/runtime/startup.ts
     token_url = nil,       -- :DshConnect の引数で渡す場合不要
+    ui = nil,              -- UI の差し替え。*dsh-nvim-ui-hooks* を参照
   })
 <
 明示の引数は環境変数より優先される。setup を呼ばない接続では
@@ -154,7 +155,7 @@ job の出力は履歴の下に開き、出力窓で q を押すと閉じます
 履歴の winbar はセッション名（空ならセッションid）、入力フロートの
 タイトルは `<provider>/<model>[:<effort>] · <permission>` を表示します。
 provider/model や権限が無い部分は `--`、セッションを開いていないときは空です。
-入力フロートの statusline にはターンの状態を表示します。実行中は
+入力ゾーンの statusline にはターンの状態を表示します。実行中は
 `実行中 3分`（1分未満は `実行中 42秒`）、待機中は `待機中`、失敗した
 ターンがあれば `エラー`、セッションを開いていない・未接続なら `--` です。
 開始時刻が取れない実行中は `実行中` だけになります。
@@ -174,7 +175,7 @@ request/context が context window を広告しなくなったら捨てます。
 値が無ければ `-- tok/s` です。トークン数は 1000 以上を `k`、100 万以上を
 `M` で表し、速度は小数1桁まで（末尾の .0 は省略）で表します。
 セッションを切り替えるとそのセッションの値に変わり、切断すると `--` に戻ります。
-この statusline は入力フロートの窓のものなので、
+この statusline は入力ゾーンの窓のものなので、
 `laststatus=0` では表示されず、
 `laststatus=3` では他のウインドウを見ている間は表示されません。
 winbar・フロートのタイトルと statusline は
@@ -221,27 +222,16 @@ search・write・edit・code で、それ以外のツールはツール名を出
 画面 UI                                                     *dsh-nvim-ui*
 
 セッション一覧・モデル選択・権限選択などの選択画面と、検索語やタイトル
-などの入力プロンプトは、中央に開く丸枠のフロートで表示します。
-`:DshKeys` の一覧も同じフロートで開きます。
+などの入力プロンプトは、既定で vim.ui.select / vim.ui.input を使います。
+snacks.nvim などがこれらを置き換えていれば、その UI で開きます。
+`:DshKeys` の一覧は丸枠のフロートで開きます。
 
-選択画面のキー:
-  j / k / <Down> / <Up>   選択を移動する
-  gg / G                  先頭・末尾へ移動する
-  /                       部分一致で絞り込む（入力プロンプトを開く）
-  <C-l>                   絞り込みを解除する
-  <CR>                    決定する
-  <Esc> / q / <C-c>       閉じる（選択を返さない）
+選択画面・入力プロンプトの操作は、使っている UI のものに従います。
+`nix run .#full` では snacks.nvim が入っており、選択画面は j/k で移動、
+/ で絞り込み、Enter で決定します。
 
-入力プロンプトのキー:
-  <CR>                    確定する
-  <Esc> / <C-c>           キャンセルする
-
-絞り込み中はタイトルに条件を表示します。一致する行が無ければ
-「該当なし」を出し、<CR> は何もしません。
-
-snacks.nvim が入っている場合、選択画面は Snacks.picker.select、
-入力プロンプトは Snacks.input を使います。無ければ上のフロートを使います。
-どちらの場合も vim.ui.select / vim.ui.input は上書きしません。
+ui 設定で自前の実装に差し替えられます（*dsh-nvim-ui-hooks*）。
+vim.ui.select / vim.ui.input 自体は上書きしません。
 
 承認・質問パネル:
   入力欄の上に丸枠のフロートで表示します。タイトルは種別（承認・質問）、
@@ -256,6 +246,63 @@ cursorline で示します。
 履歴は行の種別に応じて色を付けます。対象は thinking の見出し、tool の
 見出しと状態（done / running / error）、notice のレベル、生成中の「…」です。
 行の文字と折りたたみの種別は変えません。
+
+==============================================================================
+UI の差し替え                                             *dsh-nvim-ui-hooks*
+
+setup の ui に関数を渡すと、各 UI の実装を差し替えられる。
+指定しなかった項目は既定のまま。ui.reset() で全部を既定に戻せる
+（テスト用）。
+
+>lua
+  require('dsh_nvim').setup({
+    ui = {
+      select = function(items, opts, on_choice) ... end,
+      input = function(opts, on_confirm) ... end,
+      notify = function(message, level, opts) ... end,
+      winbar = function(kind, context) ... end,
+      statusline = function(context) ... end,
+      renderers = { tool = function(lines, kinds, marks, item) ... end },
+      show_keys = function(filter) ... end,
+      menu = function() ... end,
+    },
+  })
+<
+
+select(items, opts, on_choice)
+  選択画面。既定は vim.ui.select。opts は vim.ui.select と同じ
+  （prompt・format_item・kind など）。
+
+input(opts, on_confirm)
+  入力プロンプト。既定は vim.ui.input。
+
+notify(message, level, opts)
+  通知。既定は vim.notify。level は vim.log.levels。
+
+winbar(kind, context)
+  履歴と入力欄の見出し。kind は 'history' か 'input'。
+  context は { session_id, meta, title }。文字列を返すとそれを、
+  nil を返すと既定の見出しを使う。返す文字列は winbar の式として
+  扱われるので、% は自分でエスケープする。
+
+statusline(context)
+  入力ゾーンの statusline。context は { session_state, now_ms }。
+  文字列を返すとそれを、nil を返すと既定を使う。
+  %#グループ# で色を付けられる。
+
+renderers
+  履歴の行の描画を kind ごとに差し替える。既定の kind は user・agent・
+  assistant・thinking・tool・notice。関数は
+  function(lines, kinds, marks, item) の形で、lines に行、kinds に
+  行の種別（折りたたみ用）、marks に extmark の装飾を追記する。
+
+show_keys(filter)
+  :DshKeys の表示。既定は丸枠のフロート。
+
+menu()
+  :DshMenu の表示。既定はコマンド一覧の選択画面。
+
+不正なキーや関数以外の値は setup 時にエラーになる。
 
 ==============================================================================
 ハイライト                                               *dsh-nvim-highlights*
@@ -335,14 +382,6 @@ DshNvimFloatNormal    フロートの背景。既定は NormalFloat。
 DshNvimFloatBorder    フロートの枠。既定は FloatBorder。
 DshNvimFloatTitle     フロートのタイトル。既定は Title。
 DshNvimFloatFooter    フロートのフッター。既定は Comment。
-DshNvimPickerNormal   選択画面の背景。既定は NormalFloat。
-DshNvimPickerBorder   選択画面の枠。既定は FloatBorder。
-DshNvimPickerTitle    選択画面のタイトル。既定は Title。
-DshNvimPickerFooter   選択画面のフッター。既定は Comment。
-DshNvimPickerIcon     行のアイコン。既定は Special。
-DshNvimPickerDetail   行の詳細。既定は Comment。
-DshNvimPickerSelected 選択行の背景。既定は PmenuSel。
-DshNvimPickerEmpty    該当なしの行。既定は Comment。
 DshNvimInputTitle     入力プロンプトのタイトル。既定は Title。
 DshNvimInputBorder    入力プロンプトの枠。既定は FloatBorder。
 DshNvimInputNormal    入力プロンプトの背景。既定は NormalFloat。
@@ -368,7 +407,6 @@ DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
 DshNvimHistoryCursor  履歴のカーソル。既定は Normal（カーソルを見せない）。
 DshNvimHistoryStatusLine
                       履歴と入力ゾーンの statusline。既定は Normal（帯を見せない）。
-DshNvimStatusNormal   statusline の地。既定は StatusLine。
 DshNvimStatusBusy     実行中の状態。既定は DiagnosticWarn。
 DshNvimStatusIdle     待機中の状態。既定は DiagnosticOk。
 DshNvimStatusError    エラーの状態。既定は DiagnosticError。
