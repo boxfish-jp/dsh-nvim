@@ -2520,7 +2520,11 @@ describe('init chat open', function()
       local hist_buf = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(chat_tab)) do
         local buf = vim.api.nvim_win_get_buf(winid)
-        if vim.api.nvim_buf_get_name(buf):sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input' then
+        local name = vim.api.nvim_buf_get_name(buf)
+        if
+          name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input'
+          and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
+        then
           hist_buf = buf
         end
       end
@@ -2641,7 +2645,7 @@ describe('init open_session_meta', function()
       local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
       if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
         meta = float_title(winid)
-      else
+      elseif name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone' then
         title = vim.api.nvim_get_option_value('winbar', { win = winid })
       end
     end

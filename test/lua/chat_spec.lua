@@ -150,17 +150,20 @@ local function chat_wins()
   local wins = vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())
   local hist = nil
   local input = nil
+  local zone = nil
   for _, winid in ipairs(wins) do
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
     if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
       input = winid
+    elseif name:sub(-#'dsh-nvim-input-zone') == 'dsh-nvim-input-zone' then
+      zone = winid
     elseif
       name:sub(-#'dsh-nvim-queue') ~= 'dsh-nvim-queue' and name:sub(-#'dsh-nvim-pending') ~= 'dsh-nvim-pending'
     then
       hist = winid
     end
   end
-  return hist, input
+  return hist, input, zone
 end
 
 local function status_line(parts)
@@ -241,7 +244,7 @@ describe('chat window', function()
     return chat, hist, input
   end
 
-  it('開くと2窓のタブができて入力にフォーカスする', function()
+  it('開くとチャットのタブができて入力にフォーカスする', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     local tabs_before = #vim.api.nvim_list_tabpages()
@@ -259,15 +262,75 @@ describe('chat window', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     chat.open()
-    local _, input = chat_wins()
+    local _, input, zone = chat_wins()
+    check_true(zone ~= nil)
     local config = vim.api.nvim_win_get_config(input)
-    check_eq(config.relative, 'editor')
+    check_eq(config.relative, 'win')
+    check_eq(config.win, zone)
     check_eq(config.border[1], '╭')
     check_eq(config.width, vim.o.columns - 4)
     check_eq(config.height, 3)
-    check_eq(config.row, vim.o.lines - 6)
-    check_eq(config.col, 2)
+    check_eq(config.row, math.floor((vim.api.nvim_win_get_height(zone) - config.height) / 2))
+    check_eq(config.col, math.floor((vim.api.nvim_win_get_width(zone) - config.width) / 2))
     check_true(vim.api.nvim_get_option_value('statusline', { win = input }) ~= '')
+  end)
+
+  it('入力ゾーンを履歴の下の実分割で確保する', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input, zone = chat_wins()
+    check_true(zone ~= nil)
+    check_eq(vim.api.nvim_win_get_height(zone), 8)
+    check_eq(vim.api.nvim_get_option_value('winfixheight', { win = zone }), true)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = zone, scope = 'local' }), ' ')
+    check_eq(vim.api.nvim_get_option_value('number', { win = zone }), false)
+    check_eq(vim.api.nvim_get_option_value('signcolumn', { win = zone }), 'no')
+    check_eq(vim.api.nvim_get_option_value('cursorline', { win = zone }), false)
+    local hist_position = vim.api.nvim_win_get_position(hist)
+    local hist_bottom = hist_position[1] + vim.api.nvim_win_get_height(hist)
+    local input_top = vim.api.nvim_win_get_position(input)[1]
+    check_true(hist_bottom < input_top)
+  end)
+
+  it('ゾーンへフォーカスが入ると入力フロートへ戻す', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local _, input, zone = chat_wins()
+    vim.api.nvim_set_current_win(zone)
+    check_true(vim.wait(500, function()
+      return vim.api.nvim_get_current_win() == input
+    end))
+  end)
+
+  it('ゾーンを閉じるとチャットも閉じる', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local _, input, zone = chat_wins()
+    vim.api.nvim_win_close(zone, true)
+    check_true(vim.wait(1000, function()
+      return not vim.api.nvim_win_is_valid(input)
+    end))
+    check_eq(chat.is_open(), false)
+  end)
+
+  it('タブを離れて戻っても入力フロートはゾーン内にある', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, _, zone = chat_wins()
+    vim.cmd('tabnew')
+    vim.api.nvim_set_current_tabpage(vim.api.nvim_win_get_tabpage(hist))
+    chat.open()
+    local _, input2, zone2 = chat_wins()
+    check_eq(zone2, zone)
+    local config = vim.api.nvim_win_get_config(input2)
+    check_eq(config.relative, 'win')
+    check_eq(config.win, zone2)
+    check_true(config.row >= 0)
+    check_true(config.row + config.height <= vim.api.nvim_win_get_height(zone2))
   end)
 
   it('VimResizedで入力フロートの幅と位置を追随する', function()
@@ -280,10 +343,11 @@ describe('chat window', function()
     local ok, err = pcall(function()
       vim.o.columns = 120
       vim.o.lines = 40
+      vim.cmd('wincmd =')
       vim.api.nvim_exec_autocmds('VimResized', {})
       local config = vim.api.nvim_win_get_config(input)
       check_eq(config.width, 116)
-      check_eq(config.row, 34)
+      check_eq(config.row, 2)
       check_eq(config.col, 2)
     end)
     vim.o.columns = saved_columns
@@ -293,16 +357,14 @@ describe('chat window', function()
     end
   end)
 
-  it('履歴の末尾に入力フロートの高さ分の余白を取る', function()
+  it('入力フロートの分の仮想行余白は取らない', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     chat.open()
-    local hist, input = chat_wins()
+    local hist = chat_wins()
     local ns = vim.api.nvim_get_namespaces()['dsh_nvim_history_padding']
     local marks = vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(hist), ns, 0, -1, { details = true })
-    check_eq(#marks, 1)
-    check_eq(marks[1][2] + 1, vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(hist)))
-    check_true(#marks[1][4].virt_lines >= vim.api.nvim_win_get_config(input).height)
+    check_eq(marks, {})
   end)
 
   it('Ctrl-kで履歴へ、Ctrl-jで入力欄へ移動する', function()
