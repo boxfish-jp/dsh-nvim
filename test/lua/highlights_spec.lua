@@ -89,6 +89,7 @@ describe('highlights', function()
     vim.api.nvim_set_hl(0, 'DshNvimUserLine', { bg = marker })
     vim.cmd('doautocmd ColorScheme')
     check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserLine' }).bg, marker)
+    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).bg, marker)
     restore_hl('DshNvimUserLine', saved_line)
   end)
 

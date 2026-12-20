@@ -194,6 +194,7 @@ function picker.select(items, opts, on_choice)
       state.filter = text ~= '' and text or nil
       refresh()
       draw()
+      set_cursor(1)
       if state.handle ~= nil and state.handle.is_valid() then
         vim.api.nvim_set_current_win(state.handle.win)
       end
@@ -204,6 +205,7 @@ function picker.select(items, opts, on_choice)
     state.filter = nil
     refresh()
     draw()
+    set_cursor(1)
   end
 
   refresh()

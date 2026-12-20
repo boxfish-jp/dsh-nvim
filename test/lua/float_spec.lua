@@ -211,6 +211,16 @@ describe('float.open', function()
     end)
   end)
 
+  it('set_titleの後に狭めると新しい幅で切り詰める', function()
+    with_float({ lines = { 'x' }, width = 40, title = ' short ' }, function(handle)
+      handle.set_title(' こんにちは世界 ')
+      check_eq(vim.api.nvim_win_get_config(handle.win).title, { { ' こんにちは世界 ' } })
+      handle.resize(10, 2)
+      local title = vim.api.nvim_win_get_config(handle.win).title[1][1]
+      check_true(vim.fn.strdisplaywidth(title) <= 10)
+    end)
+  end)
+
   it('anchor_winの上に置く', function()
     vim.cmd('split')
     vim.cmd('wincmd j')
