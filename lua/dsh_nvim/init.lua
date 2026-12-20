@@ -55,7 +55,7 @@ local function neotree_module()
   return nil
 end
 
-local function notify_neotree_pending()
+local function refresh_neotree()
   local neo = neotree_module()
   if neo ~= nil then
     pcall(neo.refresh)
@@ -142,6 +142,7 @@ local function on_notification(method, params)
     if type(params.sessionId) ~= 'string' or type(params.status) ~= 'string' then
       return
     end
+    local previous_status = mirror.open ~= nil and mirror.open.status or nil
     local applied = state.apply_state(mirror, params.sessionId, {
       status = params.status,
       has_more = params.hasMore,
@@ -151,6 +152,9 @@ local function on_notification(method, params)
     })
     if applied then
       refresh_chat_statusline()
+      if mirror.open.status ~= previous_status then
+        refresh_neotree()
+      end
     end
   elseif method == 'session.meta' then
     if state.apply_meta(mirror, params) then
@@ -171,7 +175,7 @@ local function on_notification(method, params)
       return
     end
     if state.add_interaction(mirror, params.request) then
-      notify_neotree_pending()
+      refresh_neotree()
       refresh_chat_pending()
     end
   elseif method == 'interaction.closed' then
@@ -179,7 +183,7 @@ local function on_notification(method, params)
       return
     end
     if state.close_interaction(mirror, params.id) ~= nil then
-      notify_neotree_pending()
+      refresh_neotree()
       refresh_chat_pending()
     end
   elseif method == 'activity' then

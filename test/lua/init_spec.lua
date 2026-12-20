@@ -3079,36 +3079,135 @@ describe('init open_session_state', function()
 end)
 
 describe('init pending と neo-tree 読み直し', function()
+  local function with_neotree_refresh_counter(fn)
+    local saved = package.loaded['dsh_nvim.neotree']
+    local refresh_calls = 0
+    package.loaded['dsh_nvim.neotree'] = {
+      refresh = function()
+        refresh_calls = refresh_calls + 1
+      end,
+    }
+    local ok, err = pcall(fn, function()
+      return refresh_calls
+    end)
+    package.loaded['dsh_nvim.neotree'] = saved
+    if not ok then
+      error(err, 2)
+    end
+  end
+
+  local function with_open_s1(fn)
+    local fresh = fresh_init()
+    local saved_chat = package.loaded['dsh_nvim.chat']
+    package.loaded['dsh_nvim.chat'] = {
+      open = function() end,
+      show_placeholder = function() end,
+      update_winbar = function() end,
+    }
+    bridge_responses = {
+      {
+        err = nil,
+        handle = {
+          request = function(method, params, callback)
+            if method == 'session.open' then
+              callback(nil, {
+                sessionId = 's1',
+                state = { status = 'idle', hasMore = false },
+                items = {},
+                revision = 1,
+              })
+            end
+          end,
+          close = function() end,
+        },
+      },
+    }
+    local ok, err = pcall(function()
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fn()
+    end)
+    package.loaded['dsh_nvim.chat'] = saved_chat
+    if not ok then
+      error(err, 2)
+    end
+  end
+
   it('pendingが増えるとneotreeの読み直し口を呼ぶ', function()
     with_stubs({}, nil, function()
-      local saved_neo_loaded = package.loaded['dsh_nvim.neotree']
-      local refresh_calls = 0
-      package.loaded['dsh_nvim.neotree'] = {
-        refresh = function()
-          refresh_calls = refresh_calls + 1
-        end,
-      }
-      local ok, err = pcall(function()
+      with_neotree_refresh_counter(function(refresh_calls)
         local fresh = fresh_init()
         bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
         fresh.connect('http://x/?token=t')
         bridge_options.on_notification('interaction', {
           request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
         })
-        check_eq(refresh_calls, 1)
+        check_eq(refresh_calls(), 1)
         bridge_options.on_notification('interaction', {
           request = { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' },
         })
-        check_eq(refresh_calls, 1)
+        check_eq(refresh_calls(), 1)
         bridge_options.on_notification('interaction.closed', { id = 'unknown', outcome = 'allowed-once' })
-        check_eq(refresh_calls, 1)
+        check_eq(refresh_calls(), 1)
         bridge_options.on_notification('interaction.closed', { id = 'a1', outcome = 'allowed-once' })
-        check_eq(refresh_calls, 2)
+        check_eq(refresh_calls(), 2)
       end)
-      package.loaded['dsh_nvim.neotree'] = saved_neo_loaded
-      if not ok then
-        error(err, 2)
-      end
+    end)
+  end)
+
+  it('開いているセッションの状態通知でneotreeを読み直す', function()
+    with_stubs({}, nil, function()
+      with_neotree_refresh_counter(function(refresh_calls)
+        with_open_s1(function()
+          bridge_options.on_notification('session.state', {
+            sessionId = 's1',
+            status = 'busy',
+            hasMore = false,
+            revision = 2,
+          })
+          check_eq(refresh_calls(), 1)
+        end)
+      end)
+    end)
+  end)
+
+  it('別セッションの状態通知ではneotreeを読み直さない', function()
+    with_stubs({}, nil, function()
+      with_neotree_refresh_counter(function(refresh_calls)
+        with_open_s1(function()
+          bridge_options.on_notification('session.state', {
+            sessionId = 's9',
+            status = 'busy',
+            hasMore = false,
+            revision = 2,
+          })
+          check_eq(refresh_calls(), 0)
+        end)
+      end)
+    end)
+  end)
+
+  it('statusが変わらない通知ではneotreeを読み直さない', function()
+    with_stubs({}, nil, function()
+      with_neotree_refresh_counter(function(refresh_calls)
+        with_open_s1(function()
+          bridge_options.on_notification('session.state', {
+            sessionId = 's1',
+            status = 'busy',
+            hasMore = false,
+            revision = 2,
+          })
+          check_eq(refresh_calls(), 1)
+          bridge_options.on_notification('session.state', {
+            sessionId = 's1',
+            status = 'busy',
+            hasMore = false,
+            revision = 3,
+            metrics = { promptTokens = 100, contextWindow = 1000, tokensPerSecond = 5 },
+          })
+          check_eq(refresh_calls(), 1)
+        end)
+      end)
     end)
   end)
 end)
