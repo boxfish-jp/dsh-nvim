@@ -111,6 +111,26 @@ describe('ui.render', function()
     check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { 'orig' })
   end)
 
+  it('描画に失敗したら行種別を前の値へ戻す', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    ui.render(bufnr, {
+      { kind = 'tool', id = 'tool:c1', seq = 4, name = 'bash', status = 'done', text = 'out' },
+    })
+    local before = vim.b[bufnr].dsh_line_kinds
+    local saved = vim.api.nvim_buf_set_lines
+    vim.api.nvim_buf_set_lines = function()
+      error('boom')
+    end
+    local ok = pcall(ui.render, bufnr, {
+      { kind = 'assistant', id = 'e5', seq = 5, text = 'done', streaming = false },
+    })
+    vim.api.nvim_buf_set_lines = saved
+    check_eq(ok, false)
+    check_eq(vim.b[bufnr].dsh_line_kinds, before)
+    vim.api.nvim_set_current_buf(bufnr)
+    check_eq(ui.fold_expr(1), '>1')
+  end)
+
   it('thinkingを見出しと本文で描く', function()
     local bufnr = rendered({
       { kind = 'thinking', id = 'e3:thinking', seq = 3, text = 'why\nbecause', streaming = false },
@@ -808,6 +828,54 @@ describe('ui.render', function()
     if not ok then
       error(err, 2)
     end
+  end)
+
+  it('長い履歴へ描き直しても畳みが閉じたままになる', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    local winid = vim.api.nvim_open_win(bufnr, false, {
+      relative = 'editor',
+      width = 40,
+      height = 10,
+      row = 1,
+      col = 1,
+    })
+    ui.render(bufnr, {
+      { kind = 'tool', id = 'tool:c1', seq = 1, name = 'bash', status = 'done', text = 'a' },
+    })
+    ui.apply_folds(winid)
+    local items = {}
+    for index = 1, 20 do
+      items[index] = {
+        kind = 'tool',
+        id = 'tool:c' .. index,
+        seq = index,
+        name = 'bash',
+        status = 'done',
+        text = 'out' .. index,
+      }
+    end
+    ui.render(bufnr, items)
+    local kinds = vim.b[bufnr].dsh_line_kinds
+    local fold_heads = {}
+    local unfolded = 0
+    vim.api.nvim_win_call(winid, function()
+      for lnum, kind in ipairs(kinds) do
+        if kind == 'fold_head' then
+          fold_heads[#fold_heads + 1] = lnum
+          if vim.fn.foldlevel(lnum) == 0 then
+            unfolded = unfolded + 1
+          end
+        end
+      end
+    end)
+    check_true(#fold_heads > 0)
+    check_eq(unfolded, 0)
+    vim.api.nvim_win_call(winid, function()
+      for _, lnum in ipairs(fold_heads) do
+        check_eq(vim.fn.foldclosed(lnum), lnum)
+      end
+    end)
+    vim.api.nvim_win_close(winid, true)
   end)
 end)
 
