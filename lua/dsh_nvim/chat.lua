@@ -55,6 +55,15 @@ local function win_valid(winid)
   return type(winid) == 'number' and vim.api.nvim_win_is_valid(winid)
 end
 
+local function focus_window(winid)
+  if not win_valid(winid) then
+    return false
+  end
+  vim.cmd('stopinsert')
+  vim.api.nvim_set_current_win(winid)
+  return true
+end
+
 local function tab_valid()
   return type(tabpage) == 'number' and vim.api.nvim_tabpage_is_valid(tabpage)
 end
@@ -921,7 +930,7 @@ local function open_panel_for(request)
   pending_error_owner = nil
   draw_panel()
   if chat_tab_current() and panel_window_valid() then
-    vim.api.nvim_set_current_win(panel_win)
+    focus_window(panel_win)
   end
   return true
 end
@@ -943,7 +952,7 @@ local function reposition_panel(force)
   if ensure_panel() then
     draw_panel()
     if focused then
-      vim.api.nvim_set_current_win(panel_win)
+      focus_window(panel_win)
     end
   end
 end
@@ -1188,7 +1197,7 @@ move_focus = function(delta)
     index = delta < 0 and 1 or #order
   end
   local target = math.max(1, math.min(#order, index + delta))
-  vim.api.nvim_set_current_win(order[target])
+  focus_window(order[target])
 end
 
 bottom_reserve = function()
@@ -1456,7 +1465,7 @@ function chat.open_queue_panel(focus)
   draw_queue_panel()
   reposition_panel()
   if focus ~= false then
-    vim.api.nvim_set_current_win(queue_panel_win)
+    focus_window(queue_panel_win)
   end
   return true
 end
@@ -2009,7 +2018,11 @@ local function input_float_valid()
 end
 
 local function input_width()
-  return math.max(INPUT_MIN_WIDTH, vim.o.columns - 4)
+  local available = vim.o.columns
+  if win_valid(zone_win) then
+    available = vim.api.nvim_win_get_width(zone_win)
+  end
+  return math.max(INPUT_MIN_WIDTH, available - 4)
 end
 
 local function hidden_statusline()
@@ -2183,7 +2196,7 @@ local function sync_panel_with_pending(force)
     end
     draw_panel()
     if chat_tab_current() and panel_window_valid() then
-      vim.api.nvim_set_current_win(panel_win)
+      focus_window(panel_win)
     end
     return true
   end
@@ -2284,6 +2297,9 @@ vim.api.nvim_create_autocmd('WinClosed', {
 vim.api.nvim_create_autocmd('WinResized', {
   group = group_id,
   callback = function()
+    if input_float_valid() then
+      input_float.resize(input_width(), INPUT_HEIGHT)
+    end
     if not win_valid(hist_win) then
       return
     end

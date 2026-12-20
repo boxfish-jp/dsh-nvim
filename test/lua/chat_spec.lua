@@ -360,6 +360,34 @@ describe('chat window', function()
     end
   end)
 
+  it('入力フロートはゾーン幅に合わせて左右均等に置く', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local _, input, zone = chat_wins()
+    local function margins()
+      local config = vim.api.nvim_win_get_config(input)
+      local zone_width = vim.api.nvim_win_get_width(zone)
+      return config.col, zone_width - config.col - config.width, config, zone_width
+    end
+    local left, right, config, zone_width = margins()
+    check_eq(config.width, zone_width - 4)
+    check_eq(left, right)
+    vim.api.nvim_set_current_win(zone)
+    vim.cmd('vsplit')
+    local spare = vim.api.nvim_get_current_win()
+    vim.api.nvim_exec_autocmds('WinResized', {})
+    left, right, config = margins()
+    check_true(config.width <= vim.api.nvim_win_get_width(zone) - 2)
+    check_eq(left, right)
+    local narrow = config.width
+    vim.api.nvim_win_close(spare, true)
+    vim.api.nvim_exec_autocmds('WinResized', {})
+    left, right, config = margins()
+    check_true(config.width > narrow)
+    check_eq(left, right)
+  end)
+
   it('入力フロートの分の仮想行余白は取らない', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -1611,6 +1639,40 @@ describe('chat pending panel', function()
       local current = panel_wins()
       return current ~= nil and vim.api.nvim_win_get_config(current).row > panel_config.row
     end))
+    panel_request = nil
+  end)
+
+  it('パネルへフォーカスするときはinsertモードを抜ける', function()
+    panel_request = { kind = 'approval', id = 'ains', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local saved = vim.cmd
+    local stopped = 0
+    vim.cmd = function(command)
+      if command == 'stopinsert' then
+        stopped = stopped + 1
+        return
+      end
+      return saved(command)
+    end
+    local ok, err = pcall(function()
+      chat.on_pending()
+    end)
+    vim.cmd = saved
+    if not ok then
+      error(err, 2)
+    end
+    check_true(stopped > 0)
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    check_eq(vim.api.nvim_get_current_win(), winid)
+    check_eq(vim.api.nvim_win_get_config(winid).focusable, true)
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
     panel_request = nil
   end)
 
