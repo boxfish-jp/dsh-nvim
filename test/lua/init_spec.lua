@@ -167,7 +167,12 @@ local function title_bar(text)
 end
 
 local function meta_bar(route, permission)
-  return '%#DshNvimWinbarModel#' .. route .. '%*/%#DshNvimWinbarPermission#' .. permission .. '%*'
+  return ' ' .. route .. ' · ' .. permission .. ' '
+end
+
+local function float_title(winid)
+  local title = vim.api.nvim_win_get_config(winid).title
+  return title ~= nil and title[1][1] or ''
 end
 
 local function status_line(parts)
@@ -2633,11 +2638,10 @@ describe('init open_session_meta', function()
     local meta = ''
     for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
-      local bar = vim.api.nvim_get_option_value('winbar', { win = winid })
       if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
-        meta = bar
+        meta = float_title(winid)
       else
-        title = bar
+        title = vim.api.nvim_get_option_value('winbar', { win = winid })
       end
     end
     return title, meta
@@ -3055,7 +3059,7 @@ describe('init open_session_state', function()
         end
       end
       check_true(input ~= nil)
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'workspace-write'))
+      check_eq(float_title(input), meta_bar('deepseek/chat', 'workspace-write'))
       check_eq(
         vim.api.nvim_get_option_value('statusline', { win = input }),
         status_line({
@@ -3065,7 +3069,7 @@ describe('init open_session_state', function()
         })
       )
       bridge_options.on_exit()
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
+      check_eq(float_title(input), meta_bar('--', '--'))
       check_eq(
         vim.api.nvim_get_option_value('statusline', { win = input }),
         status_line({ { 'DshNvimStatusUnknown', '--' } })

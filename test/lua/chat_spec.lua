@@ -196,7 +196,12 @@ describe('chat window', function()
   end
 
   local function meta_bar(route, permission)
-    return '%#DshNvimWinbarModel#' .. route .. '%*/%#DshNvimWinbarPermission#' .. permission .. '%*'
+    return ' ' .. route .. ' · ' .. permission .. ' '
+  end
+
+  local function input_title(winid)
+    local title = vim.api.nvim_win_get_config(winid).title
+    return title ~= nil and title[1][1] or ''
   end
 
   local function open_with(meta, title)
@@ -242,6 +247,55 @@ describe('chat window', function()
     check_true(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):sub(-#'dsh-nvim-input') == 'dsh-nvim-input')
   end)
 
+  it('入力欄は画面下部の丸枠フロートで開く', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local _, input = chat_wins()
+    local config = vim.api.nvim_win_get_config(input)
+    check_eq(config.relative, 'editor')
+    check_eq(config.border[1], '╭')
+    check_eq(config.width, vim.o.columns - 4)
+    check_eq(config.height, 6)
+    check_eq(config.row, vim.o.lines - 9)
+    check_eq(config.col, 2)
+  end)
+
+  it('VimResizedで入力フロートの幅と位置を追随する', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local _, input = chat_wins()
+    local saved_columns = vim.o.columns
+    local saved_lines = vim.o.lines
+    local ok, err = pcall(function()
+      vim.o.columns = 120
+      vim.o.lines = 40
+      vim.api.nvim_exec_autocmds('VimResized', {})
+      local config = vim.api.nvim_win_get_config(input)
+      check_eq(config.width, 116)
+      check_eq(config.row, 31)
+      check_eq(config.col, 2)
+    end)
+    vim.o.columns = saved_columns
+    vim.o.lines = saved_lines
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('履歴の末尾に入力フロートの高さ分の余白を取る', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input = chat_wins()
+    local ns = vim.api.nvim_get_namespaces()['dsh_nvim_history_padding']
+    local marks = vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(hist), ns, 0, -1, { details = true })
+    check_eq(#marks, 1)
+    check_eq(marks[1][2] + 1, vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(hist)))
+    check_true(#marks[1][4].virt_lines >= vim.api.nvim_win_get_config(input).height)
+  end)
+
   it('履歴窓と入力欄のサイン列を1桁で確保する', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -258,7 +312,6 @@ describe('chat window', function()
     local hist, input = chat_wins()
     local input_hl = vim.api.nvim_get_option_value('winhighlight', { win = input })
     check_true(input_hl:find('Normal:DshNvimInputNormal', 1, true) ~= nil)
-    check_true(input_hl:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
     check_true(input_hl:find('StatusLine:DshNvimStatusNormal', 1, true) ~= nil)
     local hist_hl = vim.api.nvim_get_option_value('winhighlight', { win = hist })
     check_true(hist_hl:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
@@ -309,38 +362,35 @@ describe('chat window', function()
       '仕事のセッション'
     )
     check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('仕事のセッション'))
-    check_eq(
-      vim.api.nvim_get_option_value('winbar', { win = input }),
-      meta_bar('deepseek/chat:high', 'workspace-write')
-    )
+    check_eq(input_title(input), meta_bar('deepseek/chat:high', 'workspace-write'))
   end)
 
   it('エフォートが無ければ省略する', function()
     local _, _, input =
       open_with({ provider = 'deepseek', model = 'chat', permission = 'workspace-write' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'workspace-write'))
+    check_eq(input_title(input), meta_bar('deepseek/chat', 'workspace-write'))
   end)
 
   it('providerかmodelが欠ければ -- にする', function()
     local _, _, input = open_with({ permission = 'workspace-write' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', 'workspace-write'))
+    check_eq(input_title(input), meta_bar('--', 'workspace-write'))
   end)
 
   it('権限が欠ければ -- にする', function()
     local _, _, input =
       open_with({ provider = 'deepseek', model = 'chat', effort = 'high' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat:high', '--'))
+    check_eq(input_title(input), meta_bar('deepseek/chat:high', '--'))
   end)
 
   it('メタが無ければ --/-- を出す', function()
     local _, _, input = open_with(nil, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
+    check_eq(input_title(input), meta_bar('--', '--'))
   end)
 
   it('空文字は -- に落とす', function()
     local _, _, input =
       open_with({ provider = '', model = '', effort = '', permission = '' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
+    check_eq(input_title(input), meta_bar('--', '--'))
   end)
 
   it('履歴の見出しはタイトルを出し空ならセッションidにする', function()
@@ -355,7 +405,7 @@ describe('chat window', function()
     chat.open()
     local hist, input = chat_wins()
     check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '')
+    check_eq(input_title(input), '')
   end)
 
   it('見出しの更新で表示が変わる', function()
@@ -375,15 +425,12 @@ describe('chat window', function()
     chat.open()
     local hist, input = chat_wins()
     check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('旧名前'))
-    check_eq(
-      vim.api.nvim_get_option_value('winbar', { win = input }),
-      meta_bar('deepseek/chat:high', 'workspace-write')
-    )
+    check_eq(input_title(input), meta_bar('deepseek/chat:high', 'workspace-write'))
     meta = { provider = 'deepseek', model = 'chat', permission = 'danger-full-access' }
     title = '新名前'
     chat.update_winbar()
     check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('新名前'))
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'danger-full-access'))
+    check_eq(input_title(input), meta_bar('deepseek/chat', 'danger-full-access'))
   end)
 
   it('見出しの % をエスケープする', function()
@@ -392,10 +439,7 @@ describe('chat window', function()
       vim.api.nvim_get_option_value('winbar', { win = hist }),
       '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#100%%%*'
     )
-    check_eq(
-      vim.api.nvim_get_option_value('winbar', { win = input }),
-      '%#DshNvimWinbarModel#p%%/m:h%%%*/%#DshNvimWinbarPermission#100%%%*'
-    )
+    check_eq(input_title(input), ' p%/m:h% · 100% ')
   end)
 
   it('開くたびに空の無名バッファを増やさない', function()
@@ -731,17 +775,17 @@ describe('chat window', function()
     chat.open()
     vim.cmd('tabonly')
     local hist2, input2 = chat_wins()
-    vim.api.nvim_set_option_value('winbar', '残る窓', { win = input2 })
-    vim.api.nvim_set_option_value('statusline', '残る窓', { win = input2 })
-    vim.api.nvim_win_close(hist2, true)
+    vim.api.nvim_set_option_value('winbar', '残る窓', { win = hist2 })
+    vim.api.nvim_set_option_value('statusline', '残る窓', { win = hist2 })
+    vim.api.nvim_win_close(input2, true)
     check_true(vim.wait(1000, function()
-      return vim.api.nvim_get_option_value('winbar', { win = input2, scope = 'local' }) == ''
+      return vim.api.nvim_get_option_value('winbar', { win = hist2, scope = 'local' }) == ''
     end))
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input2, scope = 'local' }), '')
-    check_eq(vim.api.nvim_get_option_value('winfixheight', { win = input2 }), false)
-    check_eq(vim.api.nvim_get_option_value('wrap', { win = input2 }), false)
-    check_eq(vim.api.nvim_get_option_value('signcolumn', { win = input2 }), 'auto')
-    check_true(vim.api.nvim_win_get_buf(input2) ~= transcript_buf)
+    check_eq(vim.api.nvim_get_option_value('statusline', { win = hist2, scope = 'local' }), '')
+    check_eq(vim.api.nvim_get_option_value('winfixheight', { win = hist2 }), false)
+    check_eq(vim.api.nvim_get_option_value('wrap', { win = hist2 }), false)
+    check_eq(vim.api.nvim_get_option_value('signcolumn', { win = hist2 }), 'auto')
+    check_true(vim.api.nvim_win_get_buf(hist2) ~= transcript_buf)
     check_eq(#vim.api.nvim_list_tabpages(), 1)
   end)
 
@@ -753,10 +797,10 @@ describe('chat window', function()
       chat.open()
       vim.cmd('tabonly')
       local hist, input = chat_wins()
-      vim.api.nvim_set_option_value('winbar', '残る窓', { win = input })
-      vim.api.nvim_win_close(hist, true)
+      vim.api.nvim_set_option_value('winbar', '残る窓', { win = hist })
+      vim.api.nvim_win_close(input, true)
       check_true(vim.wait(1000, function()
-        return vim.api.nvim_get_option_value('winbar', { win = input, scope = 'local' }) == ''
+        return vim.api.nvim_get_option_value('winbar', { win = hist, scope = 'local' }) == ''
       end))
       counts[#counts + 1] = empty_unnamed_loaded_count()
     end
@@ -997,10 +1041,13 @@ describe('chat window', function()
     transcript_buf = make_transcript(lines)
     chat.open()
     local hist = chat_wins()
+    vim.cmd('belowright split')
+    local spare = vim.api.nvim_get_current_win()
     vim.api.nvim_set_current_win(hist)
     vim.api.nvim_win_set_height(hist, 10)
     chat.on_render(transcript_buf)
     check_true(vim.fn.winsaveview().skipcol > 0)
+    vim.api.nvim_win_close(spare, true)
   end)
 
   it('追記後のカーソルは最終行の先頭に置く', function()
@@ -1247,6 +1294,17 @@ describe('chat pending panel', function()
     return nil
   end
 
+  local function queue_wins()
+    local wins = vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())
+    for _, winid in ipairs(wins) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
+        return winid
+      end
+    end
+    return nil
+  end
+
   local function panel_lines()
     local winid = panel_wins()
     if winid == nil then
@@ -1347,6 +1405,60 @@ describe('chat pending panel', function()
       'DshNvimPanelOption',
       'DshNvimPanelOption',
     })
+    panel_request = nil
+  end)
+
+  it('承認パネルはキューパネルの上に重ねて出す', function()
+    panel_request = { kind = 'approval', id = 'aq', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    queue_items = { { id = 'q1', text = 'queued', attachments = {}, editable = true } }
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.open_queue_panel()
+    local queue_win = queue_wins()
+    check_true(queue_win ~= nil)
+    chat.on_pending()
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    local panel_config = vim.api.nvim_win_get_config(winid)
+    local queue_config = vim.api.nvim_win_get_config(queue_win)
+    check_true(panel_config.row + panel_config.height <= queue_config.row)
+    panel_request = nil
+  end)
+
+  it('承認パネル表示中はキューを自動で開かない', function()
+    queue_items = { { id = 'q1', text = 'queued', attachments = {}, editable = true } }
+    panel_request = { kind = 'approval', id = 'aq2', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    chat.refresh_queue()
+    check_eq(queue_wins(), nil)
+    panel_request = nil
+  end)
+
+  it('承認に答えるとキューを開き直す', function()
+    panel_request = { kind = 'approval', id = 'aq3', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    queue_items = { { id = 'q1', text = 'queued', attachments = {}, editable = true } }
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(panel_wins() ~= nil)
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(queue_wins() ~= nil)
     panel_request = nil
   end)
 

@@ -252,6 +252,32 @@ function float.open(opts)
     })
   end
 
+  function handle.set_footer(footer)
+    if not handle.is_valid() then
+      return
+    end
+    state.footer = footer
+    local width = vim.api.nvim_win_get_width(handle.win)
+    pcall(vim.api.nvim_win_set_config, handle.win, {
+      footer = truncate_to_width(footer, width),
+      footer_pos = 'center',
+    })
+  end
+
+  function handle.set_position(row, col)
+    if not handle.is_valid() then
+      return
+    end
+    state.row = row
+    state.col = col
+    local positioned = compute(state)
+    pcall(vim.api.nvim_win_set_config, handle.win, {
+      relative = positioned.relative,
+      row = positioned.row,
+      col = positioned.col,
+    })
+  end
+
   local function bind(mode, lhs, callback)
     vim.keymap.set(mode, lhs, callback, { buffer = buf, silent = true, nowait = true })
   end

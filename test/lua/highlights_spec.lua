@@ -17,8 +17,6 @@ describe('highlights', function()
       'DshNvimPickerDetail',
       'DshNvimInputTitle',
       'DshNvimWinbarTitle',
-      'DshNvimWinbarModel',
-      'DshNvimWinbarPermission',
       'DshNvimStatusBusy',
       'DshNvimStatusIdle',
       'DshNvimStatusError',
