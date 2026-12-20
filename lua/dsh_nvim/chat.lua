@@ -1962,6 +1962,13 @@ local function input_width()
   return math.max(INPUT_MIN_WIDTH, vim.o.columns - 4)
 end
 
+local function hidden_statusline()
+  return 'StatusLine:'
+    .. highlights.groups.history_statusline
+    .. ',StatusLineNC:'
+    .. highlights.groups.history_statusline
+end
+
 local function open_input_float()
   ensure_input_buf()
   if input_float_valid() then
@@ -2038,6 +2045,7 @@ local function open_zone()
   vim.api.nvim_set_option_value('signcolumn', 'no', { win = zone_win })
   vim.api.nvim_set_option_value('cursorline', false, { win = zone_win })
   vim.api.nvim_set_option_value('wrap', false, { win = zone_win })
+  vim.api.nvim_set_option_value('winhighlight', hidden_statusline(), { win = zone_win })
   return zone_win
 end
 
@@ -2298,7 +2306,8 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('statusline', ' ', { win = hist_win })
   vim.api.nvim_set_option_value(
     'winhighlight',
-    'WinBar:'
+    hidden_statusline()
+      .. ',WinBar:'
       .. highlights.groups.winbar_normal
       .. ',Cursor:'
       .. highlights.groups.history_cursor

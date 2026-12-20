@@ -18,6 +18,7 @@ describe('highlights', function()
       'DshNvimInputTitle',
       'DshNvimWinbarTitle',
       'DshNvimHistoryCursor',
+      'DshNvimHistoryStatusLine',
       'DshNvimStatusBusy',
       'DshNvimStatusIdle',
       'DshNvimStatusError',
@@ -55,6 +56,7 @@ describe('highlights', function()
     check_eq(resolved('DshNvimStatusError'), resolved('DiagnosticError'))
     check_eq(resolved('DshNvimPickerSelected'), resolved('PmenuSel'))
     check_eq(resolved('DshNvimHistoryCursor'), resolved('Normal'))
+    check_eq(resolved('DshNvimHistoryStatusLine'), resolved('Normal'))
   end)
 
   it('thinkingはCommentの色を保ちつつitalicにする', function()
