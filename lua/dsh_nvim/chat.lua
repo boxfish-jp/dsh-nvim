@@ -1892,9 +1892,9 @@ local function apply_statusline()
     return
   end
   local session_state = open_session_state()
-  if win_valid(input_win) then
+  if win_valid(zone_win) then
     local text = statusline_highlighted(session_state, os.time() * 1000)
-    pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
+    pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = zone_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
     stop_status_timer()
@@ -1988,9 +1988,9 @@ local function open_input_float()
       Normal = highlights.groups.input_normal,
       FloatBorder = highlights.groups.input_border,
       FloatTitle = highlights.groups.input_title,
-      StatusLine = highlights.groups.status_normal,
     },
   })
+  vim.api.nvim_set_option_value('statusline', ' ', { win = input_float.win })
   input_win = input_float.win
   return input_win
 end

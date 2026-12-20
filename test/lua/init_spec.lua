@@ -3057,16 +3057,20 @@ describe('init open_session_state', function()
       fresh.connect('http://x/?token=t')
       fresh.open('s1')
       local input = nil
+      local zone = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
         local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
         if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
           input = winid
+        elseif name:sub(-#'dsh-nvim-input-zone') == 'dsh-nvim-input-zone' then
+          zone = winid
         end
       end
       check_true(input ~= nil)
+      check_true(zone ~= nil)
       check_eq(float_title(input), meta_bar('deepseek/chat', 'workspace-write'))
       check_eq(
-        vim.api.nvim_get_option_value('statusline', { win = input }),
+        vim.api.nvim_get_option_value('statusline', { win = zone }),
         status_line({
           { 'DshNvimStatusBusy', '実行中 2分' },
           { 'DshNvimStatusContext', 'ctx --' },
@@ -3076,7 +3080,7 @@ describe('init open_session_state', function()
       bridge_options.on_exit()
       check_eq(float_title(input), meta_bar('--', '--'))
       check_eq(
-        vim.api.nvim_get_option_value('statusline', { win = input }),
+        vim.api.nvim_get_option_value('statusline', { win = zone }),
         status_line({ { 'DshNvimStatusUnknown', '--' } })
       )
     end)
