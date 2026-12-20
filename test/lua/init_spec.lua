@@ -162,6 +162,22 @@ local function with_stubs(select_answers, text, fn)
   end
 end
 
+local function title_bar(text)
+  return '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#' .. text .. '%*'
+end
+
+local function meta_bar(route, permission)
+  return '%#DshNvimWinbarModel#' .. route .. '%*/%#DshNvimWinbarPermission#' .. permission .. '%*'
+end
+
+local function status_line(parts)
+  local segments = {}
+  for _, part in ipairs(parts) do
+    segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
+  end
+  return table.concat(segments, '  ')
+end
+
 describe('init connect', function()
   it('接続先なしを落とす', function()
     with_stubs({}, nil, function()
@@ -2560,8 +2576,8 @@ describe('init open_session_meta', function()
     with_stubs({}, nil, function()
       connect_open({ provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' })
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat:high/workspace-write')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat:high', 'workspace-write'))
       bridge_options.on_notification('session.meta', {
         sessionId = 's1',
         provider = 'deepseek',
@@ -2569,8 +2585,8 @@ describe('init open_session_meta', function()
         permission = 'danger-full-access',
       })
       title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat/danger-full-access')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat', 'danger-full-access'))
     end)
   end)
 
@@ -2584,8 +2600,8 @@ describe('init open_session_meta', function()
         permission = 'read-only',
       })
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat/workspace-write')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat', 'workspace-write'))
     end)
   end)
 
@@ -2638,10 +2654,10 @@ describe('init open_session_meta', function()
       fresh.sessions(function() end)
       fresh.open('s1')
       local title = winbars()
-      check_eq(title, '旧名前')
+      check_eq(title, title_bar('旧名前'))
       fresh.rename('新名前')
       title = winbars()
-      check_eq(title, '新名前')
+      check_eq(title, title_bar('新名前'))
     end)
   end)
 
@@ -2658,8 +2674,8 @@ describe('init open_session_meta', function()
       })
       check_true(ok)
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, '--/--')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('--', '--'))
     end)
   end)
 end)
@@ -2867,11 +2883,21 @@ describe('init open_session_state', function()
         end
       end
       check_true(input ~= nil)
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分  ctx --  -- tok/s')
+      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'workspace-write'))
+      check_eq(
+        vim.api.nvim_get_option_value('statusline', { win = input }),
+        status_line({
+          { 'DshNvimStatusBusy', '実行中 2分' },
+          { 'DshNvimStatusContext', 'ctx --' },
+          { 'DshNvimStatusSpeed', '-- tok/s' },
+        })
+      )
       bridge_options.on_exit()
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
+      check_eq(
+        vim.api.nvim_get_option_value('statusline', { win = input }),
+        status_line({ { 'DshNvimStatusUnknown', '--' } })
+      )
     end)
   end)
 end)

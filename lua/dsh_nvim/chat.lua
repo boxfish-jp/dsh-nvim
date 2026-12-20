@@ -1,4 +1,6 @@
 local ui = require('dsh_nvim.ui')
+local float = require('dsh_nvim.float')
+local highlights = require('dsh_nvim.highlights')
 local interaction = require('dsh_nvim.interaction')
 local metrics = require('dsh_nvim.metrics')
 
@@ -21,7 +23,9 @@ local wired_bufnr = nil
 local sending = false
 
 local panel_win = nil
+local panel_float = nil
 local panel_buf = nil
+local panel_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_panel_marks')
 local panel_state = nil
 local pending_error = nil
 local pending_error_owner = nil
@@ -217,14 +221,17 @@ local function ensure_placeholder()
 end
 
 local function close_panel_win()
-  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+  if panel_float ~= nil then
+    panel_float.close()
+  elseif type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
     pcall(vim.api.nvim_win_close, panel_win, true)
   end
+  panel_float = nil
   panel_win = nil
 end
 
 local function panel_window_valid()
-  return type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)
+  return panel_float ~= nil and panel_float.is_valid()
 end
 
 local ESCAPE_DOUBLE_WINDOW_MS = 500
@@ -294,6 +301,7 @@ local function hide_panel_window(dismissed)
     close_panel_win()
     suppress_panel_close = false
   else
+    panel_float = nil
     panel_win = nil
   end
 end
@@ -400,6 +408,7 @@ end
 
 local function panel_lines_for(state)
   local lines = {}
+  local marks = {}
   local sel = 1
   if state ~= nil and type(state.sel_line) == 'number' then
     sel = state.sel_line
@@ -411,24 +420,30 @@ local function panel_lines_for(state)
     end
   end
   if state == nil or state.request == nil then
-    return { '回答待ちの質問はありません' }, 1
+    return { '回答待ちの質問はありません' }, 1, marks
+  end
+  local function add(text, group)
+    lines[#lines + 1] = text
+    if group ~= nil then
+      marks[#lines] = group
+    end
   end
   local request = state.request
   if interaction.is_approval(request) then
-    table.insert(lines, '承認: ' .. request.toolName)
+    add('承認: ' .. request.toolName, highlights.groups.panel_question)
     if type(request.reason) == 'string' and request.reason ~= '' then
-      table.insert(lines, request.reason)
+      add(request.reason, highlights.groups.panel_detail)
     end
-    table.insert(lines, '許可（1回だけ）')
-    table.insert(lines, '拒否')
+    add('許可（1回だけ）', highlights.groups.panel_option)
+    add('拒否', highlights.groups.panel_option)
   elseif interaction.is_question(request) then
     local question = request.questions[state.index]
     if question == nil then
-      return { '回答待ちの質問はありません' }, 1
+      return { '回答待ちの質問はありません' }, 1, marks
     end
-    table.insert(lines, question.question)
+    add(question.question, highlights.groups.panel_question)
     if type(question.detail) == 'string' and question.detail ~= '' then
-      table.insert(lines, question.detail)
+      add(question.detail, highlights.groups.panel_detail)
     end
     for _, option in ipairs(question.options or {}) do
       local label = option.label
@@ -438,17 +453,17 @@ local function panel_lines_for(state)
       if type(option.description) == 'string' and option.description ~= '' then
         label = label .. ' — ' .. option.description
       end
-      table.insert(lines, label)
+      add(label, highlights.groups.panel_option)
     end
     if question.multiSelect then
-      table.insert(lines, '完了')
+      add('完了', highlights.groups.panel_option)
     end
-    table.insert(lines, '自由入力')
+    add('自由入力', highlights.groups.panel_option)
   else
-    return { '回答待ちの質問はありません' }, 1
+    return { '回答待ちの質問はありません' }, 1, marks
   end
   if pending_error ~= nil and pending_error_owner == state then
-    table.insert(lines, '! ' .. tostring(pending_error))
+    add('! ' .. tostring(pending_error), highlights.groups.panel_error)
   end
   local cursor = sel
   if cursor < 1 then
@@ -457,7 +472,7 @@ local function panel_lines_for(state)
   if cursor > #lines then
     cursor = #lines
   end
-  return lines, cursor
+  return lines, cursor, marks
 end
 
 local function ensure_panel_buf()
@@ -475,7 +490,7 @@ local function ensure_panel_buf()
 end
 
 local function panel_move(delta)
-  if panel_state == nil or not (type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)) then
+  if panel_state == nil or not panel_window_valid() then
     return
   end
   local lines, _ = panel_lines_for(panel_state)
@@ -491,22 +506,45 @@ local function panel_move(delta)
   vim.api.nvim_win_set_cursor(panel_win, { next_line, 0 })
 end
 
+local PANEL_MAX_WIDTH = 80
+
+local function panel_title(state)
+  if state ~= nil and state.request ~= nil and interaction.is_question(state.request) then
+    local total = #state.request.questions
+    if total > 1 then
+      return ' 質問 ' .. state.index .. '/' .. total .. ' '
+    end
+    return ' 質問 '
+  end
+  return ' 承認 '
+end
+
+local function decorate_panel(marks, lines)
+  vim.api.nvim_buf_clear_namespace(panel_buf, panel_marks_ns, 0, -1)
+  for lnum, group in pairs(marks) do
+    local line = lines[lnum] or ''
+    if #line > 0 then
+      vim.api.nvim_buf_set_extmark(panel_buf, panel_marks_ns, lnum - 1, 0, {
+        end_col = #line,
+        hl_group = group,
+      })
+    end
+  end
+end
+
 local function draw_panel_impl()
-  if panel_state == nil then
+  if panel_state == nil or panel_state.dismissed or not panel_window_valid() then
     return
   end
-  if panel_state.dismissed then
-    return
+  local lines, cursor, marks = panel_lines_for(panel_state)
+  panel_float.set_lines(lines)
+  local width = 20
+  for _, line in ipairs(lines) do
+    width = math.max(width, vim.fn.strdisplaywidth(line) + 2)
   end
-  if not (type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win)) then
-    return
-  end
-  local bufnr = vim.api.nvim_win_get_buf(panel_win)
-  local lines, cursor = panel_lines_for(panel_state)
-  vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
-  vim.api.nvim_win_set_height(panel_win, math.max(1, #lines))
+  panel_float.resize(math.min(width, PANEL_MAX_WIDTH), math.max(1, #lines))
+  panel_float.set_title(panel_title(panel_state))
+  decorate_panel(marks, lines)
   pcall(vim.api.nvim_win_set_cursor, panel_win, { cursor, 0 })
 end
 
@@ -652,7 +690,7 @@ local function panel_enter()
   end
   local request = state.request
   local cursor_line = 1
-  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+  if panel_window_valid() then
     local ok, cursor = pcall(vim.api.nvim_win_get_cursor, panel_win)
     if ok and type(cursor) == 'table' and type(cursor[1]) == 'number' then
       cursor_line = cursor[1]
@@ -721,6 +759,7 @@ local function forget_panel_win()
     keep_panel_pending()
   else
     panel_win = nil
+    panel_float = nil
   end
 end
 
@@ -745,7 +784,7 @@ local function ensure_panel()
   if not chat.is_open() then
     return false
   end
-  if type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+  if panel_window_valid() then
     ensure_panel_buf()
     wire_panel_buf(panel_buf)
     if vim.api.nvim_win_get_buf(panel_win) ~= panel_buf then
@@ -753,15 +792,31 @@ local function ensure_panel()
     end
     return true
   end
+  panel_win = nil
+  panel_float = nil
   if not (type(input_win) == 'number' and vim.api.nvim_win_is_valid(input_win)) then
     return false
   end
-  vim.api.nvim_set_current_win(input_win)
-  vim.cmd('aboveleft split')
-  panel_win = vim.api.nvim_get_current_win()
   ensure_panel_buf()
+  panel_float = float.open({
+    buf = panel_buf,
+    anchor_win = input_win,
+    enter = false,
+    title = ' DSH ',
+    footer = ' j/k 移動  <CR> 決定  <Esc> 後回し ',
+    width = 40,
+    height = 1,
+    close_keys = {},
+    win_options = { cursorline = true, wrap = true },
+    highlights = {
+      FloatTitle = highlights.groups.panel_title,
+      FloatBorder = highlights.groups.float_border,
+      FloatFooter = highlights.groups.panel_footer,
+      CursorLine = highlights.groups.panel_selected,
+    },
+  })
+  panel_win = panel_float.win
   wire_panel_buf(panel_buf)
-  vim.api.nvim_win_set_buf(panel_win, panel_buf)
   return true
 end
 
@@ -791,7 +846,7 @@ local function open_panel_for(request)
   clear_pending_error()
   pending_error_owner = nil
   draw_panel()
-  if chat_tab_current() and type(panel_win) == 'number' and vim.api.nvim_win_is_valid(panel_win) then
+  if chat_tab_current() and panel_window_valid() then
     vim.api.nvim_set_current_win(panel_win)
   end
   return true
@@ -1079,7 +1134,9 @@ local function permission_text(meta)
 end
 
 local function meta_text(meta)
-  return literal_text(model_route(meta) .. '/' .. permission_text(meta))
+  local route = '%#' .. highlights.groups.winbar_model .. '#' .. literal_text(model_route(meta)) .. '%*'
+  local permission = '%#' .. highlights.groups.winbar_permission .. '#' .. literal_text(permission_text(meta)) .. '%*'
+  return route .. '/' .. permission
 end
 
 local STATUS_INTERVAL_MS = 1000
@@ -1175,6 +1232,34 @@ local function statusline_text(session_state, now_ms)
   return table.concat(statusline_segments(session_state, now_ms), '  ')
 end
 
+local STATUS_GROUPS = {
+  busy = highlights.groups.status_busy,
+  idle = highlights.groups.status_idle,
+  error = highlights.groups.status_error,
+}
+
+local function status_segment(group, text)
+  return '%#' .. group .. '#' .. literal_text(text) .. '%*'
+end
+
+local function turn_group(session_state)
+  if type(session_state) == 'table' then
+    return STATUS_GROUPS[session_state.status] or highlights.groups.status_unknown
+  end
+  return highlights.groups.status_unknown
+end
+
+local function statusline_highlighted(session_state, now_ms)
+  if type(session_state) ~= 'table' then
+    return status_segment(turn_group(session_state), turn_segment(session_state, now_ms))
+  end
+  return table.concat({
+    status_segment(turn_group(session_state), turn_segment(session_state, now_ms)),
+    status_segment(highlights.groups.status_context, context_segment(session_state)),
+    status_segment(highlights.groups.status_speed, speed_segment(session_state)),
+  }, '  ')
+end
+
 local function open_session_state()
   local appmod = app()
   if type(appmod.open_session_state) ~= 'function' then
@@ -1203,7 +1288,7 @@ local function apply_statusline()
   end
   local session_state = open_session_state()
   if win_valid(input_win) then
-    local text = literal_text(statusline_text(session_state, os.time() * 1000))
+    local text = statusline_highlighted(session_state, os.time() * 1000)
     pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
@@ -1242,7 +1327,13 @@ local function apply_winbars()
   local title = ''
   local meta_line = ''
   if session_id ~= nil then
-    title = title_text(session_id)
+    title = '%#'
+      .. highlights.groups.winbar_brand
+      .. '#dsh%* %#'
+      .. highlights.groups.winbar_title
+      .. '#'
+      .. title_text(session_id)
+      .. '%*'
     meta_line = meta_text(meta)
   end
   if win_valid(hist_win) then
@@ -1256,6 +1347,15 @@ end
 local function apply_decorations()
   apply_winbars()
   apply_statusline()
+end
+
+local function input_winhighlight()
+  return 'Normal:'
+    .. highlights.groups.input_normal
+    .. ',WinBar:'
+    .. highlights.groups.winbar_normal
+    .. ',StatusLine:'
+    .. highlights.groups.status_normal
 end
 
 local function discard_empty_buffer(bufnr)
@@ -1309,7 +1409,7 @@ local function sync_panel_with_pending(force)
   if not force and not chat_tab_current() then
     return false
   end
-  if type(panel_win) == 'number' and not vim.api.nvim_win_is_valid(panel_win) then
+  if panel_win ~= nil and not panel_window_valid() then
     forget_panel_win()
   end
   local request = request_for_visible()
@@ -1381,6 +1481,7 @@ local function replace_with_empty_buffer(winid)
   vim.api.nvim_set_option_value('breakindent', false, { win = winid })
   vim.api.nvim_set_option_value('winbar', '', { win = winid })
   vim.api.nvim_set_option_value('statusline', '', { win = winid })
+  vim.api.nvim_set_option_value('winhighlight', '', { win = winid })
 end
 
 local function schedule_chat_close()
@@ -1452,7 +1553,7 @@ function chat.show(bufnr)
   if not chat.is_open() then
     return
   end
-  if type(panel_win) == 'number' and not vim.api.nvim_win_is_valid(panel_win) then
+  if panel_win ~= nil and not panel_window_valid() then
     forget_panel_win()
   end
   local current_bufnr = vim.api.nvim_win_get_buf(hist_win)
@@ -1469,6 +1570,7 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = hist_win })
   vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = hist_win })
   vim.api.nvim_set_option_value('breakindent', true, { win = hist_win })
+  vim.api.nvim_set_option_value('winhighlight', 'WinBar:' .. highlights.groups.winbar_normal, { win = hist_win })
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
@@ -1520,6 +1622,7 @@ function chat.open(target_bufnr)
     vim.api.nvim_set_current_tabpage(tabpage)
     ensure_input_buf()
     vim.api.nvim_win_set_buf(input_win, input_buf)
+    vim.api.nvim_set_option_value('winhighlight', input_winhighlight(), { win = input_win })
     if target_bufnr ~= nil then
       chat.show(target_bufnr)
     end
@@ -1564,6 +1667,7 @@ function chat.open(target_bufnr)
   vim.api.nvim_set_option_value('winfixheight', true, { win = input_win })
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
   vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = input_win })
+  vim.api.nvim_set_option_value('winhighlight', input_winhighlight(), { win = input_win })
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
   sync_panel_with_pending(true)
   discard_empty_buffer(spare_buf)

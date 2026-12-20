@@ -15,6 +15,7 @@ local USER_SIGN_GROUP = 'dsh_nvim_user'
 local USER_SIGN_NAME = 'DshNvimUser'
 local USER_SIGN_TEXT = '|'
 local user_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_user_marks')
+local transcript_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_transcript_marks')
 local USER_TEXT_PRIORITY = (vim.highlight and vim.highlight.priorities and vim.highlight.priorities.user) or 200
 
 vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = highlights.user_sign_group })
@@ -27,24 +28,35 @@ local function split_text(text)
   return lines
 end
 
-local function push_line(lines, kinds, text, kind)
+local function push_line(lines, kinds, marks, text, kind, line_marks)
   lines[#lines + 1] = text
   kinds[#kinds + 1] = kind
+  if line_marks ~= nil then
+    marks[#lines] = line_marks
+  end
 end
 
-local function push_user(lines, kinds, item)
+local function ellipsis_marks(line, group)
+  local start = line:find('…', 1, true)
+  if start == nil then
+    return nil
+  end
+  return { { group = group, start = start - 1, finish = start - 1 + #'…' } }
+end
+
+local function push_user(lines, kinds, marks, item)
   local start = #lines + 1
   if item.text == '' then
-    push_line(lines, kinds, '>', 'other')
+    push_line(lines, kinds, marks, '>', 'other')
   else
     for _, line in ipairs(split_text(item.text)) do
-      push_line(lines, kinds, '> ' .. line, 'other')
+      push_line(lines, kinds, marks, '> ' .. line, 'other')
     end
   end
   return start, #lines
 end
 
-local function push_assistant(lines, kinds, item)
+local function push_assistant(lines, kinds, marks, item)
   local body = split_text(item.text)
   if #body == 0 then
     body = { '' }
@@ -52,19 +64,34 @@ local function push_assistant(lines, kinds, item)
   if item.streaming then
     body[#body] = body[#body] .. ' …'
   end
-  for _, line in ipairs(body) do
-    push_line(lines, kinds, line, 'other')
+  for index, line in ipairs(body) do
+    local line_marks = nil
+    if item.streaming and index == #body then
+      line_marks = ellipsis_marks(line, highlights.groups.streaming)
+    end
+    push_line(lines, kinds, marks, line, 'other', line_marks)
   end
 end
 
-local function push_thinking(lines, kinds, item)
-  push_line(lines, kinds, item.streaming and 'thinking …' or 'thinking', 'fold_head')
+local function push_thinking(lines, kinds, marks, item)
+  local header = item.streaming and 'thinking …' or 'thinking'
+  local header_marks = { { group = highlights.groups.thinking } }
+  if item.streaming then
+    for _, mark in ipairs(ellipsis_marks(header, highlights.groups.streaming) or {}) do
+      header_marks[#header_marks + 1] = mark
+    end
+  end
+  push_line(lines, kinds, marks, header, 'fold_head', header_marks)
   local body = split_text(item.text)
   if item.streaming then
     body[#body] = body[#body] .. ' …'
   end
-  for _, line in ipairs(body) do
-    push_line(lines, kinds, line, 'fold_body')
+  for index, line in ipairs(body) do
+    local line_marks = nil
+    if item.streaming and index == #body then
+      line_marks = ellipsis_marks(line, highlights.groups.streaming)
+    end
+    push_line(lines, kinds, marks, line, 'fold_body', line_marks)
   end
 end
 
@@ -249,14 +276,27 @@ local function tool_summary(item, variant)
   return nil
 end
 
-local function push_tool(lines, kinds, item)
+local TOOL_STATUS_GROUPS = {
+  running = highlights.groups.tool_running,
+  done = highlights.groups.tool_done,
+  error = highlights.groups.tool_error,
+}
+
+local function push_tool(lines, kinds, marks, item)
   local variant = tool_variant(item.name)
   local header = '- ' .. tool_label(item.name, variant)
   local summary = tool_summary(item, variant)
   if summary ~= nil and summary ~= '' then
     header = header .. ': ' .. summary
   end
-  push_line(lines, kinds, header .. ' (' .. item.status .. ')', 'fold_head')
+  local line_marks = { { group = highlights.groups.tool_header } }
+  local status_group = TOOL_STATUS_GROUPS[item.status]
+  header = header .. ' (' .. item.status .. ')'
+  if status_group ~= nil then
+    line_marks[#line_marks + 1] =
+      { group = status_group, start = #header - #('(' .. item.status .. ')'), finish = #header }
+  end
+  push_line(lines, kinds, marks, header, 'fold_head', line_marks)
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then
@@ -267,24 +307,35 @@ local function push_tool(lines, kinds, item)
     shown[#shown + 1] = '… (+' .. (#body - ui.tool_text_lines) .. ' lines)'
   end
   for _, line in ipairs(shown) do
-    push_line(lines, kinds, '  ' .. line, 'fold_body')
+    push_line(lines, kinds, marks, '  ' .. line, 'fold_body')
   end
 end
 
-local function push_notice(lines, kinds, item)
+local NOTICE_GROUPS = {
+  info = highlights.groups.notice_info,
+  warn = highlights.groups.notice_warn,
+  error = highlights.groups.notice_error,
+}
+
+local function push_notice(lines, kinds, marks, item)
+  local level = tostring(item.level)
+  local prefix = '! [' .. level .. ']'
+  local group = NOTICE_GROUPS[level] or highlights.groups.notice_info
   for _, line in ipairs(split_text(item.text)) do
-    push_line(lines, kinds, '! [' .. item.level .. '] ' .. line, 'other')
+    push_line(lines, kinds, marks, prefix .. ' ' .. line, 'other', {
+      { group = group, start = 0, finish = #prefix },
+    })
   end
 end
 
-local function push_agent(lines, kinds, item)
+local function push_agent(lines, kinds, marks, item)
   local summary = summary_line(item.text)
   if summary == '' then
     summary = '(空のメッセージ)'
   end
-  push_line(lines, kinds, '- agent: ' .. summary, 'fold_head')
+  push_line(lines, kinds, marks, '- agent: ' .. summary, 'fold_head')
   for _, line in ipairs(split_text(item.text)) do
-    push_line(lines, kinds, line, 'fold_body')
+    push_line(lines, kinds, marks, line, 'fold_body')
   end
 end
 
@@ -397,9 +448,28 @@ local function decorate_user_lines(bufnr, lnums)
   end
 end
 
+local function decorate_transcript_marks(bufnr, lines, marks, paddings)
+  vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
+  for lnum, line_marks in pairs(marks) do
+    local line = lines[lnum] or ''
+    local padding = paddings[lnum] or 0
+    for _, mark in ipairs(line_marks) do
+      local start = math.min((mark.start or 0) + padding, #line)
+      local finish = math.min((mark.finish or #line) + padding, #line)
+      if finish > start then
+        vim.api.nvim_buf_set_extmark(bufnr, transcript_marks_ns, lnum - 1, start, {
+          end_col = finish,
+          hl_group = mark.group,
+        })
+      end
+    end
+  end
+end
+
 function ui.render(bufnr, items)
   local lines = {}
   local kinds = {}
+  local marks = {}
   local idmap = {}
   local user_lines = {}
   for _, item in ipairs(items) do
@@ -407,7 +477,7 @@ function ui.render(bufnr, items)
     if push ~= nil then
       local first = #lines + 1
       idmap[item.id] = first
-      local start, last = push(lines, kinds, item)
+      local start, last = push(lines, kinds, marks, item)
       if start ~= nil then
         for lnum = start, last do
           user_lines[#user_lines + 1] = lnum
@@ -434,6 +504,7 @@ function ui.render(bufnr, items)
   items_cache[bufnr] = cached
   place_user_signs(bufnr, user_lines)
   decorate_user_lines(bufnr, user_lines)
+  decorate_transcript_marks(bufnr, lines, marks, paddings)
   return idmap
 end
 
@@ -531,6 +602,7 @@ function ui.forget_buffer(buffers, session_id)
     if vim.api.nvim_buf_is_valid(bufnr) then
       vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
       vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
+      vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
       vim.b[bufnr].dsh_line_kinds = nil
     end
     kinds_cache[bufnr] = nil

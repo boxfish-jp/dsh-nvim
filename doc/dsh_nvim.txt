@@ -56,8 +56,8 @@
 環境変数が揃っていれば自動で補って繋ぎ、揃わなければ断る。
 未接続のコマンドはエラーを出して何もしない。
 
-承認・質問が来ると、チャットで開いているセッションの画面に出る。
-j/k で選択し Enter で決定する。Esc で後回しにできる。
+承認・質問が来ると、チャットで開いているセッションの入力欄の上に
+フロートで出る。j/k で選択し Enter で決定する。Esc で後回しにできる。
 開いていないセッションへの質問はダイアログを出さず、ツリーの印 (! / ?) だけを出す。
 
 状態表示用に `require('dsh_nvim').status()` が `dsh:idle` 等の
@@ -91,6 +91,7 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 開きっぱなしの窓へ入り直すと取り直す。ツリーの窓が開いていれば接続した時も取り直す。
 
 チャット画面は新しいタブで開き、上=履歴・下=入力欄の二窓構成です。
+承認・質問パネルは入力欄の上に重なるフロートです。
 セッションを開くと自動で切り替わります。入力欄で `:w` すると送信します。
 `:x` や `ZZ` は `modified` を見て書き込むため送信しません。
 下書きはバッファに残りますが、Neovim を終了すると消えます。
@@ -158,6 +159,7 @@ request/context が context window を広告しなくなったら捨てます。
 セッションを切り替えるとそのセッションの値に変わり、切断すると `--` に戻ります。
 この statusline は入力欄の窓のものなので、`laststatus=0` では表示されず、
 `laststatus=3` では他のウインドウを見ている間は表示されません。
+winbar と statusline は DshNvim のハイライトで区間ごとに色分けします。
 入力欄の1行が `/` で始まるとスラッシュコマンドとして扱います
 （`/` の後に補完が出ます。先頭に空白を置くと普通のメッセージになります）。
 `/model` と `/permission` は nvim 側で処理し、それ以外は DSH の
@@ -203,6 +205,20 @@ search・write・edit・code で、それ以外のツールはツール名を出
 snacks.nvim が入っている場合、選択画面は Snacks.picker.select、
 入力プロンプトは Snacks.input を使います。無ければ上のフロートを使います。
 どちらの場合も vim.ui.select / vim.ui.input は上書きしません。
+
+承認・質問パネル:
+  入力欄の上に丸枠のフロートで表示します。タイトルは種別（承認・質問）、
+  フッターにキーの案内を出します。
+  j / k                   選択を移動する
+  <CR>                    決定する
+  <Esc>                   後回しにする
+
+パネルの質問文・選択肢・詳細・エラーは extmark で色分けし、選択行は
+cursorline で示します。
+
+履歴は行の種別に応じて色を付けます。対象は thinking の見出し、tool の
+見出しと状態（done / running / error）、notice のレベル、生成中の「…」です。
+行の文字と折りたたみの種別は変えません。
 
 ==============================================================================
 ハイライト                                               *dsh-nvim-highlights*
@@ -292,5 +308,34 @@ DshNvimPickerFilter   絞り込みの表示。既定は DiagnosticInfo。
 DshNvimInputTitle     入力プロンプトのタイトル。既定は Title。
 DshNvimInputBorder    入力プロンプトの枠。既定は FloatBorder。
 DshNvimInputNormal    入力プロンプトの背景。既定は NormalFloat。
+DshNvimPanelTitle     承認・質問パネルのタイトル。既定は Title。
+DshNvimPanelQuestion  パネルの質問文。既定は Title。
+DshNvimPanelOption    パネルの選択肢。既定は Identifier。
+DshNvimPanelSelected  パネルの選択行の背景。既定は PmenuSel。
+DshNvimPanelDetail    パネルの詳細。既定は Comment。
+DshNvimPanelError     パネルの送信エラー。既定は DiagnosticError。
+DshNvimPanelFooter    パネルのフッター。既定は Comment。
+DshNvimToolHeader     tool の見出し。既定は Title。
+DshNvimToolRunning    実行中の tool。既定は DiagnosticWarn。
+DshNvimToolDone       完了した tool。既定は DiagnosticOk。
+DshNvimToolError      エラーした tool。既定は DiagnosticError。
+DshNvimNoticeInfo     info の notice。既定は DiagnosticInfo。
+DshNvimNoticeWarn     warn の notice。既定は DiagnosticWarn。
+DshNvimNoticeError    error の notice。既定は DiagnosticError。
+DshNvimThinking       thinking の見出し。既定は Comment（italic）。
+DshNvimStreaming      生成中の「…」。既定は Comment（italic）。
+DshNvimWinbarNormal   winbar の地。既定は WinBar。
+DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
+DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
+DshNvimWinbarModel    入力の winbar のモデル。既定は DiagnosticInfo。
+DshNvimWinbarPermission
+                      入力の winbar の権限。既定は DiagnosticWarn。
+DshNvimStatusNormal   statusline の地。既定は StatusLine。
+DshNvimStatusBusy     実行中の状態。既定は DiagnosticWarn。
+DshNvimStatusIdle     待機中の状態。既定は DiagnosticOk。
+DshNvimStatusError    エラーの状態。既定は DiagnosticError。
+DshNvimStatusUnknown  状態が無いとき。既定は Comment。
+DshNvimStatusContext  コンテキスト使用量。既定は Comment。
+DshNvimStatusSpeed    生成速度。既定は Comment。
 
  vim:tw=78:ts=8:ft=help:norl:

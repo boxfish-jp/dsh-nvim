@@ -73,6 +73,32 @@ local function virt_names(marks)
   return names
 end
 
+local function transcript_marks(bufnr)
+  local ns = vim.api.nvim_get_namespaces()['dsh_nvim_transcript_marks']
+  local marks = vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
+  local seen = {}
+  for _, mark in ipairs(marks) do
+    seen[#seen + 1] = {
+      line = mark[2] + 1,
+      start = mark[3],
+      finish = mark[4].end_col,
+      group = mark[4].hl_group,
+    }
+  end
+  table.sort(seen, function(left, right)
+    if left.line ~= right.line then
+      return left.line < right.line
+    end
+    return left.start < right.start
+  end)
+  return seen
+end
+
+local function marked_text(bufnr, mark)
+  local line = vim.api.nvim_buf_get_lines(bufnr, mark.line - 1, mark.line, false)[1]
+  return line:sub(mark.start + 1, mark.finish)
+end
+
 local function mark_names(marks)
   local names = {}
   for _, mark in ipairs(marks) do
@@ -806,6 +832,96 @@ describe('ui.render', function()
   end)
 end)
 
+describe('ui.render transcript marks', function()
+  it('thinking見出しとstreamingの…に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'thinking', id = 't1', seq = 1, text = 'why', streaming = true },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 3)
+    check_eq(marks[1].group, 'DshNvimThinking')
+    check_eq(marked_text(bufnr, marks[1]), 'thinking …')
+    check_eq(marks[2].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[2]), '…')
+    check_eq(marks[3].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[3]), '…')
+  end)
+
+  it('tool見出しと状態に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:1', seq = 1, name = 'bash', status = 'done', text = 'out' },
+      { kind = 'tool', id = 'tool:2', seq = 2, name = 'bash', status = 'running', text = 'out' },
+      { kind = 'tool', id = 'tool:3', seq = 3, name = 'bash', status = 'error', text = 'out' },
+    })
+    local marks = transcript_marks(bufnr)
+    local groups = {}
+    local statuses = {}
+    for _, mark in ipairs(marks) do
+      groups[#groups + 1] = mark.group
+      if mark.group:find('Tool', 1, true) ~= nil and mark.group ~= 'DshNvimToolHeader' then
+        statuses[#statuses + 1] = marked_text(bufnr, mark)
+      end
+    end
+    check_eq(groups, {
+      'DshNvimToolHeader',
+      'DshNvimToolDone',
+      'DshNvimToolHeader',
+      'DshNvimToolRunning',
+      'DshNvimToolHeader',
+      'DshNvimToolError',
+    })
+    check_eq(statuses, { '(done)', '(running)', '(error)' })
+  end)
+
+  it('noticeのレベルに色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'notice', id = 'n1', seq = 1, level = 'info', text = 'info text' },
+      { kind = 'notice', id = 'n2', seq = 2, level = 'warn', text = 'warn text' },
+      { kind = 'notice', id = 'n3', seq = 3, level = 'error', text = 'error text' },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 3)
+    check_eq(marks[1].group, 'DshNvimNoticeInfo')
+    check_eq(marks[2].group, 'DshNvimNoticeWarn')
+    check_eq(marks[3].group, 'DshNvimNoticeError')
+    check_eq(marked_text(bufnr, marks[1]), '! [info]')
+    check_eq(marked_text(bufnr, marks[2]), '! [warn]')
+    check_eq(marked_text(bufnr, marks[3]), '! [error]')
+  end)
+
+  it('assistantのstreamingの…に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'half', streaming = true },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 1)
+    check_eq(marks[1].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[1]), '…')
+  end)
+
+  it('ユーザー行のextmarkとは別のnamespaceに置く', function()
+    local bufnr = rendered({
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'tool', id = 'tool:1', seq = 2, name = 'bash', status = 'done', text = 'out' },
+    })
+    check_eq(mark_names(user_marks(bufnr)), { '1:DshNvimUserText' })
+    for _, mark in ipairs(transcript_marks(bufnr)) do
+      check_true(mark.group ~= 'DshNvimUserText')
+    end
+  end)
+
+  it('再描画で前の装飾を残さない', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:1', seq = 1, name = 'bash', status = 'done', text = 'out' },
+    })
+    check_true(#transcript_marks(bufnr) > 0)
+    ui.render(bufnr, {
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'plain', streaming = false },
+    })
+    check_eq(transcript_marks(bufnr), {})
+  end)
+end)
+
 describe('ui.render alignment', function()
   local function rendered_in_window(items, width)
     local bufnr = ui.ensure_buffer({}, 's1')
@@ -1279,6 +1395,7 @@ describe('ui.show_keys', function()
     check_eq(config.border[1], '╭')
     check_eq(config.title, { { ' DSH Keys ' } })
     check_true(config.footer ~= nil)
+    check_true(config.height <= math.floor(vim.o.lines * 0.8))
     vim.api.nvim_win_close(winid, true)
   end)
 end)

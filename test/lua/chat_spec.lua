@@ -123,7 +123,7 @@ local function chat_wins()
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
     if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
       input = winid
-    else
+    elseif name:sub(-#'dsh-nvim-pending') ~= 'dsh-nvim-pending' then
       hist = winid
     end
   end
@@ -158,6 +158,14 @@ local function empty_unnamed_loaded_count()
 end
 
 describe('chat window', function()
+  local function title_bar(text)
+    return '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#' .. text .. '%*'
+  end
+
+  local function meta_bar(route, permission)
+    return '%#DshNvimWinbarModel#' .. route .. '%*/%#DshNvimWinbarPermission#' .. permission .. '%*'
+  end
+
   local function open_with(meta, title)
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -210,6 +218,19 @@ describe('chat window', function()
     check_eq(vim.api.nvim_get_option_value('signcolumn', { win = input }), 'yes:1')
   end)
 
+  it('履歴と入力欄の窓にwinhighlightを当てる', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input = chat_wins()
+    local input_hl = vim.api.nvim_get_option_value('winhighlight', { win = input })
+    check_true(input_hl:find('Normal:DshNvimInputNormal', 1, true) ~= nil)
+    check_true(input_hl:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
+    check_true(input_hl:find('StatusLine:DshNvimStatusNormal', 1, true) ~= nil)
+    local hist_hl = vim.api.nvim_get_option_value('winhighlight', { win = hist })
+    check_true(hist_hl:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
+  end)
+
   it('is_current_tabはチャットのタブにいるときだけtrueになる', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -254,43 +275,46 @@ describe('chat window', function()
       { provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' },
       '仕事のセッション'
     )
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/workspace-write')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('仕事のセッション'))
+    check_eq(
+      vim.api.nvim_get_option_value('winbar', { win = input }),
+      meta_bar('deepseek/chat:high', 'workspace-write')
+    )
   end)
 
   it('エフォートが無ければ省略する', function()
     local _, _, input =
       open_with({ provider = 'deepseek', model = 'chat', permission = 'workspace-write' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'workspace-write'))
   end)
 
   it('providerかmodelが欠ければ -- にする', function()
     local _, _, input = open_with({ permission = 'workspace-write' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/workspace-write')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', 'workspace-write'))
   end)
 
   it('権限が欠ければ -- にする', function()
     local _, _, input =
       open_with({ provider = 'deepseek', model = 'chat', effort = 'high' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/--')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat:high', '--'))
   end)
 
   it('メタが無ければ --/-- を出す', function()
     local _, _, input = open_with(nil, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
   end)
 
   it('空文字は -- に落とす', function()
     local _, _, input =
       open_with({ provider = '', model = '', effort = '', permission = '' }, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('--', '--'))
   end)
 
   it('履歴の見出しはタイトルを出し空ならセッションidにする', function()
     local _, hist = open_with({}, '仕事のセッション')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '仕事のセッション')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('仕事のセッション'))
     _, hist = open_with({}, '')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), 's1')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('s1'))
   end)
 
   it('セッション未 open なら履歴も入力も空にする', function()
@@ -317,19 +341,28 @@ describe('chat window', function()
     end
     chat.open()
     local hist, input = chat_wins()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '旧名前')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat:high/workspace-write')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('旧名前'))
+    check_eq(
+      vim.api.nvim_get_option_value('winbar', { win = input }),
+      meta_bar('deepseek/chat:high', 'workspace-write')
+    )
     meta = { provider = 'deepseek', model = 'chat', permission = 'danger-full-access' }
     title = '新名前'
     chat.update_winbar()
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '新名前')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/danger-full-access')
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), title_bar('新名前'))
+    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), meta_bar('deepseek/chat', 'danger-full-access'))
   end)
 
   it('見出しの % をエスケープする', function()
     local _, hist, input = open_with({ provider = 'p%', model = 'm', effort = 'h%', permission = '100%' }, '100%')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = hist }), '100%%')
-    check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'p%%/m:h%%/100%%')
+    check_eq(
+      vim.api.nvim_get_option_value('winbar', { win = hist }),
+      '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#100%%%*'
+    )
+    check_eq(
+      vim.api.nvim_get_option_value('winbar', { win = input }),
+      '%#DshNvimWinbarModel#p%%/m:h%%%*/%#DshNvimWinbarPermission#100%%%*'
+    )
   end)
 
   it('開くたびに空の無名バッファを増やさない', function()
@@ -1233,6 +1266,55 @@ describe('chat pending panel', function()
       { { id = 'q1', outcome = 'answered', answers = { { questionId = 'qq', selected = { 'B' } } } } }
     )
     check_eq(panel_wins(), nil)
+  end)
+
+  it('入力欄の上のフロートに質問を色分けして出す', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qfloat',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq', question = 'どれ?', detail = '詳しく', options = { { label = 'A' }, { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local winid = panel_wins()
+    check_true(winid ~= nil)
+    check_eq(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid)):sub(-#'dsh-nvim-pending'), 'dsh-nvim-pending')
+    local config = vim.api.nvim_win_get_config(winid)
+    check_eq(config.relative, 'editor')
+    check_eq(config.border[1], '╭')
+    check_eq(config.title, { { ' 質問 ' } })
+    check_true(config.footer ~= nil)
+    check_eq(vim.api.nvim_get_option_value('cursorline', { win = winid }), true)
+    local input_win = nil
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+      if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+        input_win = win
+      end
+    end
+    check_true(input_win ~= nil)
+    check_true(config.row + config.height + 2 < vim.fn.win_screenpos(input_win)[1])
+    local ns = vim.api.nvim_get_namespaces()['dsh_nvim_panel_marks']
+    local groups = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(winid), ns, 0, -1, { details = true })) do
+      groups[#groups + 1] = mark[4].hl_group
+    end
+    check_eq(groups, {
+      'DshNvimPanelQuestion',
+      'DshNvimPanelDetail',
+      'DshNvimPanelOption',
+      'DshNvimPanelOption',
+      'DshNvimPanelOption',
+    })
+    panel_request = nil
   end)
 
   it('パネルだけを閉じてもチャットは閉じない', function()
@@ -2319,6 +2401,14 @@ describe('slash commands', function()
 end)
 
 describe('chat statusline', function()
+  local function status_line(parts)
+    local segments = {}
+    for _, part in ipairs(parts) do
+      segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
+    end
+    return table.concat(segments, '  ')
+  end
+
   local function open_with_state(state_fn)
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
@@ -2431,7 +2521,11 @@ describe('chat statusline', function()
     end)
     check_eq(
       vim.api.nvim_get_option_value('statusline', { win = input }),
-      '実行中 2分  ctx 10%% 12.3k/128k  12.5 tok/s'
+      status_line({
+        { 'DshNvimStatusBusy', '実行中 2分' },
+        { 'DshNvimStatusContext', 'ctx 10%% 12.3k/128k' },
+        { 'DshNvimStatusSpeed', '12.5 tok/s' },
+      })
     )
     chat._stop_status_timer()
   end)
@@ -2440,7 +2534,14 @@ describe('chat statusline', function()
     local chat, input = open_with_state(function()
       return { status = 'busy', turn_started_at = os.time() * 1000 - 125000 }
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分  ctx --  -- tok/s')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({
+        { 'DshNvimStatusBusy', '実行中 2分' },
+        { 'DshNvimStatusContext', 'ctx --' },
+        { 'DshNvimStatusSpeed', '-- tok/s' },
+      })
+    )
     chat._stop_status_timer()
   end)
 
@@ -2448,7 +2549,10 @@ describe('chat statusline', function()
     local _, input = open_with_state(function()
       return nil
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({ { 'DshNvimStatusUnknown', '--' } })
+    )
   end)
 
   it('更新で表示が変わる', function()
@@ -2456,10 +2560,24 @@ describe('chat statusline', function()
     local chat, input = open_with_state(function()
       return session_state
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中  ctx --  -- tok/s')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({
+        { 'DshNvimStatusIdle', '待機中' },
+        { 'DshNvimStatusContext', 'ctx --' },
+        { 'DshNvimStatusSpeed', '-- tok/s' },
+      })
+    )
     session_state = { status = 'busy', turn_started_at = os.time() * 1000 - 61000 }
     chat.update_statusline()
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 1分  ctx --  -- tok/s')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({
+        { 'DshNvimStatusBusy', '実行中 1分' },
+        { 'DshNvimStatusContext', 'ctx --' },
+        { 'DshNvimStatusSpeed', '-- tok/s' },
+      })
+    )
     chat._stop_status_timer()
   end)
 
@@ -2479,7 +2597,14 @@ describe('chat statusline', function()
     local _, input, hist = open_with_state(function()
       return { status = 'idle' }
     end)
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '待機中  ctx --  -- tok/s')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({
+        { 'DshNvimStatusIdle', '待機中' },
+        { 'DshNvimStatusContext', 'ctx --' },
+        { 'DshNvimStatusSpeed', '-- tok/s' },
+      })
+    )
     check_true(vim.api.nvim_get_option_value('statusline', { win = hist }):find('待機中', 1, true) == nil)
   end)
 
@@ -2491,7 +2616,10 @@ describe('chat statusline', function()
     check_true(chat._status_timer_active())
     session_state = nil
     chat.update_statusline()
-    check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+    check_eq(
+      vim.api.nvim_get_option_value('statusline', { win = input }),
+      status_line({ { 'DshNvimStatusUnknown', '--' } })
+    )
     check_true(not chat._status_timer_active())
   end)
 
