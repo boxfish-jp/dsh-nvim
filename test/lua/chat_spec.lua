@@ -2161,6 +2161,243 @@ describe('chat pending panel', function()
     })
   end)
 
+  it('hとlで前後の質問に移動し回答済みの選択を表示する', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav1',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(panel_lines()[1], '二つ目?')
+    check_true(press('n', 'h'))
+    local lines = panel_lines()
+    check_eq(lines[1], '一つ目?')
+    check_eq(lines[2], '✓ A')
+    check_true(press('n', 'l'))
+    check_eq(panel_lines()[1], '二つ目?')
+  end)
+
+  it('未回答の質問ではlを押しても次へ進まない', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav2',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'l'))
+    check_eq(panel_lines()[1], '一つ目?')
+  end)
+
+  it('戻って選び直しても送信する回答は質問順に重複しない', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav3',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' }, { label = 'B' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'C' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'h'))
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_eq(#responded[1].answers, 2)
+    check_eq(responded[1].answers[1], { questionId = 'qq1', selected = { 'B' } })
+    check_eq(responded[1].answers[2], { questionId = 'qq2', selected = { 'C' } })
+  end)
+
+  it('自由入力で答えた後に移動してもcustomを最終送信に含める', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav4',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    local input_buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { '自由1' })
+    vim.cmd('write')
+    check_eq(panel_lines()[1], '二つ目?')
+    check_true(press('n', 'h'))
+    check_eq(panel_lines()[3], '✓ 自由入力')
+    check_true(press('n', 'l'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_eq(responded[1].answers[1], { questionId = 'qq1', selected = {}, custom = '自由1' })
+    check_eq(responded[1].answers[2], { questionId = 'qq2', selected = { 'B' } })
+  end)
+
+  it('hで戻ってmultiSelectの選択を外すと送信する回答も外れた状態になる', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav5',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', multiSelect = true, options = { { label = 'A' }, { label = 'B' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'C' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(panel_lines()[1], '二つ目?')
+    check_true(press('n', 'h'))
+    check_eq(panel_lines()[2], '✓ A')
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(panel_lines()[2], 'A')
+    check_true(press('n', 'l'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_eq(responded[1].answers[1], { questionId = 'qq1', selected = {} })
+    check_eq(responded[1].answers[2], { questionId = 'qq2', selected = { 'C' } })
+  end)
+
+  it('承認パネルではh/lが質問移動をせず既定の左右移動になる', function()
+    panel_request = { kind = 'approval', id = 'anav', sessionId = 's1', toolName = 'bash' }
+    responded = {}
+    respond_ok = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    local lines = panel_lines()
+    check_true(press('n', 'l'))
+    check_true(vim.api.nvim_win_get_cursor(panel_wins())[2] > 0)
+    check_true(press('n', 'h'))
+    check_eq(vim.api.nvim_win_get_cursor(panel_wins())[2], 0)
+    check_eq(panel_lines(), lines)
+    check_eq(responded, {})
+  end)
+
+  it('送信中にh/lを押しても質問を移動せず送信中を知らせる', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav6',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'B' } } },
+      },
+    }
+    responded = {}
+    respond_ok = true
+    defer_respond = true
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    local before = #chat_notified
+    check_true(press('n', 'h'))
+    check_eq(panel_lines()[1], '二つ目?')
+    check_eq(#chat_notified, before + 1)
+    check_true(chat_notified[#chat_notified]:find('送信中です', 1, true) ~= nil)
+    check_true(pending_respond_cb ~= nil)
+    pending_respond_cb(true)
+    pending_respond_cb = nil
+    defer_respond = false
+  end)
+
+  it('送信失敗後に戻って回答を変えても再送の回答が欠けず重複しない', function()
+    panel_request = {
+      kind = 'question',
+      id = 'qnav7',
+      sessionId = 's1',
+      questions = {
+        { id = 'qq1', question = '一つ目?', options = { { label = 'A' }, { label = 'B' } } },
+        { id = 'qq2', question = '二つ目?', options = { { label = 'C' } } },
+      },
+    }
+    responded = {}
+    respond_ok = false
+    local chat = fresh_chat()
+    set_panel_fake()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    chat.on_pending()
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 1)
+    check_true(press('n', 'h'))
+    check_true(press('n', 'j'))
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    respond_ok = true
+    check_true(press('n', 'j'))
+    check_true(press('n', '<CR>'))
+    check_eq(#responded, 2)
+    check_eq(#responded[2].answers, 2)
+    check_eq(responded[2].answers[1], { questionId = 'qq1', selected = { 'B' } })
+    check_eq(responded[2].answers[2], { questionId = 'qq2', selected = { 'C' } })
+  end)
+
   it('送信成功でも次の質問のパネル窓が残る', function()
     panel_request = {
       kind = 'question',

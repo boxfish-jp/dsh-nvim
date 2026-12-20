@@ -517,9 +517,10 @@ local function panel_lines_for(state)
     if type(question.detail) == 'string' and question.detail ~= '' then
       add(question.detail, highlights.groups.panel_detail)
     end
+    local picks = state.picks[state.index] or {}
     for _, option in ipairs(question.options or {}) do
       local label = option.label
-      if question.multiSelect and state.picks[label] then
+      if picks[label] then
         label = '✓ ' .. label
       end
       if type(option.description) == 'string' and option.description ~= '' then
@@ -530,7 +531,12 @@ local function panel_lines_for(state)
     if question.multiSelect then
       add('完了', highlights.groups.panel_option)
     end
-    add('自由入力', highlights.groups.panel_option)
+    local completed = state.completed[state.index]
+    if completed ~= nil and completed.custom ~= nil then
+      add('✓ 自由入力', highlights.groups.panel_option)
+    else
+      add('自由入力', highlights.groups.panel_option)
+    end
   else
     return { '回答待ちの質問はありません' }, 1, marks
   end
@@ -644,11 +650,47 @@ local move_focus = function() end
 draw_panel = draw_panel_impl
 return_to_input = return_to_input_impl
 
+local function panel_prev_question()
+  local state = panel_state
+  if state == nil or not interaction.is_question(state.request) then
+    vim.cmd('normal! h')
+    return
+  end
+  if sending then
+    notify_sending()
+    return
+  end
+  if state.index > 1 then
+    state.index = state.index - 1
+    state.sel_line = 1
+    state.custom = false
+    draw_panel()
+  end
+end
+
+local function panel_next_question()
+  local state = panel_state
+  if state == nil or not interaction.is_question(state.request) then
+    vim.cmd('normal! l')
+    return
+  end
+  if sending then
+    notify_sending()
+    return
+  end
+  if state.index < #state.request.questions and state.completed[state.index] ~= nil then
+    state.index = state.index + 1
+    state.sel_line = 1
+    state.custom = false
+    draw_panel()
+  end
+end
+
 local function new_pending_state(request)
   return {
     request = request,
     index = 1,
-    answers = {},
+    completed = {},
     picks = {},
     custom = false,
     dismissed = false,
@@ -656,10 +698,10 @@ local function new_pending_state(request)
   }
 end
 
-local function selected_labels(state, question)
+local function selected_labels(question, picks)
   local selected = {}
   for _, option in ipairs(question.options or {}) do
-    if state.picks[option.label] then
+    if picks[option.label] then
       selected[#selected + 1] = option.label
     end
   end
@@ -676,16 +718,13 @@ local function finish_current_question(custom_text, on_complete)
   if question == nil then
     return false
   end
-  local answer
   if custom_text ~= nil then
-    answer = { questionId = question.id, selected = selected_labels(state, question), custom = custom_text }
+    state.completed[state.index] = { custom = custom_text }
   else
-    answer = { questionId = question.id, selected = selected_labels(state, question) }
+    state.completed[state.index] = {}
   end
   if state.index < #request.questions then
-    state.answers[#state.answers + 1] = answer
     state.index = state.index + 1
-    state.picks = {}
     state.sel_line = 1
     state.custom = false
     draw_panel()
@@ -699,10 +738,17 @@ local function finish_current_question(custom_text, on_complete)
     return false
   end
   local answers = {}
-  for _, prior in ipairs(state.answers) do
-    answers[#answers + 1] = prior
+  for index = 1, #request.questions do
+    local answer = {
+      questionId = request.questions[index].id,
+      selected = selected_labels(request.questions[index], state.picks[index] or {}),
+    }
+    local custom = state.completed[index].custom
+    if custom ~= nil then
+      answer.custom = custom
+    end
+    answers[index] = answer
   end
-  answers[#answers + 1] = answer
   local sent_id = request.id
   local sent_index = state.index
   sending = true
@@ -805,11 +851,16 @@ local function panel_enter()
     end
     if action.kind == 'option' then
       if question.multiSelect then
-        state.picks[action.label] = not state.picks[action.label]
+        local picks = state.picks[state.index]
+        if picks == nil then
+          picks = {}
+          state.picks[state.index] = picks
+        end
+        picks[action.label] = not picks[action.label]
         draw_panel()
         return
       end
-      state.picks = { [action.label] = true }
+      state.picks[state.index] = { [action.label] = true }
       finish_current_question(nil)
       return
     end
@@ -845,6 +896,8 @@ end
 local function wire_panel_buf(bufnr)
   vim.keymap.set('n', 'j', panel_down, { buffer = bufnr, silent = true })
   vim.keymap.set('n', 'k', panel_up, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'h', panel_prev_question, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'l', panel_next_question, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<CR>', panel_enter, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', panel_cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<C-j>', function()
