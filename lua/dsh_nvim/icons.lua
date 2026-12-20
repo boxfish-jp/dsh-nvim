@@ -2,22 +2,13 @@ local highlights = require('dsh_nvim.highlights')
 
 local icons = {}
 
-local NERD_GLYPHS = {
-  session_pending = 0xf12a,
-  session_question = 0xf128,
-  session_busy = 0xf111,
-  session_idle = 0xf10c,
-  approval = 0xf132,
-  question = 0xf128,
-}
-
-local PLAIN_GLYPHS = {
-  session_pending = '!',
-  session_question = '?',
-  session_busy = '●',
-  session_idle = '○',
-  approval = '',
-  question = '',
+local GLYPHS = {
+  session_pending = { nerd = 0xf12a, plain = '!' },
+  session_question = { nerd = 0xf128, plain = '?' },
+  session_busy = { nerd = 0xf111, plain = '●' },
+  session_idle = { nerd = 0xf10c, plain = '○' },
+  approval = { nerd = 0xf132, plain = '' },
+  question = { nerd = 0xf128, plain = '' },
 }
 
 function icons.enabled()
@@ -25,13 +16,14 @@ function icons.enabled()
 end
 
 function icons.get(name)
-  if icons.enabled() then
-    local codepoint = NERD_GLYPHS[name]
-    if codepoint ~= nil then
-      return vim.fn.nr2char(codepoint)
-    end
+  local glyph = GLYPHS[name]
+  if glyph == nil then
+    return ''
   end
-  return PLAIN_GLYPHS[name] or ''
+  if icons.enabled() and glyph.nerd ~= nil then
+    return vim.fn.nr2char(glyph.nerd)
+  end
+  return glyph.plain or ''
 end
 
 function icons.session_status(session)
