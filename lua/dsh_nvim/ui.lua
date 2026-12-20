@@ -401,7 +401,16 @@ local function buffer_text_width(bufnr)
   return vim.api.nvim_win_get_width(winid) - info.textoff
 end
 
-local function line_paddings(lines, lnums, width)
+local function buffer_text_offset(bufnr)
+  local winid = buffer_window(bufnr)
+  if winid == nil then
+    return 0
+  end
+  local info = vim.fn.getwininfo(winid)[1]
+  return info ~= nil and info.textoff or 0
+end
+
+local function line_paddings(lines, lnums, width, right_margin)
   local paddings = {}
   for index = 1, #lines do
     paddings[index] = 1
@@ -414,7 +423,7 @@ local function line_paddings(lines, lnums, width)
     for lnum = block.first, block.last do
       block_width = math.max(block_width, vim.fn.strdisplaywidth(lines[lnum]))
     end
-    local pad = math.max(0, width - 1 - block_width)
+    local pad = math.max(0, width - right_margin - block_width)
     for lnum = block.first, block.last do
       paddings[lnum] = pad
     end
@@ -487,11 +496,15 @@ function ui.render(bufnr, items)
     end
   end
   local width = buffer_text_width(bufnr)
-  local paddings = line_paddings(lines, user_lines, width)
+  local right_margin = buffer_text_offset(bufnr) + 1
+  local paddings = line_paddings(lines, user_lines, width, right_margin)
   for index = 1, #lines do
     local line = string.rep(' ', paddings[index]) .. lines[index]
-    if width ~= nil and vim.fn.strdisplaywidth(line) < width then
-      line = line .. ' '
+    if width ~= nil then
+      local room = width - vim.fn.strdisplaywidth(line)
+      if room > 0 then
+        line = line .. string.rep(' ', math.min(right_margin, room))
+      end
     end
     lines[index] = line
   end
