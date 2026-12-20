@@ -43,6 +43,9 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 | `bridge_entry` | bridge の入口（`src/runtime/startup.ts`） |
 | `token_url` | 接続先 URL の事前指定（省略可） |
 
+選択画面と入力プロンプトは、既定ではプラグイン自前のフロート UI で開きます。
+`snacks.nvim` が入っていれば、その UI に切り替わります（任意）。
+
 ### bridge_entry の前提
 
 - 手元 clone では、`src/runtime/startup.ts` と同じ clone の `node_modules`（`npm ci` 済み）が必要です。

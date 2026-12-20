@@ -2,6 +2,8 @@ package.loaded['dsh_nvim.bridge'] = nil
 package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
+local ui = require('dsh_nvim.ui')
+
 local function close_extra_tabs()
   local tabs = vim.api.nvim_list_tabpages()
   for i = #tabs, 2, -1 do
@@ -69,14 +71,14 @@ package.loaded['dsh_nvim.bridge'] = {
 }
 
 local function stub_ui(select_answers, text)
-  saved_select = vim.ui.select
-  saved_input = vim.ui.input
+  saved_select = ui.select
+  saved_input = ui.input
   saved_notify = vim.notify
   select_script = select_answers
   input_text = text
   notified = {}
   notified_levels = {}
-  vim.ui.select = function(items, options, callback)
+  ui.select = function(items, options, callback)
     local scripted = table.remove(select_script, 1)
     if scripted == nil then
       callback(nil)
@@ -84,7 +86,7 @@ local function stub_ui(select_answers, text)
     end
     callback(items[scripted])
   end
-  vim.ui.input = function(options, callback)
+  ui.input = function(options, callback)
     callback(input_text)
   end
   vim.notify = function(message, level)
@@ -94,8 +96,8 @@ local function stub_ui(select_answers, text)
 end
 
 local function unstub_ui()
-  vim.ui.select = saved_select
-  vim.ui.input = saved_input
+  ui.select = saved_select
+  ui.input = saved_input
   vim.notify = saved_notify
 end
 
@@ -540,8 +542,8 @@ describe('init flow', function()
     with_stubs({ 1 }, nil, function()
       local fresh = fresh_init()
       local labels = {}
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         for _, item in ipairs(items) do
           labels[#labels + 1] = options.format_item(item)
         end
@@ -1047,8 +1049,8 @@ describe('init flow', function()
   end)
   it('検索結果を選んで開く', function()
     with_stubs({ 1 }, nil, function()
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         if options ~= nil and options.format_item ~= nil then
           for _, item in ipairs(items) do
             options.format_item(item)
@@ -1232,8 +1234,8 @@ describe('model and permission pickers', function()
         ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat', effort = 'high' } },
       }, requests)
       local prompts = {}
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         prompts[#prompts + 1] = options.prompt
         raw_select(items, options, callback)
       end
@@ -1309,8 +1311,8 @@ describe('model and permission pickers', function()
       }, requests)
       local labels = {}
       local prompts = {}
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         prompts[#prompts + 1] = options.prompt
         for _, item in ipairs(items) do
           labels[#labels + 1] = options.format_item(item)
@@ -1318,7 +1320,7 @@ describe('model and permission pickers', function()
         raw_select(items, options, callback)
       end
       local ok, err = pcall(fresh.select_permission)
-      vim.ui.select = raw_select
+      ui.select = raw_select
       if not ok then
         error(err, 2)
       end
@@ -1603,13 +1605,13 @@ describe('model and permission pickers', function()
         ['models.list'] = catalog,
         ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat' } },
       }, requests)
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         fresh.open('s2')
         raw_select(items, options, callback)
       end
       local ok, err = pcall(fresh.select_model)
-      vim.ui.select = raw_select
+      ui.select = raw_select
       if not ok then
         error(err, 2)
       end
@@ -1758,13 +1760,13 @@ describe('model and permission pickers', function()
         },
         ['session.command'] = { matched = true },
       }, requests)
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         fresh.open('s2')
         raw_select(items, options, callback)
       end
       local ok, err = pcall(fresh.select_permission)
-      vim.ui.select = raw_select
+      ui.select = raw_select
       if not ok then
         error(err, 2)
       end
@@ -1782,8 +1784,8 @@ describe('init sessions', function()
       local fresh = fresh_init()
       local requests = {}
       local selected = 0
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         selected = selected + 1
         raw_select(items, options, callback)
       end
@@ -2022,8 +2024,8 @@ describe('init sessions', function()
     with_stubs({ 1 }, nil, function()
       local fresh = fresh_init()
       local shown = nil
-      local raw_select = vim.ui.select
-      vim.ui.select = function(items, options, callback)
+      local raw_select = ui.select
+      ui.select = function(items, options, callback)
         shown = items
         raw_select(items, options, callback)
       end

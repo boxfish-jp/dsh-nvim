@@ -3,6 +3,8 @@ package.loaded['dsh_nvim.rpc'] = nil
 package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
+local ui = require('dsh_nvim.ui')
+
 local saved_notify
 local saved_input
 local notified
@@ -15,19 +17,19 @@ package.loaded['dsh_nvim.bridge'] = {
 
 local function stub_ui()
   saved_notify = vim.notify
-  saved_input = vim.ui.input
+  saved_input = ui.input
   notified = {}
   vim.notify = function(message)
     notified[#notified + 1] = message
   end
-  vim.ui.input = function(options, callback)
+  ui.input = function(options, callback)
     callback(nil)
   end
 end
 
 local function unstub_ui()
   vim.notify = saved_notify
-  vim.ui.input = saved_input
+  ui.input = saved_input
 end
 
 describe('plugin commands', function()

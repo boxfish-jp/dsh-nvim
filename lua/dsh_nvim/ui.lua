@@ -1,4 +1,8 @@
 local codec = require('dsh_nvim.codec')
+local float = require('dsh_nvim.float')
+local highlights = require('dsh_nvim.highlights')
+local input_ui = require('dsh_nvim.input')
+local picker = require('dsh_nvim.picker')
 
 local ui = {}
 
@@ -9,72 +13,11 @@ ui.tool_text_lines = 30
 
 local USER_SIGN_GROUP = 'dsh_nvim_user'
 local USER_SIGN_NAME = 'DshNvimUser'
-local USER_SIGN_HIGHLIGHT = 'DshNvimUserSign'
-local USER_TEXT_HIGHLIGHT = 'DshNvimUserText'
-local USER_LINE_HIGHLIGHT = 'DshNvimUserLine'
-local USER_ACCENT_CANDIDATES = { 'DiagnosticInfo', 'DiagnosticWarn', 'DiagnosticError' }
 local USER_SIGN_TEXT = '|'
 local user_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_user_marks')
 local USER_TEXT_PRIORITY = (vim.highlight and vim.highlight.priorities and vim.highlight.priorities.user) or 200
 
-local function resolved_hl(name)
-  if vim.fn.hlexists(name) == 0 then
-    return {}
-  end
-  return vim.api.nvim_get_hl(0, { name = name, link = false })
-end
-
-local function resolved_fg(name)
-  local hl = resolved_hl(name)
-  return hl.fg or hl.ctermfg
-end
-
-local function choose_user_accent()
-  local inline_code_fg = resolved_fg('@markup.raw')
-  local first_with_color = nil
-  for _, candidate in ipairs(USER_ACCENT_CANDIDATES) do
-    local candidate_fg = resolved_fg(candidate)
-    if candidate_fg ~= nil then
-      first_with_color = first_with_color or candidate
-      if candidate_fg ~= inline_code_fg then
-        return candidate
-      end
-    end
-  end
-  return first_with_color or USER_ACCENT_CANDIDATES[1]
-end
-
-local function apply_user_highlights(force)
-  vim.api.nvim_set_hl(0, USER_LINE_HIGHLIGHT, { link = 'CursorLine', default = true })
-  local accent = choose_user_accent()
-  local accent_hl = resolved_hl(accent)
-  local line_hl = resolved_hl(USER_LINE_HIGHLIGHT)
-  local sign_options = { link = accent }
-  local text_options = {
-    fg = accent_hl.fg,
-    ctermfg = accent_hl.ctermfg,
-    bg = line_hl.bg or 'NONE',
-    ctermbg = line_hl.ctermbg,
-    nocombine = true,
-  }
-  if not force then
-    sign_options.default = true
-    text_options.default = true
-  end
-  vim.api.nvim_set_hl(0, USER_SIGN_HIGHLIGHT, sign_options)
-  vim.api.nvim_set_hl(0, USER_TEXT_HIGHLIGHT, text_options)
-end
-
-apply_user_highlights()
-
-vim.api.nvim_create_autocmd('ColorScheme', {
-  group = vim.api.nvim_create_augroup('dsh_nvim_user_highlights', { clear = true }),
-  callback = function()
-    apply_user_highlights(true)
-  end,
-})
-
-vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = USER_SIGN_HIGHLIGHT })
+vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = highlights.user_sign_group })
 
 local function split_text(text)
   local lines = {}
@@ -434,7 +377,7 @@ local function decorate_user_lines(bufnr, lnums)
     vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, lnum - 1, 0, {
       end_row = lnum,
       end_col = 0,
-      hl_group = USER_TEXT_HIGHLIGHT,
+      hl_group = highlights.user_text_group,
       hl_eol = true,
       priority = USER_TEXT_PRIORITY,
     })
@@ -633,6 +576,13 @@ local KEY_LINES = {
   'パネル j/k — 選択を移動する',
   'パネル <CR> — 決定する',
   'パネル <Esc> — 後回しにする',
+  '選択画面 j/k / <Down>/<Up> — 選択を移動する',
+  '選択画面 gg / G — 先頭・末尾へ移動する',
+  '選択画面 / — 部分一致で絞り込む（<C-l> で解除）',
+  '選択画面 <CR> — 決定する',
+  '選択画面 <Esc> / q — 閉じる',
+  '入力プロンプト <CR> — 確定する',
+  '入力プロンプト <Esc> / <C-c> — キャンセルする',
   'アクティビティ j/k/g/G — 選択を移動する',
   'アクティビティ <CR> — セッションまたは job の出力を開く',
   'アクティビティ x — 実行中の job を停止する（2回押し）',
@@ -653,16 +603,55 @@ function ui.key_lines(filter)
 end
 
 function ui.show_keys(filter)
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
-  vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = bufnr })
-  vim.api.nvim_set_option_value('swapfile', false, { buf = bufnr })
-  pcall(vim.api.nvim_buf_set_name, bufnr, 'dsh-nvim-keys')
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, ui.key_lines(filter))
-  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
-  vim.cmd('split')
-  vim.api.nvim_win_set_buf(vim.api.nvim_get_current_win(), bufnr)
-  return bufnr
+  local lines = ui.key_lines(filter)
+  local handle = float.open({
+    lines = lines,
+    name = 'dsh-nvim-keys',
+    title = ' DSH Keys ',
+    footer = ' q / <Esc> 閉じる ',
+    height = math.max(1, math.min(#lines, math.floor(vim.o.lines * 0.8))),
+    win_options = { wrap = false },
+    keys = {
+      {
+        lhs = 'j',
+        callback = function()
+          vim.cmd('normal! j')
+        end,
+      },
+      {
+        lhs = 'k',
+        callback = function()
+          vim.cmd('normal! k')
+        end,
+      },
+      {
+        lhs = 'G',
+        callback = function()
+          vim.cmd('normal! G')
+        end,
+      },
+      {
+        lhs = 'gg',
+        callback = function()
+          vim.cmd('normal! gg')
+        end,
+      },
+    },
+  })
+  return handle.buf
+end
+
+local function session_status_icon(session)
+  if session.pending_icon == '!' then
+    return { text = '!', highlight = highlights.groups.status_busy }
+  end
+  if session.pending_icon == '?' then
+    return { text = '?', highlight = highlights.groups.picker_filter }
+  end
+  if session.status == 'busy' then
+    return { text = '●', highlight = highlights.groups.status_busy }
+  end
+  return { text = '○', highlight = highlights.groups.status_idle }
 end
 
 function ui.show_sessions(sessions, callback)
@@ -671,30 +660,48 @@ function ui.show_sessions(sessions, callback)
     callback(nil)
     return
   end
-  vim.ui.select(sessions, {
+  ui.select(sessions, {
     prompt = 'dsh session:',
     format_item = ui.session_label,
+    render_item = function(session)
+      local icon = session_status_icon(session)
+      return {
+        icon = icon.text,
+        icon_hl = icon.highlight,
+        text = ui.session_label(session, false),
+        detail = type(session.cwd) == 'string' and session.cwd ~= '' and session.cwd or nil,
+        detail_hl = highlights.groups.picker_detail,
+      }
+    end,
   }, function(choice)
     callback(choice)
   end)
 end
 
 function ui.prompt_input(callback)
-  vim.ui.input({ prompt = 'dsh> ' }, function(text)
+  ui.input({ prompt = 'dsh> ' }, function(text)
     callback(text)
   end)
 end
 
 function ui.search_input(callback)
-  vim.ui.input({ prompt = 'dsh search> ' }, function(text)
+  ui.input({ prompt = 'dsh search> ' }, function(text)
     callback(text)
   end)
 end
 
 function ui.title_input(callback)
-  vim.ui.input({ prompt = 'dsh title> ' }, function(text)
+  ui.input({ prompt = 'dsh title> ' }, function(text)
     callback(text)
   end)
+end
+
+function ui.select(items, opts, on_choice)
+  return picker.select(items, opts, on_choice)
+end
+
+function ui.input(opts, on_confirm)
+  return input_ui.input(opts, on_confirm)
 end
 
 function ui.status_string(connected, open_state, pending_count, busy_count)

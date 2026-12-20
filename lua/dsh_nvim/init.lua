@@ -1157,7 +1157,7 @@ local function apply_permission(value, session_id, on_result)
     send()
     return true
   end
-  vim.ui.select({ 'No', 'Yes' }, { prompt = preset .. ' に変更しますか?' }, function(choice)
+  ui.select({ 'No', 'Yes' }, { prompt = preset .. ' に変更しますか?' }, function(choice)
     if choice == 'Yes' then
       send()
     elseif on_result ~= nil then
@@ -1198,7 +1198,7 @@ function init.run_command(line, on_result)
 end
 
 function init.prompt_command()
-  vim.ui.input({ prompt = 'dsh command> ' }, function(text)
+  ui.input({ prompt = 'dsh command> ' }, function(text)
     if text == nil or text == '' then
       return
     end
@@ -1299,7 +1299,7 @@ function init.select_model(spec)
   end
   init.model_catalog(function(catalog)
     if catalog == nil then
-      vim.ui.input({ prompt = 'provider/model[:effort]> ' }, function(text)
+      ui.input({ prompt = 'provider/model[:effort]> ' }, function(text)
         if text == nil or text == '' then
           return
         end
@@ -1317,7 +1317,9 @@ function init.select_model(spec)
       for _, model in ipairs(group.models or {}) do
         choices[#choices + 1] = {
           provider = group.id,
+          provider_name = group.name,
           model = model.id,
+          model_name = model.name,
           efforts = model.efforts or {},
           default_effort = model.defaultEffort,
           label = group.name .. ' / ' .. model.name,
@@ -1336,10 +1338,21 @@ function init.select_model(spec)
     then
       prompt = 'model (default: ' .. catalog.default.provider .. '/' .. catalog.default.model .. '):'
     end
-    vim.ui.select(choices, {
+    ui.select(choices, {
       prompt = prompt,
       format_item = function(choice)
         return choice.label
+      end,
+      render_item = function(choice)
+        local detail = choice.provider_name or choice.provider
+        if
+          type(catalog.default) == 'table'
+          and catalog.default.provider == choice.provider
+          and catalog.default.model == choice.model
+        then
+          detail = detail .. ' (default)'
+        end
+        return { text = choice.model_name, detail = detail }
       end,
     }, function(choice)
       if choice == nil then
@@ -1361,13 +1374,19 @@ function init.select_model(spec)
       if default_effort ~= nil then
         table.insert(efforts, 1, default_effort)
       end
-      vim.ui.select(efforts, {
+      ui.select(efforts, {
         prompt = 'effort:',
         format_item = function(effort)
           if effort.id == choice.default_effort then
             return effort.name .. ' (default)'
           end
           return effort.name
+        end,
+        render_item = function(effort)
+          return {
+            text = effort.name,
+            detail = effort.id == choice.default_effort and 'default' or nil,
+          }
         end,
       }, function(effort)
         if effort == nil then
@@ -1409,31 +1428,54 @@ function init.select_permission()
         and not seen[option.value]
       then
         seen[option.value] = true
-        local label = type(option.name) == 'string' and option.name ~= '' and option.name or option.value
+        local name = type(option.name) == 'string' and option.name ~= '' and option.name or option.value
+        local description = type(option.description) == 'string' and option.description ~= '' and option.description
+          or nil
+        local is_default = option.value == result.defaultPreset
+        local label = name
         if label ~= option.value then
           label = label .. ' (' .. option.value .. ')'
         end
-        if option.value == result.defaultPreset then
+        if is_default then
           label = label .. ' (default)'
         end
-        if type(option.description) == 'string' and option.description ~= '' then
-          label = label .. ' - ' .. option.description
+        if description ~= nil then
+          label = label .. ' - ' .. description
         end
-        choices[#choices + 1] = { value = option.value, label = label }
+        choices[#choices + 1] = {
+          value = option.value,
+          label = label,
+          name = name,
+          description = description,
+          is_default = is_default,
+        }
       end
     end
     choices[#choices + 1] = { custom = true, label = '自由入力…' }
-    vim.ui.select(choices, {
+    ui.select(choices, {
       prompt = prompt,
       format_item = function(choice)
         return choice.label
+      end,
+      render_item = function(choice)
+        if choice.custom then
+          return { icon = '+', text = '自由入力…' }
+        end
+        local detail = choice.value
+        if choice.description ~= nil then
+          detail = detail .. ' · ' .. choice.description
+        end
+        if choice.is_default then
+          detail = 'default · ' .. detail
+        end
+        return { text = choice.name, detail = detail }
       end,
     }, function(choice)
       if choice == nil then
         return
       end
       if choice.custom then
-        vim.ui.input({ prompt = 'permission: ' }, function(text)
+        ui.input({ prompt = 'permission: ' }, function(text)
           if text == nil or text == '' then
             return
           end

@@ -179,6 +179,32 @@ search・write・edit・code で、それ以外のツールはツール名を出
 ダブルEsc（500ms以内）でも生成を取り消します（パネル表示中を除く）。
 
 ==============================================================================
+画面 UI                                                     *dsh-nvim-ui*
+
+セッション一覧・モデル選択・権限選択などの選択画面と、検索語やタイトル
+などの入力プロンプトは、中央に開く丸枠のフロートで表示します。
+`:DshKeys` の一覧も同じフロートで開きます。
+
+選択画面のキー:
+  j / k / <Down> / <Up>   選択を移動する
+  gg / G                  先頭・末尾へ移動する
+  /                       部分一致で絞り込む（入力プロンプトを開く）
+  <C-l>                   絞り込みを解除する
+  <CR>                    決定する
+  <Esc> / q               閉じる（選択を返さない）
+
+入力プロンプトのキー:
+  <CR>                    確定する
+  <Esc> / <C-c>           キャンセルする
+
+絞り込み中はタイトルに条件を表示します。一致する行が無ければ
+「該当なし」を出し、<CR> は何もしません。
+
+snacks.nvim が入っている場合、選択画面は Snacks.picker.select、
+入力プロンプトは Snacks.input を使います。無ければ上のフロートを使います。
+どちらの場合も vim.ui.select / vim.ui.input は上書きしません。
+
+==============================================================================
 ハイライト                                               *dsh-nvim-highlights*
 
 履歴のユーザー発言は専用のハイライトで描き、
@@ -248,5 +274,23 @@ DshActivityTime       経過時間。既定は Comment。
 
 アクティビティのハイライトも ColorScheme のたびに定義し直すため、
 色を変えるときは DshNvimUser* と同じく autocmd で設定し直す。
+
+フロート UI の色は次のグループで決まる。既定はすべて標準グループへの
+リンクで、ColorScheme のたびに default 付きで定義し直す。
+
+DshNvimFloatNormal    フロートの背景。既定は NormalFloat。
+DshNvimFloatBorder    フロートの枠。既定は FloatBorder。
+DshNvimFloatTitle     フロートのタイトル。既定は Title。
+DshNvimFloatFooter    フロートのフッター。既定は Comment。
+DshNvimPickerTitle    選択画面のタイトル。既定は Title。
+DshNvimPickerFooter   選択画面のフッター。既定は Comment。
+DshNvimPickerIcon     行のアイコン。既定は Special。
+DshNvimPickerDetail   行の詳細。既定は Comment。
+DshNvimPickerSelected 選択行の背景。既定は PmenuSel。
+DshNvimPickerEmpty    該当なしの行。既定は Comment。
+DshNvimPickerFilter   絞り込みの表示。既定は DiagnosticInfo。
+DshNvimInputTitle     入力プロンプトのタイトル。既定は Title。
+DshNvimInputBorder    入力プロンプトの枠。既定は FloatBorder。
+DshNvimInputNormal    入力プロンプトの背景。既定は NormalFloat。
 
  vim:tw=78:ts=8:ft=help:norl:

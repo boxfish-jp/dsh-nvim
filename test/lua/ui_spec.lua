@@ -81,11 +81,6 @@ local function mark_names(marks)
   return names
 end
 
-local function restore_hl(name, saved)
-  saved.default = nil
-  vim.api.nvim_set_hl(0, name, saved)
-end
-
 describe('ui.render', function()
   it('render後は書換不可になる', function()
     local bufnr = rendered({
@@ -1278,9 +1273,13 @@ describe('ui.show_keys', function()
     check_eq(vim.api.nvim_get_option_value('modifiable', { buf = bufnr }), false)
     check_true(vim.api.nvim_buf_get_name(bufnr):sub(-#'dsh-nvim-keys') == 'dsh-nvim-keys')
     local winid = vim.fn.bufwinid(bufnr)
-    if winid ~= -1 then
-      vim.api.nvim_win_close(winid, true)
-    end
+    check_true(winid ~= -1)
+    local config = vim.api.nvim_win_get_config(winid)
+    check_eq(config.relative, 'editor')
+    check_eq(config.border[1], '╭')
+    check_eq(config.title, { { ' DSH Keys ' } })
+    check_true(config.footer ~= nil)
+    vim.api.nvim_win_close(winid, true)
   end)
 end)
 
@@ -1300,6 +1299,36 @@ describe('ui.show_sessions', function()
     check_eq(#notified, 1)
     check_true(notified[1]:find('セッションがありません', 1, true) ~= nil)
   end)
+
+  it('状態アイコンと作業場所をrender_itemで渡す', function()
+    local saved = ui.select
+    local seen = nil
+    ui.select = function(items, opts)
+      seen = { items = items, opts = opts }
+    end
+    local ok, err = pcall(function()
+      ui.show_sessions({
+        { id = 's1', title = 'T', status = 'busy', cwd = '/p' },
+        { id = 's2', title = 'U', status = 'idle' },
+        { id = 's3', title = 'V', status = 'idle', pending_icon = '?' },
+        { id = 's4', title = 'W', status = 'idle', pending_icon = '!' },
+      }, function() end)
+    end)
+    ui.select = saved
+    if not ok then
+      error(err, 2)
+    end
+    check_true(seen ~= nil)
+    local busy = seen.opts.render_item(seen.items[1])
+    check_eq(busy.icon, '●')
+    check_eq(busy.text, 'T')
+    check_eq(busy.detail, '/p')
+    local idle = seen.opts.render_item(seen.items[2])
+    check_eq(idle.icon, '○')
+    check_eq(idle.detail, nil)
+    check_eq(seen.opts.render_item(seen.items[3]).icon, '?')
+    check_eq(seen.opts.render_item(seen.items[4]).icon, '!')
+  end)
 end)
 describe('ui.status_string', function()
   it('別セッションがbusyのとき件数をbusy:Nで出す', function()
@@ -1308,50 +1337,5 @@ describe('ui.status_string', function()
   it('busyの別セッションが無ければbusy:Nを出さない', function()
     check_eq(ui.status_string(true, { status = 'idle' }, 0, 0), 'dsh:idle')
     check_eq(ui.status_string(true, { status = 'idle' }, 0), 'dsh:idle')
-  end)
-end)
-
-describe('ui highlight defaults', function()
-  it('既にあるユーザー定義をdefaultで上書きしない', function()
-    local marker = 0x123456
-    local saved_text_hl = vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' })
-    local saved_module = package.loaded['dsh_nvim.ui']
-    local saved_fold_expr = _G.dsh_nvim_fold_expr
-    local saved_fold_text = _G.dsh_nvim_fold_text
-    vim.api.nvim_set_hl(0, 'DshNvimUserText', { fg = marker })
-    package.loaded['dsh_nvim.ui'] = nil
-    require('dsh_nvim.ui')
-    package.loaded['dsh_nvim.ui'] = saved_module
-    _G.dsh_nvim_fold_expr = saved_fold_expr
-    _G.dsh_nvim_fold_text = saved_fold_text
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg, marker)
-    restore_hl('DshNvimUserText', saved_text_hl)
-  end)
-
-  it('ColorSchemeでサインと文字の色を揃え直す', function()
-    local saved_info = vim.api.nvim_get_hl(0, { name = 'DiagnosticInfo' })
-    vim.api.nvim_set_hl(0, 'DiagnosticInfo', { fg = 0x123456 })
-    vim.cmd('doautocmd ColorScheme')
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg, 0x123456)
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg, 0x123456)
-    restore_hl('DiagnosticInfo', saved_info)
-    vim.cmd('doautocmd ColorScheme')
-    check_eq(
-      vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg,
-      vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg
-    )
-  end)
-
-  it('色の無い候補をアクセントに選ばない', function()
-    local saved_info = vim.api.nvim_get_hl(0, { name = 'DiagnosticInfo' })
-    vim.api.nvim_set_hl(0, 'DiagnosticInfo', {})
-    vim.cmd('doautocmd ColorScheme')
-    local sign_fg = vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg
-    local warn_fg = vim.api.nvim_get_hl(0, { name = 'DiagnosticWarn', link = false }).fg
-    restore_hl('DiagnosticInfo', saved_info)
-    vim.cmd('doautocmd ColorScheme')
-    vim.api.nvim_del_augroup_by_name('dsh_nvim_user_highlights')
-    check_true(sign_fg ~= nil)
-    check_eq(sign_fg, warn_fg)
   end)
 end)
