@@ -1031,6 +1031,7 @@ end
 
 describe('neotree mappings', function()
   local disabled_keys = {
+    '<space>',
     '<C-s>',
     '<Tab>',
     '<C-S-i>',
@@ -1117,7 +1118,7 @@ describe('neotree mappings', function()
       end
       check_true(type(fresh.commands.refresh) == 'function')
       check_eq(mappings['<cr>'], 'open_session')
-      check_eq(mappings['<space>'], 'toggle_dir')
+      check_eq(mappings['<space>'], 'none')
       check_eq(mappings['C'], 'close_dir')
       check_eq(mappings['z'], 'close_all_dirs')
     end)
