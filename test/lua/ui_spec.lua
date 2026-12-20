@@ -1244,12 +1244,13 @@ describe('ui.key_lines', function()
     check_true(contains(lines, 'ダブルEsc'))
     check_true(contains(lines, '履歴 <CR>'))
     check_true(contains(lines, 'パネル <Esc>'))
+    check_true(contains(lines, 'パネル h/l'))
     check_eq(ui.key_lines(''), lines)
   end)
 
   it('部分一致で絞り込む', function()
     local lines = ui.key_lines('パネル')
-    check_eq(#lines, 9)
+    check_eq(#lines, 10)
     for _, line in ipairs(lines) do
       check_true(line:find('パネル', 1, true) ~= nil)
     end
