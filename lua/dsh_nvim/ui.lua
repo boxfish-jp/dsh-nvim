@@ -518,6 +518,7 @@ local function decorate_transcript_marks(bufnr, lines, marks, paddings)
         vim.api.nvim_buf_set_extmark(bufnr, transcript_marks_ns, lnum - 1, start, {
           end_col = finish,
           hl_group = mark.group,
+          priority = (vim.highlight.priorities and vim.highlight.priorities.treesitter or 100) + 1,
         })
       end
     end

@@ -400,8 +400,8 @@ DshNvimToolError      エラーした tool。既定は DiagnosticError。
 DshNvimNoticeInfo     info の notice。既定は DiagnosticInfo。
 DshNvimNoticeWarn     warn の notice。既定は DiagnosticWarn。
 DshNvimNoticeError    error の notice。既定は DiagnosticError。
-DshNvimThinking       thinking の見出し。既定は Comment（italic）。
-DshNvimStreaming      生成中の「…」。既定は Comment（italic）。
+DshNvimThinking       thinking の見出し。既定は Comment の色で italic。
+DshNvimStreaming      生成中の「…」。既定は Comment の色で italic。
 DshNvimWinbarNormal   winbar の地。既定は WinBar。
 DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
 DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。

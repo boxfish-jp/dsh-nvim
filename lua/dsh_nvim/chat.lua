@@ -44,8 +44,6 @@ local panel_buf = nil
 local panel_anchor = nil
 local panel_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_panel_marks')
 local panel_state = nil
-local pending_error = nil
-local pending_error_owner = nil
 
 local function app()
   return require('dsh_nvim')
@@ -400,11 +398,6 @@ local function hide_panel_window(dismissed)
   apply_history_padding()
 end
 
-local function clear_pending_error()
-  pending_error = nil
-  pending_error_owner = nil
-end
-
 local retained_panels = {}
 
 local function discard_panel_state(state)
@@ -416,14 +409,21 @@ local function discard_panel_state(state)
   end
   if panel_state == state then
     panel_state = nil
-    clear_pending_error()
-    pending_error_owner = nil
   end
 end
 
 local function retain_panel_state(state)
   if state ~= nil and state.request ~= nil and type(state.request.id) == 'string' then
     retained_panels[state.request.id] = state
+    local count = 0
+    local first = nil
+    for key in pairs(retained_panels) do
+      count = count + 1
+      first = first or key
+    end
+    if count > 20 then
+      retained_panels[first] = nil
+    end
   end
 end
 
@@ -466,8 +466,7 @@ local function respond_and_finish(state, params, sent_id, sent_index, on_complet
       return
     end
     if not ok then
-      pending_error = '応答を送れませんでした'
-      pending_error_owner = state
+      state.error = '応答を送れませんでした'
       draw_panel()
       return
     end
@@ -500,79 +499,80 @@ local function buf_text(bufnr)
   return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n')
 end
 
-local function panel_lines_for(state)
-  local lines = {}
-  local marks = {}
-  local sel = 1
-  if state ~= nil and type(state.sel_line) == 'number' then
-    sel = state.sel_line
-  elseif state ~= nil and panel_window_valid() then
+local function panel_cursor(state)
+  if state ~= nil and panel_window_valid() then
     local ok, cursor = pcall(vim.api.nvim_win_get_cursor, panel_win)
     if ok and type(cursor) == 'table' and type(cursor[1]) == 'number' then
-      sel = cursor[1]
-      state.sel_line = cursor[1]
+      return cursor[1]
     end
   end
-  if state == nil or state.request == nil then
-    return { '回答待ちの質問はありません' }, 1, marks
+  if state ~= nil and type(state.sel_line) == 'number' then
+    return state.sel_line
   end
-  local function add(text, group)
-    lines[#lines + 1] = text
-    if group ~= nil then
-      marks[#lines] = group
-    end
+  return 1
+end
+
+local function panel_rows(state)
+  local rows = {}
+  local function add(text, group, action)
+    rows[#rows + 1] = { text = text, group = group, action = action }
   end
-  local request = state.request
-  if interaction.is_approval(request) then
-    add('承認: ' .. request.toolName, highlights.groups.panel_question)
-    if type(request.reason) == 'string' and request.reason ~= '' then
-      add(request.reason, highlights.groups.panel_detail)
-    end
-    add('許可（1回だけ）', highlights.groups.panel_option)
-    add('拒否', highlights.groups.panel_option)
-  elseif interaction.is_question(request) then
-    local question = request.questions[state.index]
-    if question == nil then
-      return { '回答待ちの質問はありません' }, 1, marks
-    end
-    add(question.question, highlights.groups.panel_question)
-    if type(question.detail) == 'string' and question.detail ~= '' then
-      add(question.detail, highlights.groups.panel_detail)
-    end
-    local picks = state.picks[state.index] or {}
-    for _, option in ipairs(question.options or {}) do
-      local label = option.label
-      if picks[label] then
-        label = '✓ ' .. label
+  local has_content = false
+  if state ~= nil and state.request ~= nil then
+    local request = state.request
+    if interaction.is_approval(request) then
+      add('承認: ' .. request.toolName, highlights.groups.panel_question)
+      if type(request.reason) == 'string' and request.reason ~= '' then
+        add(request.reason, highlights.groups.panel_detail)
       end
-      if type(option.description) == 'string' and option.description ~= '' then
-        label = label .. ' — ' .. option.description
+      add('許可（1回だけ）', highlights.groups.panel_option, { kind = 'allow' })
+      add('拒否', highlights.groups.panel_option, { kind = 'deny' })
+      has_content = true
+    elseif interaction.is_question(request) then
+      local question = request.questions[state.index]
+      if question ~= nil then
+        add(question.question, highlights.groups.panel_question)
+        if type(question.detail) == 'string' and question.detail ~= '' then
+          add(question.detail, highlights.groups.panel_detail)
+        end
+        local picks = state.picks[state.index] or {}
+        for _, option in ipairs(question.options or {}) do
+          local label = option.label
+          if picks[label] then
+            label = '✓ ' .. label
+          end
+          if type(option.description) == 'string' and option.description ~= '' then
+            label = label .. ' — ' .. option.description
+          end
+          add(label, highlights.groups.panel_option, { kind = 'option', label = option.label })
+        end
+        if question.multiSelect then
+          add('完了', highlights.groups.panel_option, { kind = 'done' })
+        end
+        local completed = state.completed[state.index]
+        if completed ~= nil and completed.custom ~= nil then
+          add('✓ 自由入力', highlights.groups.panel_option, { kind = 'custom' })
+        else
+          add('自由入力', highlights.groups.panel_option, { kind = 'custom' })
+        end
+        has_content = true
       end
-      add(label, highlights.groups.panel_option)
     end
-    if question.multiSelect then
-      add('完了', highlights.groups.panel_option)
-    end
-    local completed = state.completed[state.index]
-    if completed ~= nil and completed.custom ~= nil then
-      add('✓ 自由入力', highlights.groups.panel_option)
-    else
-      add('自由入力', highlights.groups.panel_option)
-    end
-  else
-    return { '回答待ちの質問はありません' }, 1, marks
   end
-  if pending_error ~= nil and pending_error_owner == state then
-    add('! ' .. tostring(pending_error), highlights.groups.panel_error)
+  if not has_content then
+    return { { text = '回答待ちの質問はありません' } }
   end
-  local cursor = sel
-  if cursor < 1 then
-    cursor = 1
+  if state.error ~= nil then
+    add('! ' .. tostring(state.error), highlights.groups.panel_error)
   end
-  if cursor > #lines then
-    cursor = #lines
+  return rows
+end
+
+local function reset_panel_selection(state)
+  state.sel_line = 1
+  if panel_window_valid() then
+    pcall(vim.api.nvim_win_set_cursor, panel_win, { 1, 0 })
   end
-  return lines, cursor, marks
 end
 
 local function ensure_panel_buf()
@@ -593,16 +593,8 @@ local function panel_move(delta)
   if panel_state == nil or not panel_window_valid() then
     return
   end
-  local lines, _ = panel_lines_for(panel_state)
   local cursor = vim.api.nvim_win_get_cursor(panel_win)[1]
-  local next_line = cursor + delta
-  if next_line < 1 then
-    next_line = 1
-  end
-  if next_line > #lines then
-    next_line = #lines
-  end
-  panel_state.sel_line = next_line
+  local next_line = math.min(math.max(1, cursor + delta), #panel_rows(panel_state))
   vim.api.nvim_win_set_cursor(panel_win, { next_line, 0 })
 end
 
@@ -639,15 +631,22 @@ local function draw_panel_impl()
   if panel_state == nil or panel_state.dismissed or not panel_window_valid() then
     return
   end
-  local lines, cursor, marks = panel_lines_for(panel_state)
-  panel_float.set_lines(lines)
+  local rows = panel_rows(panel_state)
+  local lines = {}
+  local marks = {}
   local width = 20
-  for _, line in ipairs(lines) do
-    width = math.max(width, vim.fn.strdisplaywidth(line) + 2)
+  for index, row in ipairs(rows) do
+    lines[index] = row.text
+    if row.group ~= nil then
+      marks[index] = row.group
+    end
+    width = math.max(width, vim.fn.strdisplaywidth(row.text) + 2)
   end
+  panel_float.set_lines(lines)
   panel_float.resize(math.min(width, PANEL_MAX_WIDTH), math.max(1, #lines))
   panel_float.set_title(panel_title(panel_state))
   decorate_panel(marks, lines)
+  local cursor = math.min(math.max(1, panel_cursor(panel_state)), #lines)
   pcall(vim.api.nvim_win_set_cursor, panel_win, { cursor, 0 })
   apply_history_padding()
   if follow then
@@ -687,7 +686,7 @@ local function panel_prev_question()
   end
   if state.index > 1 then
     state.index = state.index - 1
-    state.sel_line = 1
+    reset_panel_selection(state)
     state.custom = false
     draw_panel()
   end
@@ -705,7 +704,7 @@ local function panel_next_question()
   end
   if state.index < #state.request.questions and state.completed[state.index] ~= nil then
     state.index = state.index + 1
-    state.sel_line = 1
+    reset_panel_selection(state)
     state.custom = false
     draw_panel()
   end
@@ -750,7 +749,7 @@ local function finish_current_question(custom_text, on_complete)
   end
   if state.index < #request.questions then
     state.index = state.index + 1
-    state.sel_line = 1
+    reset_panel_selection(state)
     state.custom = false
     draw_panel()
     if on_complete ~= nil then
@@ -781,54 +780,6 @@ local function finish_current_question(custom_text, on_complete)
   return true
 end
 
-local function panel_row_action(state, lineno)
-  if state == nil or state.request == nil then
-    return nil
-  end
-  local request = state.request
-  if interaction.is_approval(request) then
-    local line = 1
-    line = line + 1
-    if type(request.reason) == 'string' and request.reason ~= '' then
-      line = line + 1
-    end
-    if lineno == line then
-      return { kind = 'allow' }
-    end
-    if lineno == line + 1 then
-      return { kind = 'deny' }
-    end
-    return nil
-  end
-  if interaction.is_question(request) then
-    local question = request.questions[state.index]
-    if question == nil then
-      return nil
-    end
-    local line = 1
-    line = line + 1
-    if type(question.detail) == 'string' and question.detail ~= '' then
-      line = line + 1
-    end
-    for _, option in ipairs(question.options or {}) do
-      if lineno == line then
-        return { kind = 'option', label = option.label }
-      end
-      line = line + 1
-    end
-    if question.multiSelect then
-      if lineno == line then
-        return { kind = 'done' }
-      end
-      line = line + 1
-    end
-    if lineno == line then
-      return { kind = 'custom' }
-    end
-  end
-  return nil
-end
-
 local function panel_enter()
   local state = panel_state
   if state == nil or state.request == nil then
@@ -839,17 +790,8 @@ local function panel_enter()
     return
   end
   local request = state.request
-  local cursor_line = 1
-  if panel_window_valid() then
-    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, panel_win)
-    if ok and type(cursor) == 'table' and type(cursor[1]) == 'number' then
-      cursor_line = cursor[1]
-      state.sel_line = cursor_line
-    end
-  elseif type(state.sel_line) == 'number' then
-    cursor_line = state.sel_line
-  end
-  local action = panel_row_action(state, cursor_line)
+  local row = panel_rows(state)[panel_cursor(state)]
+  local action = row ~= nil and row.action or nil
   if action == nil then
     return
   end
@@ -990,10 +932,10 @@ local function chat_tab_current()
 end
 
 local function open_panel_for(request)
-  if not ensure_panel() then
+  if request == nil or type(request.id) ~= 'string' then
     return false
   end
-  if request == nil or type(request.id) ~= 'string' then
+  if not ensure_panel() then
     return false
   end
   local retained = retained_panels[request.id]
@@ -1008,8 +950,10 @@ local function open_panel_for(request)
     panel_state.sel_line = 1
   end
   panel_state.dismissed = false
-  clear_pending_error()
-  pending_error_owner = nil
+  panel_state.error = nil
+  if panel_window_valid() and type(panel_state.sel_line) == 'number' then
+    pcall(vim.api.nvim_win_set_cursor, panel_win, { panel_state.sel_line, 0 })
+  end
   draw_panel()
   if chat_tab_current() and panel_window_valid() then
     focus_window(panel_win)
@@ -1135,7 +1079,16 @@ local function clear_queue_edit()
 end
 
 local function stop_queue_edit()
+  local previous = editing_queue ~= nil and editing_queue.previous or nil
   clear_queue_edit()
+  if buf_valid(input_buf) then
+    local lines = vim.split(previous or '', '\n', { plain = true })
+    if #lines == 0 then
+      lines = { '' }
+    end
+    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+    vim.bo[input_buf].modified = false
+  end
   refresh_edit_indicator()
   open_queue_if_needed()
 end
@@ -1148,7 +1101,7 @@ local function start_queue_edit(item)
   if not buf_valid(input_buf) then
     return false
   end
-  editing_queue = { id = item.id, session_id = app().open_session_id() }
+  editing_queue = { id = item.id, session_id = app().open_session_id(), previous = buf_text(input_buf) }
   local lines = vim.split(tostring(item.text or ''), '\n', { plain = true })
   if #lines == 0 then
     lines = { '' }
@@ -1168,9 +1121,18 @@ local function sync_queue_edit_session()
   if session_id == editing_queue.session_id then
     return
   end
+  local previous = editing_queue.previous
   clear_queue_edit()
   refresh_edit_indicator()
   if session_id == nil then
+    if buf_valid(input_buf) then
+      local lines = vim.split(previous or '', '\n', { plain = true })
+      if #lines == 0 then
+        lines = { '' }
+      end
+      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+      vim.bo[input_buf].modified = false
+    end
     ui.show_warn('セッションが閉じたため編集を中止しました')
     return
   end
@@ -2287,17 +2249,9 @@ local function sync_panel_with_pending(force)
   if request == nil then
     if panel_state ~= nil then
       discard_panel_state(panel_state)
-      pending_error = nil
-      pending_error_owner = nil
       hide_panel_window(false)
     end
     return false
-  end
-  if panel_state ~= nil and panel_state.request ~= nil and panel_state.request.id ~= request.id then
-    clear_pending_error()
-  end
-  if pending_error_owner ~= nil and pending_error_owner.request.id ~= request.id then
-    clear_pending_error()
   end
   if panel_state ~= nil and panel_state.request ~= nil and panel_state.request.id == request.id then
     if panel_state.dismissed and not force then
@@ -2319,8 +2273,6 @@ local function sync_panel_with_pending(force)
   end
   if panel_state ~= nil then
     discard_panel_state(panel_state)
-    pending_error = nil
-    pending_error_owner = nil
     hide_panel_window(true)
   end
   return open_panel_for(request) == true
@@ -2362,6 +2314,11 @@ local function schedule_chat_close()
     return
   end
   closing_chat = true
+  if rerender_timer ~= nil then
+    rerender_timer:stop()
+    rerender_timer:close()
+    rerender_timer = nil
+  end
   local winids = { queue_panel_win, panel_win, input_win, zone_win, hist_win }
   vim.schedule(function()
     local ok, err = pcall(function()
