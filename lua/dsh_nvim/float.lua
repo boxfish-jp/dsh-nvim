@@ -240,28 +240,25 @@ function float.open(opts)
     pcall(vim.api.nvim_win_set_config, handle.win, update)
   end
 
-  function handle.set_title(title)
+  local function set_border_text(field, text)
     if not handle.is_valid() then
       return
     end
-    state.title = title
+    state[field] = text
     local width = vim.api.nvim_win_get_width(handle.win)
-    pcall(vim.api.nvim_win_set_config, handle.win, {
-      title = truncate_to_width(title, width),
-      title_pos = 'center',
-    })
+    pcall(
+      vim.api.nvim_win_set_config,
+      handle.win,
+      { [field] = truncate_to_width(text, width), [field .. '_pos'] = 'center' }
+    )
+  end
+
+  function handle.set_title(title)
+    set_border_text('title', title)
   end
 
   function handle.set_footer(footer)
-    if not handle.is_valid() then
-      return
-    end
-    state.footer = footer
-    local width = vim.api.nvim_win_get_width(handle.win)
-    pcall(vim.api.nvim_win_set_config, handle.win, {
-      footer = truncate_to_width(footer, width),
-      footer_pos = 'center',
-    })
+    set_border_text('footer', footer)
   end
 
   function handle.set_position(row, col)
@@ -294,25 +291,21 @@ function float.open(opts)
   generation_count = generation_count + 1
   local generation = generation_count
   local group = vim.api.nvim_create_augroup('dsh_nvim_float_' .. tostring(generation), { clear = true })
+  local function invalidate_and_drop_group()
+    invalidate()
+    vim.schedule(function()
+      pcall(vim.api.nvim_del_augroup_by_id, group)
+    end)
+  end
   vim.api.nvim_create_autocmd('WinClosed', {
     group = group,
     pattern = tostring(win),
-    callback = function()
-      invalidate()
-      vim.schedule(function()
-        pcall(vim.api.nvim_del_augroup_by_id, group)
-      end)
-    end,
+    callback = invalidate_and_drop_group,
   })
   vim.api.nvim_create_autocmd('BufWipeout', {
     group = group,
     buffer = buf,
-    callback = function()
-      invalidate()
-      vim.schedule(function()
-        pcall(vim.api.nvim_del_augroup_by_id, group)
-      end)
-    end,
+    callback = invalidate_and_drop_group,
   })
 
   return handle
