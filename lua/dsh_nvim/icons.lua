@@ -1,3 +1,5 @@
+local highlights = require('dsh_nvim.highlights')
+
 local icons = {}
 
 local NERD_GLYPHS = {
@@ -30,6 +32,22 @@ function icons.get(name)
     end
   end
   return PLAIN_GLYPHS[name] or ''
+end
+
+function icons.session_status(session)
+  if type(session) ~= 'table' then
+    return { text = icons.get('session_idle'), highlight = highlights.groups.session_idle }
+  end
+  if session.pending_icon == '!' then
+    return { text = icons.get('session_pending'), highlight = highlights.groups.session_pending }
+  end
+  if session.pending_icon == '?' then
+    return { text = icons.get('session_question'), highlight = highlights.groups.session_pending }
+  end
+  if session.status == 'busy' then
+    return { text = icons.get('session_busy'), highlight = highlights.groups.session_busy }
+  end
+  return { text = icons.get('session_idle'), highlight = highlights.groups.session_idle }
 end
 
 return icons

@@ -22,6 +22,7 @@ let
     ];
     luaRcContent = ''
       vim.g.mapleader = ' '
+      vim.g.have_nerd_font = true
       require('dsh_nvim').setup({
         node_cmd = '${node}',
         bridge_entry = '${entry}',

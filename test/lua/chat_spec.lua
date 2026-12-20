@@ -163,6 +163,14 @@ local function chat_wins()
   return hist, input
 end
 
+local function status_line(parts)
+  local segments = {}
+  for _, part in ipairs(parts) do
+    segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
+  end
+  return table.concat(segments, '  ')
+end
+
 local function keymap_of(bufnr, mode, lhs)
   for _, map in ipairs(vim.api.nvim_buf_get_keymap(bufnr, mode)) do
     if map.lhs:lower() == lhs:lower() then
@@ -312,6 +320,8 @@ describe('chat window', function()
     local hist, input = chat_wins()
     local input_hl = vim.api.nvim_get_option_value('winhighlight', { win = input })
     check_true(input_hl:find('Normal:DshNvimInputNormal', 1, true) ~= nil)
+    check_true(input_hl:find('FloatBorder:DshNvimInputBorder', 1, true) ~= nil)
+    check_true(input_hl:find('FloatTitle:DshNvimInputTitle', 1, true) ~= nil)
     check_true(input_hl:find('StatusLine:DshNvimStatusNormal', 1, true) ~= nil)
     local hist_hl = vim.api.nvim_get_option_value('winhighlight', { win = hist })
     check_true(hist_hl:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
@@ -391,6 +401,12 @@ describe('chat window', function()
     local _, _, input =
       open_with({ provider = '', model = '', effort = '', permission = '' }, '仕事のセッション')
     check_eq(input_title(input), meta_bar('--', '--'))
+  end)
+
+  it('メタの改行は空白にする', function()
+    local _, _, input =
+      open_with({ provider = 'deep\nseek', model = 'ch\nat', permission = 'work\nspace' }, '仕事のセッション')
+    check_eq(input_title(input), ' deep seek/ch at · work space ')
   end)
 
   it('履歴の見出しはタイトルを出し空ならセッションidにする', function()
@@ -699,6 +715,23 @@ describe('chat window', function()
       return not vim.api.nvim_win_is_valid(input)
     end))
     check_eq(chat.is_open(), false)
+  end)
+
+  it('履歴の窓を閉じても入力フロートと設定を片付ける', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input = chat_wins()
+    vim.cmd('belowright split')
+    local spare = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_close(hist, true)
+    check_true(vim.wait(1000, function()
+      return not vim.api.nvim_win_is_valid(input)
+    end))
+    check_eq(chat.is_open(), false)
+    if vim.api.nvim_win_is_valid(spare) then
+      vim.api.nvim_win_close(spare, true)
+    end
   end)
 
   it('入力欄は編集後にmodifiedを残さない', function()
@@ -1036,18 +1069,14 @@ describe('chat window', function()
     for i = 1, 30 do
       lines[i] = 'line ' .. i
     end
-    local last = string.rep('x', 1400) .. 'tail'
+    local last = string.rep('x', 4000) .. 'tail'
     lines[31] = last
     transcript_buf = make_transcript(lines)
     chat.open()
     local hist = chat_wins()
-    vim.cmd('belowright split')
-    local spare = vim.api.nvim_get_current_win()
     vim.api.nvim_set_current_win(hist)
-    vim.api.nvim_win_set_height(hist, 10)
     chat.on_render(transcript_buf)
     check_true(vim.fn.winsaveview().skipcol > 0)
-    vim.api.nvim_win_close(spare, true)
   end)
 
   it('追記後のカーソルは最終行の先頭に置く', function()
@@ -1426,6 +1455,11 @@ describe('chat pending panel', function()
     local panel_config = vim.api.nvim_win_get_config(winid)
     local queue_config = vim.api.nvim_win_get_config(queue_win)
     check_true(panel_config.row + panel_config.height <= queue_config.row)
+    vim.api.nvim_win_close(queue_win, true)
+    check_true(vim.wait(500, function()
+      local current = panel_wins()
+      return current ~= nil and vim.api.nvim_win_get_config(current).row > panel_config.row
+    end))
     panel_request = nil
   end)
 
@@ -2434,6 +2468,20 @@ describe('chat message queue', function()
     return nil
   end
 
+  it('キューの高さも履歴末尾の余白に含める', function()
+    local chat = open_chat()
+    local hist = chat_wins()
+    local ns = vim.api.nvim_get_namespaces()['dsh_nvim_history_padding']
+    local function padding_count()
+      local marks = vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(hist), ns, 0, -1, { details = true })
+      return marks[1] ~= nil and #marks[1][4].virt_lines or 0
+    end
+    local before = padding_count()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    check_true(padding_count() > before)
+  end)
+
   local function panel_lines()
     local winid = queue_panel_wins()
     if winid == nil then
@@ -2702,10 +2750,15 @@ describe('chat message queue', function()
     queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
     chat.open_queue_panel()
     press('n', 'e')
-    local statusline = input_statusline()
-    for _, segment in ipairs({ '編集中 #1（:w 保存 / Esc 中止）', '待機中', 'ctx --', '-- tok/s' }) do
-      check_true(statusline:find(segment, 1, true) ~= nil)
-    end
+    check_eq(
+      input_statusline(),
+      status_line({
+        { 'DshNvimStatusBusy', '編集中 #1（:w 保存 / Esc 中止）' },
+        { 'DshNvimStatusIdle', '待機中' },
+        { 'DshNvimStatusContext', 'ctx --' },
+        { 'DshNvimStatusSpeed', '-- tok/s' },
+      })
+    )
   end)
 
   it('編集中に順序が変わるとstatuslineの番号を追随する', function()
@@ -3063,14 +3116,6 @@ describe('slash commands', function()
 end)
 
 describe('chat statusline', function()
-  local function status_line(parts)
-    local segments = {}
-    for _, part in ipairs(parts) do
-      segments[#segments + 1] = '%#' .. part[1] .. '#' .. part[2] .. '%*'
-    end
-    return table.concat(segments, '  ')
-  end
-
   local function open_with_state(state_fn)
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })

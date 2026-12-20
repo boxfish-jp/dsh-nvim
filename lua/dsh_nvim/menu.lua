@@ -22,16 +22,12 @@ function menu.entries()
   return entries
 end
 
-function menu.execute(line)
-  vim.cmd(line)
-end
-
-local function run(entry, args)
-  local line = ':' .. entry.name
+function menu.execute(name, args)
+  local command = { cmd = name }
   if args ~= nil and args ~= '' then
-    line = line .. ' ' .. args
+    command.args = { args }
   end
-  menu.execute(line)
+  vim.api.nvim_cmd(command, {})
 end
 
 function menu.open()
@@ -53,14 +49,14 @@ function menu.open()
       return
     end
     if entry.nargs == '0' then
-      run(entry)
+      menu.execute(entry.name)
       return
     end
     ui.input({ prompt = ':' .. entry.name .. ' ' }, function(text)
       if text == nil then
         return
       end
-      run(entry, text)
+      menu.execute(entry.name, text)
     end)
   end)
 end

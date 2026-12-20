@@ -47,4 +47,31 @@ describe('icons', function()
       check_eq(icons.get('unknown'), '')
     end)
   end)
+
+  it('セッション状態のアイコンとハイライトを返す', function()
+    with_nerd_font(nil, function()
+      check_eq(icons.session_status({ pending_icon = '!' }), {
+        text = '!',
+        highlight = 'DshNvimSessionPending',
+      })
+      check_eq(icons.session_status({ pending_icon = '?' }), {
+        text = '?',
+        highlight = 'DshNvimSessionPending',
+      })
+      check_eq(icons.session_status({ status = 'busy' }), {
+        text = '●',
+        highlight = 'DshNvimSessionBusy',
+      })
+      check_eq(icons.session_status({ status = 'idle' }), {
+        text = '○',
+        highlight = 'DshNvimSessionIdle',
+      })
+    end)
+    with_nerd_font(true, function()
+      check_eq(icons.session_status({ status = 'busy' }), {
+        text = vim.fn.nr2char(0xf111),
+        highlight = 'DshNvimSessionBusy',
+      })
+    end)
+  end)
 end)

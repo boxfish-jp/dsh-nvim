@@ -12,7 +12,6 @@ local GROUP_NAMES = {
   picker_icon = 'DshNvimPickerIcon',
   picker_detail = 'DshNvimPickerDetail',
   picker_empty = 'DshNvimPickerEmpty',
-  picker_filter = 'DshNvimPickerFilter',
   picker_selected = 'DshNvimPickerSelected',
   input_normal = 'DshNvimInputNormal',
   input_border = 'DshNvimInputBorder',
@@ -60,7 +59,6 @@ local LINKS = {
   picker_icon = 'Special',
   picker_detail = 'Comment',
   picker_empty = 'Comment',
-  picker_filter = 'DiagnosticInfo',
   picker_selected = 'PmenuSel',
   input_normal = 'NormalFloat',
   input_border = 'FloatBorder',
@@ -151,15 +149,29 @@ local function apply_user_highlights(default)
   vim.api.nvim_set_hl(0, USER_TEXT_GROUP, text_options)
 end
 
+local function options_for(source)
+  if type(source) ~= 'table' then
+    return { link = source }
+  end
+  local options = {}
+  for key, value in pairs(source) do
+    if key ~= 'link' then
+      options[key] = value
+    end
+  end
+  if source.link ~= nil then
+    local linked = vim.api.nvim_get_hl(0, { name = source.link, link = false })
+    options.fg = options.fg or linked.fg
+    options.ctermfg = options.ctermfg or linked.ctermfg
+    options.bg = options.bg or linked.bg
+    options.ctermbg = options.ctermbg or linked.ctermbg
+  end
+  return options
+end
+
 local function apply_ui_highlights()
   for key, name in pairs(GROUP_NAMES) do
-    local source = LINKS[key]
-    local options
-    if type(source) == 'table' then
-      options = vim.deepcopy(source)
-    else
-      options = { link = source }
-    end
+    local options = options_for(LINKS[key])
     options.default = true
     vim.api.nvim_set_hl(0, name, options)
   end

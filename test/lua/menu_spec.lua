@@ -37,6 +37,12 @@ local function with_ui(stubs, fn)
   end
 end
 
+local function recorder(executed)
+  return function(name, args)
+    executed[#executed + 1] = { name = name, args = args }
+  end
+end
+
 describe('menu.entries', function()
   it('Dshで始まるコマンドだけを名前順に返す', function()
     with_commands({
@@ -77,16 +83,14 @@ describe('menu.open', function()
         picked = { items = items, opts = opts }
         callback(items[1])
       end,
-      execute = function(line)
-        executed[#executed + 1] = line
-      end,
+      execute = recorder(executed),
     }, function()
       menu.open()
       check_eq(#picked.items, 1)
       check_eq(picked.opts.prompt, 'dsh command:')
       check_eq(picked.opts.format_item(picked.items[1]), ':DshList')
       check_eq(picked.opts.render_item(picked.items[1]), { text = 'DshList', detail = '一覧を出す' })
-      check_eq(executed, { ':DshList' })
+      check_eq(executed, { { name = 'DshList', args = nil } })
     end)
   end)
 
@@ -102,13 +106,11 @@ describe('menu.open', function()
         prompt = opts.prompt
         callback('a b  c')
       end,
-      execute = function(line)
-        executed[#executed + 1] = line
-      end,
+      execute = recorder(executed),
     }, function()
       menu.open()
       check_eq(prompt, ':DshOpen ')
-      check_eq(executed, { ':DshOpen a b  c' })
+      check_eq(executed, { { name = 'DshOpen', args = 'a b  c' } })
     end)
   end)
 
@@ -122,12 +124,10 @@ describe('menu.open', function()
       input = function(_, callback)
         callback('')
       end,
-      execute = function(line)
-        executed[#executed + 1] = line
-      end,
+      execute = recorder(executed),
     }, function()
       menu.open()
-      check_eq(executed, { ':DshNew' })
+      check_eq(executed, { { name = 'DshNew', args = '' } })
     end)
   end)
 
@@ -141,9 +141,7 @@ describe('menu.open', function()
       input = function(_, callback)
         callback(nil)
       end,
-      execute = function(line)
-        executed[#executed + 1] = line
-      end,
+      execute = recorder(executed),
     }, function()
       menu.open()
       check_eq(executed, {})
@@ -161,9 +159,7 @@ describe('menu.open', function()
       input = function()
         input_called = true
       end,
-      execute = function(line)
-        executed[#executed + 1] = line
-      end,
+      execute = recorder(executed),
     }, function()
       menu.open()
       check_eq(executed, {})
@@ -191,19 +187,42 @@ describe('menu.open', function()
 end)
 
 describe('menu.execute', function()
-  it('vim.cmdに行を渡す', function()
-    local saved = vim.cmd
+  local function with_cmd(fn)
+    local saved = vim.api.nvim_cmd
     local seen = nil
-    vim.cmd = function(line)
-      seen = line
+    vim.api.nvim_cmd = function(command, opts)
+      seen = { command = command, opts = opts }
     end
-    local ok, err = pcall(function()
-      menu.execute(':DshList')
+    local ok, err = pcall(fn, function()
+      return seen
     end)
-    vim.cmd = saved
+    vim.api.nvim_cmd = saved
     if not ok then
       error(err, 2)
     end
-    check_eq(seen, ':DshList')
+  end
+
+  it('コマンド名と引数を構造化して渡す', function()
+    with_cmd(function(seen)
+      menu.execute('DshOpen', 'a b  c')
+      check_eq(seen().command, { cmd = 'DshOpen', args = { 'a b  c' } })
+      check_eq(seen().opts, {})
+    end)
+  end)
+
+  it('引数が空ならargsを付けない', function()
+    with_cmd(function(seen)
+      menu.execute('DshList')
+      check_eq(seen().command, { cmd = 'DshList' })
+      menu.execute('DshList', '')
+      check_eq(seen().command, { cmd = 'DshList' })
+    end)
+  end)
+
+  it('パイプや改行を含む引数もそのまま1つの引数として渡す', function()
+    with_cmd(function(seen)
+      menu.execute('DshOpen', 'a|b\nc')
+      check_eq(seen().command, { cmd = 'DshOpen', args = { 'a|b\nc' } })
+    end)
   end)
 end)

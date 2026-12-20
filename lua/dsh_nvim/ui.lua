@@ -721,19 +721,6 @@ function ui.show_keys(filter)
   return handle.buf
 end
 
-local function session_status_icon(session)
-  if session.pending_icon == '!' then
-    return { text = icons.get('session_pending'), highlight = highlights.groups.session_pending }
-  end
-  if session.pending_icon == '?' then
-    return { text = icons.get('session_question'), highlight = highlights.groups.session_pending }
-  end
-  if session.status == 'busy' then
-    return { text = icons.get('session_busy'), highlight = highlights.groups.session_busy }
-  end
-  return { text = icons.get('session_idle'), highlight = highlights.groups.session_idle }
-end
-
 function ui.show_sessions(sessions, callback)
   if #sessions == 0 then
     ui.show_error('セッションがありません')
@@ -744,7 +731,7 @@ function ui.show_sessions(sessions, callback)
     prompt = 'dsh session:',
     format_item = ui.session_label,
     render_item = function(session)
-      local icon = session_status_icon(session)
+      local icon = icons.session_status(session)
       return {
         icon = icon.text,
         icon_hl = icon.highlight,

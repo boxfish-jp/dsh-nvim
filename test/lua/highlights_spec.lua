@@ -55,6 +55,15 @@ describe('highlights', function()
     check_eq(resolved('DshNvimPickerSelected'), resolved('PmenuSel'))
   end)
 
+  it('thinkingはCommentの色を保ちつつitalicにする', function()
+    local comment = vim.api.nvim_get_hl(0, { name = 'Comment', link = false })
+    local thinking = vim.api.nvim_get_hl(0, { name = 'DshNvimThinking', link = false })
+    check_eq(thinking.italic, true)
+    if comment.fg ~= nil then
+      check_eq(thinking.fg, comment.fg)
+    end
+  end)
+
   it('既にあるユーザー定義をdefaultで上書きしない', function()
     local marker = 0x123456
     local saved_text_hl = vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' })
