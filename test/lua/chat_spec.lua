@@ -14,6 +14,13 @@ local local_command_name
 local local_command_ran
 local local_command_args
 local command_items
+local queue_items
+local queue_actions
+local queue_action_result
+local queue_action_error
+local queue_state
+local defer_queue_action
+local pending_queue_action_cb
 
 local function close_extra_tabs()
   local tabs = vim.api.nvim_list_tabpages()
@@ -36,7 +43,7 @@ local function fresh_chat()
   close_extra_tabs()
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     local name = vim.api.nvim_buf_get_name(bufnr)
-    if name:sub(-#'dsh-nvim-pending') == 'dsh-nvim-pending' then
+    if name:sub(-#'dsh-nvim-pending') == 'dsh-nvim-pending' or name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
       vim.api.nvim_buf_delete(bufnr, { force = true })
     end
   end
@@ -58,6 +65,13 @@ local function fresh_chat()
     { name = 'compact', description = '会話を圧縮する' },
   }
   cancel_calls = 0
+  queue_items = {}
+  queue_actions = {}
+  queue_action_result = true
+  queue_action_error = nil
+  queue_state = { status = 'idle' }
+  defer_queue_action = false
+  pending_queue_action_cb = nil
   transcript_buf = nil
   chat_notified = {}
   chat_notified_levels = {}
@@ -108,6 +122,23 @@ local function fresh_chat()
     current_transcript_buffer = function()
       return transcript_buf
     end,
+    open_session_queue = function()
+      return queue_items
+    end,
+    open_session_state = function()
+      return queue_state
+    end,
+    update_queue = function(item_id, action, text, callback)
+      queue_actions[#queue_actions + 1] = { id = item_id, action = action, text = text }
+      if defer_queue_action then
+        pending_queue_action_cb = callback
+        return true
+      end
+      if callback ~= nil then
+        callback(queue_action_result, queue_action_error)
+      end
+      return true
+    end,
   }
   package.loaded['dsh_nvim'] = fake
   package.loaded['dsh_nvim.init'] = fake
@@ -123,7 +154,9 @@ local function chat_wins()
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
     if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
       input = winid
-    else
+    elseif
+      name:sub(-#'dsh-nvim-queue') ~= 'dsh-nvim-queue' and name:sub(-#'dsh-nvim-pending') ~= 'dsh-nvim-pending'
+    then
       hist = winid
     end
   end
@@ -2161,6 +2194,520 @@ describe('chat pending panel', function()
     pending_respond_cb = nil
     defer_respond = false
     panel_request = nil
+  end)
+end)
+
+describe('chat message queue', function()
+  local function input_buffer()
+    local _, input = chat_wins()
+    return vim.api.nvim_win_get_buf(input)
+  end
+
+  local function open_chat()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    chat.open()
+    local bufnr = input_buffer()
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '' })
+    return chat
+  end
+
+  local function input_statusline()
+    local _, input = chat_wins()
+    return vim.api.nvim_get_option_value('statusline', { win = input })
+  end
+
+  local function queue_panel_anywhere()
+    for _, winid in ipairs(vim.api.nvim_list_wins()) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
+        return winid
+      end
+    end
+    return nil
+  end
+
+  local function queue_panel_wins()
+    for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
+        return winid
+      end
+    end
+    return nil
+  end
+
+  local function panel_lines()
+    local winid = queue_panel_wins()
+    if winid == nil then
+      return nil
+    end
+    return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(winid), 0, -1, false)
+  end
+
+  local function press(mode, lhs)
+    local winid = queue_panel_wins()
+    if winid == nil then
+      return false
+    end
+    local map = keymap_of(vim.api.nvim_win_get_buf(winid), mode, lhs)
+    if map == nil or type(map.callback) ~= 'function' then
+      return false
+    end
+    map.callback()
+    return true
+  end
+
+  it('キューがあるとパネルを自動で開きフォーカスは移さない', function()
+    local chat = open_chat()
+    local _, input = chat_wins()
+    queue_items = {
+      { id = 'q1', text = '一つ目', attachments = {}, editable = true },
+      { id = 'q2', text = '二つ目', attachments = { 'image' }, editable = false },
+    }
+    chat.refresh_queue()
+    check_true(queue_panel_wins() ~= nil)
+    check_eq(vim.api.nvim_get_current_win(), input)
+    local lines = panel_lines()
+    check_true(lines[1]:find('一つ目', 1, true) ~= nil)
+    check_true(lines[2]:find('[画像] 二つ目', 1, true) ~= nil)
+  end)
+
+  it('キューが空になると閉じてフォーカスを入力欄へ戻す', function()
+    local chat = open_chat()
+    local _, input = chat_wins()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    vim.api.nvim_set_current_win(queue_panel_wins())
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(queue_panel_wins(), nil)
+    check_eq(vim.api.nvim_get_current_win(), input)
+  end)
+
+  it('編集中は自動で開かない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    check_eq(queue_panel_wins(), nil)
+    chat.refresh_queue()
+    check_eq(queue_panel_wins(), nil)
+  end)
+
+  it('open_queue_panelはパネルにフォーカスする', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    check_true(chat.open_queue_panel())
+    check_eq(vim.api.nvim_get_current_win(), queue_panel_wins())
+  end)
+
+  it('手動で閉じても次のキュー更新で開き直す', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_true(queue_panel_wins() ~= nil)
+    press('n', 'q')
+    check_eq(queue_panel_wins(), nil)
+    chat.refresh_queue()
+    check_true(queue_panel_wins() ~= nil)
+  end)
+
+  it('キュー追加で自動オープンしてもモードとカレント窓を変えない', function()
+    local chat = open_chat()
+    local _, input = chat_wins()
+    vim.cmd('startinsert')
+    local mode_before = vim.api.nvim_get_mode().mode
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_true(queue_panel_wins() ~= nil)
+    check_eq(vim.api.nvim_get_mode().mode, mode_before)
+    check_eq(vim.api.nvim_get_current_win(), input)
+    vim.cmd('stopinsert')
+  end)
+
+  it('非フォーカスのパネルは空になってもカレント窓を動かさない', function()
+    local chat = open_chat()
+    local hist = chat_wins()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    vim.api.nvim_set_current_win(hist)
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(queue_panel_wins(), nil)
+    check_eq(vim.api.nvim_get_current_win(), hist)
+  end)
+
+  it('パネルを:closeで閉じても再び開ける', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    vim.api.nvim_set_current_win(queue_panel_wins())
+    vim.cmd('close')
+    check_eq(queue_panel_wins(), nil)
+    chat.refresh_queue()
+    check_true(queue_panel_wins() ~= nil)
+  end)
+
+  it('編集中のタブ復帰では自動で開かない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    check_eq(queue_panel_wins(), nil)
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd('tabnew')
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    check_eq(queue_panel_wins(), nil)
+  end)
+
+  it('裏タブでは自動で開かずタブ復帰で開く', function()
+    local chat = open_chat()
+    local chat_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd('tabnew')
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_eq(queue_panel_anywhere(), nil)
+    vim.api.nvim_set_current_tabpage(chat_tab)
+    vim.api.nvim_exec_autocmds('TabEnter', {})
+    check_true(queue_panel_anywhere() ~= nil)
+  end)
+
+  it('パネルを開いてj/kで選択を動かす', function()
+    local chat = open_chat()
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+    }
+    check_true(chat.open_queue_panel())
+    check_true(queue_panel_wins() ~= nil)
+    check_eq(vim.api.nvim_win_get_cursor(queue_panel_wins())[1], 1)
+    check_true(press('n', 'j'))
+    check_eq(vim.api.nvim_win_get_cursor(queue_panel_wins())[1], 2)
+    check_true(press('n', 'j'))
+    check_eq(vim.api.nvim_win_get_cursor(queue_panel_wins())[1], 2)
+    check_true(press('n', 'k'))
+    check_eq(vim.api.nvim_win_get_cursor(queue_panel_wins())[1], 1)
+  end)
+
+  it('実行中はCRで即時送信する', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    queue_state = { status = 'busy' }
+    chat.open_queue_panel()
+    check_true(press('n', '<CR>'))
+    check_eq(#queue_actions, 1)
+    check_eq(queue_actions[1].id, 'q1')
+    check_eq(queue_actions[1].action, 'steer')
+  end)
+
+  it('実行中でなければCRは即時送信せず警告する', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    queue_state = { status = 'idle' }
+    chat.open_queue_panel()
+    check_true(press('n', '<CR>'))
+    check_eq(#queue_actions, 0)
+    check_true(chat_notified[#chat_notified]:find('実行中のみ', 1, true) ~= nil)
+  end)
+
+  it('dで削除する', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    check_true(press('n', 'd'))
+    check_eq(queue_actions[1].id, 'q1')
+    check_eq(queue_actions[1].action, 'remove')
+  end)
+
+  it('qで閉じる', function()
+    local chat = open_chat()
+    chat.open_queue_panel()
+    check_true(press('n', 'q'))
+    check_eq(queue_panel_wins(), nil)
+  end)
+
+  it('eで入力欄に読み込んで:wで保存する', function()
+    local chat = open_chat()
+    queue_items = {
+      { id = 'q1', text = '元の文', attachments = {}, editable = true },
+      { id = 'q2', text = '次の文', attachments = {}, editable = true },
+    }
+    chat.open_queue_panel()
+    check_true(press('n', 'e'))
+    check_eq(queue_panel_wins(), nil)
+    local bufnr = input_buffer()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '元の文' })
+    check_true(input_statusline():find('編集中 #1', 1, true) ~= nil)
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '直した文' })
+    vim.cmd('write')
+    check_eq(#queue_actions, 1)
+    check_eq(queue_actions[1].action, 'edit')
+    check_eq(queue_actions[1].text, '直した文')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
+    check_true(input_statusline():find('編集中', 1, true) == nil)
+    check_true(queue_panel_wins() ~= nil)
+  end)
+
+  it('保存に失敗したら編集モードを続けて再:wで再送する', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    queue_action_result = false
+    queue_action_error = { message = '処理済みです' }
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '失敗する文' })
+    vim.cmd('write')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '失敗する文' })
+    check_true(chat_notified[#chat_notified]:find('処理済みです', 1, true) ~= nil)
+    check_true(input_statusline():find('編集中', 1, true) ~= nil)
+    queue_action_result = true
+    vim.cmd('write')
+    check_eq(#queue_actions, 2)
+    check_eq(queue_actions[2].action, 'edit')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
+  end)
+
+  it('保存中に項目が消えたら成功しても本文を消さない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    defer_queue_action = true
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '保存中の文' })
+    vim.cmd('write')
+    queue_items = {}
+    chat.refresh_queue()
+    pending_queue_action_cb(true)
+    pending_queue_action_cb = nil
+    defer_queue_action = false
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '保存中の文' })
+  end)
+
+  it('ノーマルモードのEscで編集モードだけ中止し本文は残す', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    local map = keymap_of(bufnr, 'n', '<Esc>')
+    map.callback()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '元の文' })
+    check_true(input_statusline():find('編集中', 1, true) == nil)
+    check_true(queue_panel_wins() ~= nil)
+  end)
+
+  it('編集中のstatuslineに全セグメントを並べる', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    check_eq(input_statusline(), '編集中 #1（:w 保存 / Esc 中止）  待機中  ctx --  -- tok/s')
+  end)
+
+  it('編集中に順序が変わるとstatuslineの番号を追随する', function()
+    local chat = open_chat()
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+    }
+    chat.open_queue_panel()
+    vim.api.nvim_win_set_cursor(queue_panel_wins(), { 2, 0 })
+    press('n', 'e')
+    check_true(input_statusline():find('編集中 #2', 1, true) ~= nil)
+    queue_items = { { id = 'q2', text = 'two', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_true(input_statusline():find('編集中 #1', 1, true) ~= nil)
+  end)
+
+  it('編集中の項目がキューから消えたら通知して解除する', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '元の文' })
+    check_true(chat_notified[#chat_notified]:find('キューから消えました', 1, true) ~= nil)
+  end)
+
+  it('テキスト以外を含む項目は編集しない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '画像', attachments = { 'image' }, editable = false } }
+    chat.open_queue_panel()
+    check_true(press('n', 'e'))
+    check_eq(#queue_actions, 0)
+    check_true(chat_notified[#chat_notified]:find('編集できません', 1, true) ~= nil)
+    check_true(queue_panel_wins() ~= nil)
+  end)
+
+  it('カーソルを動かした位置の項目を操作する', function()
+    local chat = open_chat()
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+      { id = 'q3', text = 'three', attachments = {}, editable = true },
+    }
+    chat.open_queue_panel()
+    vim.api.nvim_win_set_cursor(queue_panel_wins(), { 3, 0 })
+    local panel_buf = vim.api.nvim_win_get_buf(queue_panel_wins())
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = panel_buf })
+    local lines = vim.api.nvim_buf_get_lines(panel_buf, 0, -1, false)
+    check_eq(lines[1]:sub(1, 1), ' ')
+    check_eq(lines[3]:sub(1, 1), '>')
+    check_true(press('n', 'd'))
+    check_eq(queue_actions[1].id, 'q3')
+  end)
+
+  it('空のキューではCRとdとeが何もしない', function()
+    local chat = open_chat()
+    queue_items = {}
+    queue_state = { status = 'busy' }
+    chat.open_queue_panel()
+    check_true(press('n', '<CR>'))
+    check_true(press('n', 'd'))
+    check_true(press('n', 'e'))
+    check_eq(#queue_actions, 0)
+  end)
+
+  it('複数行の項目を編集して保存すると改行を保って送る', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '一行目\n二行目', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '一行目', '二行目' })
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '一行目', '二行目 追記' })
+    vim.cmd('write')
+    check_eq(queue_actions[1].text, '一行目\n二行目 追記')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
+  end)
+
+  it('送信中はeもCR連打も弾く', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    queue_state = { status = 'busy' }
+    defer_queue_action = true
+    chat.open_queue_panel()
+    press('n', '<CR>')
+    check_eq(#queue_actions, 1)
+    press('n', '<CR>')
+    press('n', 'e')
+    check_eq(#queue_actions, 1)
+    check_true(chat_notified[#chat_notified]:find('送信中です', 1, true) ~= nil)
+    pending_queue_action_cb(true)
+    pending_queue_action_cb = nil
+    defer_queue_action = false
+  end)
+
+  it('入力欄に下書きがあるとeで編集を始めない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    local bufnr = input_buffer()
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '下書き' })
+    chat.open_queue_panel()
+    press('n', 'e')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '下書き' })
+    check_true(chat_notified[#chat_notified]:find('下書きがあります', 1, true) ~= nil)
+  end)
+
+  it('セッション切替で編集を中止し本文も消す', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's2'
+    end
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
+    check_true(chat_notified[#chat_notified]:find('セッションを切り替えた', 1, true) ~= nil)
+    check_true(input_statusline():find('編集中', 1, true) == nil)
+  end)
+
+  it('セッションが閉じたら編集を中止して本文は残す', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return nil
+    end
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '元の文' })
+    check_true(chat_notified[#chat_notified]:find('セッションが閉じた', 1, true) ~= nil)
+    check_true(input_statusline():find('編集中', 1, true) == nil)
+  end)
+
+  it('挿入モードのEscは編集を中止しない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = '元の文', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    press('n', 'e')
+    local bufnr = input_buffer()
+    local map = keymap_of(bufnr, 'i', '<Esc>')
+    map.callback()
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '元の文' })
+    check_true(input_statusline():find('編集中', 1, true) ~= nil)
+  end)
+
+  it('項目が減ると選択を末尾にclampする', function()
+    local chat = open_chat()
+    queue_items = {
+      { id = 'q1', text = 'one', attachments = {}, editable = true },
+      { id = 'q2', text = 'two', attachments = {}, editable = true },
+      { id = 'q3', text = 'three', attachments = {}, editable = true },
+    }
+    chat.open_queue_panel()
+    vim.api.nvim_win_set_cursor(queue_panel_wins(), { 3, 0 })
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_win_get_cursor(queue_panel_wins())[1], 1)
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(queue_panel_wins()), 0, -1, false)
+    check_eq(lines[1]:sub(1, 1), '>')
+  end)
+
+  it('パネルが別バッファを表示しているときは操作しない', function()
+    local chat = open_chat()
+    queue_items = { { id = 'q1', text = 'one', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    local queue_buf = vim.api.nvim_win_get_buf(queue_panel_wins())
+    local other = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_win_set_buf(queue_panel_wins(), other)
+    local map = keymap_of(queue_buf, 'n', 'd')
+    map.callback()
+    check_eq(#queue_actions, 0)
+  end)
+
+  it('パネルの高さは10行までに抑える', function()
+    local chat = open_chat()
+    queue_items = {}
+    for i = 1, 12 do
+      queue_items[i] = { id = 'q' .. i, text = 'item ' .. i, attachments = {}, editable = true }
+    end
+    chat.open_queue_panel()
+    check_eq(vim.api.nvim_win_get_height(queue_panel_wins()), 10)
+  end)
+
+  it('キューパネルを開いたままチャットを閉じても残らない', function()
+    local chat = open_chat()
+    chat.open_queue_panel()
+    local _, input = chat_wins()
+    vim.api.nvim_win_close(input, true)
+    vim.wait(1000, function()
+      return queue_panel_wins() == nil
+    end)
+    check_eq(queue_panel_wins(), nil)
   end)
 end)
 

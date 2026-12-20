@@ -43,6 +43,54 @@ describe('release', function()
   end)
 end)
 
+describe('apply_queue', function()
+  it('開いているセッションのキューを置き換える', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    check_eq(
+      mirror_state.apply_queue(mirror, {
+        sessionId = 's1',
+        items = { { id = 'q1', text = 'one', attachments = {}, editable = true } },
+      }),
+      true
+    )
+    check_eq(mirror.open.queue, { { id = 'q1', text = 'one', attachments = {}, editable = true } })
+  end)
+  it('別sessionのキューを破棄する', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(
+      mirror,
+      's1',
+      {},
+      1,
+      { status = 'idle', has_more = false, revision = 1 },
+      { { id = 'q1' } }
+    )
+    check_eq(mirror_state.apply_queue(mirror, { sessionId = 's9', items = {} }), false)
+    check_eq(mirror.open.queue, { { id = 'q1' } })
+  end)
+  it('同じセッションなら空のitemsで空にする', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(
+      mirror,
+      's1',
+      {},
+      1,
+      { status = 'idle', has_more = false, revision = 1 },
+      { { id = 'q1' } }
+    )
+    check_eq(mirror_state.apply_queue(mirror, { sessionId = 's1', items = {} }), true)
+    check_eq(mirror.open.queue, {})
+  end)
+  it('想定外の形を破棄する', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', {}, 1, { status = 'idle', has_more = false, revision = 1 })
+    check_eq(mirror_state.apply_queue(mirror, { sessionId = 's1' }), false)
+    check_eq(mirror_state.apply_queue(mirror, { items = {} }), false)
+    check_eq(mirror.open.queue, {})
+  end)
+end)
+
 describe('apply_items', function()
   it('appendで末尾に足す', function()
     local mirror = mirror_state.new()

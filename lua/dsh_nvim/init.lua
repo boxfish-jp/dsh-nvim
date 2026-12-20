@@ -21,9 +21,11 @@ local function connected()
   return handle ~= nil
 end
 
+local NOT_CONNECTED_MESSAGE = '未接続です。:DshConnect <url> で接続してください'
+
 local function need_handle()
   if not connected() then
-    ui.show_error('未接続です。:DshConnect <url> で接続してください')
+    ui.show_error(NOT_CONNECTED_MESSAGE)
     return nil
   end
   return handle
@@ -92,6 +94,10 @@ local function drop_open_session()
     return
   end
   state.release(mirror)
+  local chat = chat_module()
+  if chat ~= nil and type(chat.refresh_queue) == 'function' then
+    pcall(chat.refresh_queue)
+  end
   refresh_chat_decorations()
 end
 
@@ -151,6 +157,13 @@ local function on_notification(method, params)
       local chat = chat_module()
       if chat ~= nil and type(chat.update_winbar) == 'function' then
         pcall(chat.update_winbar)
+      end
+    end
+  elseif method == 'session.queue' then
+    if state.apply_queue(mirror, params) then
+      local chat = chat_module()
+      if chat ~= nil and type(chat.refresh_queue) == 'function' then
+        pcall(chat.refresh_queue)
       end
     end
   elseif method == 'interaction' then
@@ -660,7 +673,7 @@ function init.open(session_id)
       revision = result.revision or 0,
       turn_started_at = result.state.turnStartedAt,
       metrics = metrics.from_wire(result.state.metrics),
-    })
+    }, result.queue or {})
     state.apply_meta(mirror, result.meta)
     command_cache = { sessionId = result.sessionId, commands = {} }
     rpc_handle.request('commands.list', { sessionId = result.sessionId }, function(list_err, list_result)
@@ -820,6 +833,13 @@ function init.open_session_state()
   }
 end
 
+function init.open_session_queue()
+  if mirror.open == nil then
+    return {}
+  end
+  return mirror.open.queue or {}
+end
+
 function init.session_id_for_buffer(bufnr)
   for session_id, buf in pairs(buffers) do
     if buf == bufnr then
@@ -902,6 +922,44 @@ function init.submit(text, on_result)
       end
     elseif on_result ~= nil then
       on_result(true)
+    end
+  end)
+  return true
+end
+
+function init.update_queue(item_id, action, text, on_result)
+  if not connected() then
+    if on_result ~= nil then
+      on_result(false, { message = '未接続です' })
+    else
+      ui.show_error(NOT_CONNECTED_MESSAGE)
+    end
+    return false
+  end
+  local rpc_handle = handle
+  if mirror.open == nil then
+    if on_result ~= nil then
+      on_result(false, { message = '開いているセッションがありません' })
+    else
+      ui.show_error('開いているセッションがありません')
+    end
+    return false
+  end
+  local params = { sessionId = mirror.open.id, itemId = item_id, action = action }
+  if text ~= nil then
+    params.text = text
+  end
+  rpc_handle.request('session.updateQueue', params, function(err, result)
+    if err ~= nil then
+      if on_result ~= nil then
+        on_result(false, err)
+      else
+        ui.show_error(err.message)
+      end
+      return
+    end
+    if on_result ~= nil then
+      on_result(true, result)
     end
   end)
   return true

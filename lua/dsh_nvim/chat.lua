@@ -797,6 +797,454 @@ local function open_panel_for(request)
   return true
 end
 
+local function open_session_state()
+  local appmod = app()
+  if type(appmod.open_session_state) ~= 'function' then
+    return nil
+  end
+  local ok, session_state = pcall(appmod.open_session_state)
+  if not ok or type(session_state) ~= 'table' then
+    return nil
+  end
+  return session_state
+end
+
+local QUEUE_NAME = 'dsh-nvim-queue'
+local QUEUE_PANEL_MAX_LINES = 10
+local QUEUE_PREVIEW_CHARS = 80
+
+local queue_panel_win = nil
+local queue_panel_buf = nil
+local queue_panel_wired_buf = nil
+
+local editing_queue = nil
+
+local function queue_items()
+  local appmod = app()
+  if type(appmod.open_session_queue) ~= 'function' then
+    return {}
+  end
+  local ok, items = pcall(appmod.open_session_queue)
+  if not ok or type(items) ~= 'table' then
+    return {}
+  end
+  return items
+end
+
+local function queue_item_index(item_id)
+  for index, item in ipairs(queue_items()) do
+    if item.id == item_id then
+      return index
+    end
+  end
+  return nil
+end
+
+local function queue_attachment_label(item)
+  local image = false
+  local file = false
+  for _, kind in ipairs(item.attachments or {}) do
+    if kind == 'image' then
+      image = true
+    elseif kind == 'file' then
+      file = true
+    end
+  end
+  if image and file then
+    return '[画像/ファイル] '
+  end
+  if image then
+    return '[画像] '
+  end
+  if file then
+    return '[ファイル] '
+  end
+  return ''
+end
+
+local function queue_preview(item)
+  local text = tostring(item.text or ''):gsub('[\r\n]+', ' ')
+  if text == '' then
+    return '(本文なし)'
+  end
+  if vim.fn.strchars(text) > QUEUE_PREVIEW_CHARS then
+    return vim.fn.strcharpart(text, 0, QUEUE_PREVIEW_CHARS) .. '…'
+  end
+  return text
+end
+
+local function queue_edit_segment()
+  if editing_queue == nil then
+    return nil
+  end
+  local index = queue_item_index(editing_queue.id)
+  return '編集中 #' .. (index ~= nil and tostring(index) or '?') .. '（:w 保存 / Esc 中止）'
+end
+
+local function refresh_edit_indicator()
+  chat.update_statusline()
+end
+
+local open_queue_if_needed = function() end
+
+local function clear_queue_edit()
+  editing_queue = nil
+end
+
+local function stop_queue_edit()
+  clear_queue_edit()
+  refresh_edit_indicator()
+  open_queue_if_needed()
+end
+
+local function start_queue_edit(item)
+  if item.editable ~= true then
+    ui.show_warn('テキスト以外を含むため編集できません')
+    return false
+  end
+  if not buf_valid(input_buf) then
+    return false
+  end
+  editing_queue = { id = item.id, session_id = app().open_session_id() }
+  local lines = vim.split(tostring(item.text or ''), '\n', { plain = true })
+  if #lines == 0 then
+    lines = { '' }
+  end
+  vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+  vim.bo[input_buf].modified = false
+  refresh_edit_indicator()
+  return_to_input()
+  return true
+end
+
+local function sync_queue_edit_session()
+  if editing_queue == nil then
+    return
+  end
+  local session_id = app().open_session_id()
+  if session_id == editing_queue.session_id then
+    return
+  end
+  clear_queue_edit()
+  refresh_edit_indicator()
+  if session_id == nil then
+    ui.show_warn('セッションが閉じたため編集を中止しました')
+    return
+  end
+  if buf_valid(input_buf) then
+    clear_input(input_buf)
+  end
+  ui.show_warn('セッションを切り替えたため編集を中止しました')
+end
+
+local function sync_queue_edit_items(warn)
+  if editing_queue == nil then
+    return
+  end
+  if queue_item_index(editing_queue.id) ~= nil then
+    return
+  end
+  clear_queue_edit()
+  refresh_edit_indicator()
+  if warn then
+    ui.show_warn('編集中のキュー項目はキューから消えました')
+  end
+end
+
+local function save_queue_edit(bufnr, text)
+  if text:find('%S') == nil then
+    ui.show_warn('本文が空です')
+    return
+  end
+  local item_id = editing_queue.id
+  sending = true
+  app().update_queue(item_id, 'edit', text, function(ok, err)
+    sending = false
+    if not ok then
+      ui.show_error(type(err) == 'table' and err.message or 'キュー項目を保存できませんでした')
+      return
+    end
+    if editing_queue ~= nil and editing_queue.id == item_id then
+      clear_queue_edit()
+      refresh_edit_indicator()
+      if buf_valid(bufnr) and buf_text(bufnr) == text then
+        clear_input(bufnr)
+      end
+      open_queue_if_needed()
+    end
+  end)
+end
+
+local function escape_input_normal()
+  if editing_queue ~= nil then
+    stop_queue_edit()
+    return
+  end
+  escape_cancel_key()
+end
+
+local function escape_input_insert()
+  if editing_queue ~= nil then
+    vim.cmd('stopinsert')
+    return
+  end
+  escape_from_insert_key()
+end
+
+local function queue_panel_valid()
+  return win_valid(queue_panel_win)
+end
+
+local function ensure_queue_panel_buf()
+  if queue_panel_buf ~= nil and vim.api.nvim_buf_is_valid(queue_panel_buf) then
+    return queue_panel_buf
+  end
+  queue_panel_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_option_value('buftype', 'nofile', { buf = queue_panel_buf })
+  vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = queue_panel_buf })
+  vim.api.nvim_set_option_value('swapfile', false, { buf = queue_panel_buf })
+  vim.api.nvim_set_option_value('buflisted', false, { buf = queue_panel_buf })
+  pcall(vim.api.nvim_buf_set_name, queue_panel_buf, QUEUE_NAME)
+  return queue_panel_buf
+end
+
+local function queue_panel_cursor(item_count)
+  if not queue_panel_valid() then
+    return 1
+  end
+  if vim.api.nvim_win_get_buf(queue_panel_win) ~= queue_panel_buf then
+    return nil
+  end
+  local ok, cursor = pcall(vim.api.nvim_win_get_cursor, queue_panel_win)
+  local line = ok and type(cursor) == 'table' and cursor[1] or 1
+  if item_count == 0 then
+    return 1
+  end
+  if line < 1 then
+    return 1
+  end
+  if line > item_count then
+    return item_count
+  end
+  return line
+end
+
+local function queue_panel_lines(items, selected)
+  if #items == 0 then
+    return { 'キューは空です' }
+  end
+  local lines = {}
+  for index, item in ipairs(items) do
+    local marker = index == selected and '>' or ' '
+    lines[#lines + 1] = marker .. ' ' .. tostring(index) .. '. ' .. queue_attachment_label(item) .. queue_preview(item)
+  end
+  return lines
+end
+
+local function draw_queue_panel()
+  if not queue_panel_valid() then
+    return
+  end
+  local bufnr = ensure_queue_panel_buf()
+  local items = queue_items()
+  local selected = queue_panel_cursor(#items)
+  if selected == nil then
+    return
+  end
+  local lines = queue_panel_lines(items, selected)
+  if not vim.deep_equal(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), lines) then
+    vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
+  end
+  vim.api.nvim_win_set_height(queue_panel_win, math.max(1, math.min(#lines, QUEUE_PANEL_MAX_LINES)))
+  local cursor = vim.api.nvim_win_get_cursor(queue_panel_win)
+  if cursor[1] ~= selected then
+    pcall(vim.api.nvim_win_set_cursor, queue_panel_win, { selected, 0 })
+  end
+end
+
+local function close_queue_panel()
+  if not queue_panel_valid() then
+    queue_panel_win = nil
+    return
+  end
+  local focused = vim.api.nvim_get_current_win() == queue_panel_win
+  pcall(vim.api.nvim_win_close, queue_panel_win, true)
+  queue_panel_win = nil
+  if focused and win_valid(input_win) then
+    vim.api.nvim_set_current_win(input_win)
+  end
+end
+
+local function queue_panel_selected()
+  local items = queue_items()
+  if #items == 0 then
+    return nil
+  end
+  local selected = queue_panel_cursor(#items)
+  if selected == nil then
+    return nil
+  end
+  return items[selected]
+end
+
+local function run_queue_action(item_id, action, text)
+  if sending then
+    notify_sending()
+    return
+  end
+  sending = true
+  app().update_queue(item_id, action, text, function(ok, err)
+    sending = false
+    if ok then
+      return
+    end
+    ui.show_error(type(err) == 'table' and err.message or 'キューの操作に失敗しました')
+  end)
+end
+
+local function queue_panel_steer()
+  local item = queue_panel_selected()
+  if item == nil then
+    return
+  end
+  local session_state = open_session_state()
+  if session_state == nil or session_state.status ~= 'busy' then
+    ui.show_warn('実行中のみ即時送信できます')
+    return
+  end
+  run_queue_action(item.id, 'steer')
+end
+
+local function queue_panel_remove()
+  local item = queue_panel_selected()
+  if item ~= nil then
+    run_queue_action(item.id, 'remove')
+  end
+end
+
+local function queue_panel_edit()
+  if sending then
+    notify_sending()
+    return
+  end
+  if buf_valid(input_buf) and buf_text(input_buf):find('%S') ~= nil then
+    ui.show_warn('入力欄に下書きがあります')
+    return
+  end
+  local item = queue_panel_selected()
+  if item == nil then
+    return
+  end
+  if item.editable ~= true then
+    ui.show_warn('テキスト以外を含むため編集できません')
+    return
+  end
+  close_queue_panel()
+  start_queue_edit(item)
+end
+
+local function queue_panel_move(delta)
+  local items = queue_items()
+  if #items == 0 then
+    return
+  end
+  local current = queue_panel_cursor(#items)
+  if current == nil then
+    return
+  end
+  local selected = current + delta
+  if selected < 1 then
+    selected = 1
+  end
+  if selected > #items then
+    selected = #items
+  end
+  pcall(vim.api.nvim_win_set_cursor, queue_panel_win, { selected, 0 })
+  draw_queue_panel()
+end
+
+local function wire_queue_panel_buf(bufnr)
+  if queue_panel_wired_buf == bufnr then
+    return
+  end
+  queue_panel_wired_buf = bufnr
+  vim.keymap.set('n', 'j', function()
+    queue_panel_move(1)
+  end, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'k', function()
+    queue_panel_move(-1)
+  end, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<CR>', queue_panel_steer, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'e', queue_panel_edit, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'd', queue_panel_remove, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', 'q', close_queue_panel, { buffer = bufnr, silent = true })
+  vim.keymap.set('n', '<Esc>', close_queue_panel, { buffer = bufnr, silent = true })
+  vim.api.nvim_create_autocmd('CursorMoved', {
+    buffer = bufnr,
+    callback = function()
+      draw_queue_panel()
+    end,
+  })
+end
+
+function chat.open_queue_panel(focus)
+  if not chat.is_open() then
+    ui.show_warn('チャット画面が開かれていません')
+    return false
+  end
+  if not queue_panel_valid() then
+    local bufnr = ensure_queue_panel_buf()
+    queue_panel_win = vim.api.nvim_open_win(bufnr, false, { split = 'above', win = input_win })
+    wire_queue_panel_buf(bufnr)
+    pcall(
+      vim.api.nvim_set_option_value,
+      'winbar',
+      'キュー  j/k 移動  <CR> 即時送信  e 編集  d 削除  q 閉じる',
+      { win = queue_panel_win }
+    )
+  end
+  draw_queue_panel()
+  if focus ~= false then
+    vim.api.nvim_set_current_win(queue_panel_win)
+  end
+  return true
+end
+
+open_queue_if_needed = function()
+  if editing_queue ~= nil then
+    return false
+  end
+  if not chat.is_open() or not chat_tab_current() then
+    return false
+  end
+  if queue_panel_valid() then
+    return false
+  end
+  if #queue_items() == 0 then
+    return false
+  end
+  chat.open_queue_panel(false)
+  return true
+end
+
+function chat.refresh_queue()
+  sync_queue_edit_session()
+  if editing_queue ~= nil then
+    sync_queue_edit_items(true)
+  end
+  if #queue_items() == 0 then
+    close_queue_panel()
+  else
+    open_queue_if_needed()
+    draw_queue_panel()
+  end
+  if editing_queue ~= nil then
+    refresh_edit_indicator()
+  end
+end
+
 local function send_from_input(bufnr)
   if sending then
     notify_sending()
@@ -810,6 +1258,10 @@ local function send_from_input(bufnr)
     return
   end
   local text = buf_text(captured)
+  if editing_queue ~= nil then
+    save_queue_edit(captured, text)
+    return
+  end
   local custom_state = panel_state
   local custom_answer = custom_state ~= nil and custom_state.custom and interaction.is_question(custom_state.request)
   if custom_answer then
@@ -993,8 +1445,8 @@ local function ensure_input_buf()
     end,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
-  vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = input_buf, silent = true })
-  vim.keymap.set('i', '<Esc>', escape_from_insert_key, { buffer = input_buf, silent = true })
+  vim.keymap.set('n', '<Esc>', escape_input_normal, { buffer = input_buf, silent = true })
+  vim.keymap.set('i', '<Esc>', escape_input_insert, { buffer = input_buf, silent = true })
   return input_buf
 end
 
@@ -1175,18 +1627,6 @@ local function statusline_text(session_state, now_ms)
   return table.concat(statusline_segments(session_state, now_ms), '  ')
 end
 
-local function open_session_state()
-  local appmod = app()
-  if type(appmod.open_session_state) ~= 'function' then
-    return nil
-  end
-  local ok, session_state = pcall(appmod.open_session_state)
-  if not ok or type(session_state) ~= 'table' then
-    return nil
-  end
-  return session_state
-end
-
 local function stop_status_timer()
   if status_timer == nil then
     return
@@ -1203,7 +1643,12 @@ local function apply_statusline()
   end
   local session_state = open_session_state()
   if win_valid(input_win) then
-    local text = literal_text(statusline_text(session_state, os.time() * 1000))
+    local segments = statusline_segments(session_state, os.time() * 1000)
+    local edit = queue_edit_segment()
+    if edit ~= nil then
+      table.insert(segments, 1, edit)
+    end
+    local text = literal_text(table.concat(segments, '  '))
     pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
@@ -1365,6 +1810,7 @@ vim.api.nvim_create_autocmd('TabEnter', {
     if tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage then
       rerender_history()
       sync_panel_with_pending(true)
+      chat.refresh_queue()
     end
   end,
 })
@@ -1388,13 +1834,13 @@ local function schedule_chat_close()
     return
   end
   closing_chat = true
-  local winids = { input_win, hist_win, panel_win }
+  local winids = { input_win, hist_win, panel_win, queue_panel_win }
   vim.schedule(function()
     local ok, err = pcall(function()
       if chat.is_open() then
         return
       end
-      for _, winid in ipairs(winids) do
+      for _, winid in pairs(winids) do
         if win_valid(winid) then
           if #vim.api.nvim_list_wins() == 1 then
             replace_with_empty_buffer(winid)
@@ -1423,6 +1869,10 @@ vim.api.nvim_create_autocmd('WinClosed', {
     end
     if winid == input_win or winid == hist_win then
       schedule_chat_close()
+      return
+    end
+    if winid == queue_panel_win then
+      queue_panel_win = nil
       return
     end
     if panel_state ~= nil and winid == panel_win then
@@ -1478,6 +1928,7 @@ function chat.show(bufnr)
     ui.rerender(bufnr)
   end
   apply_decorations()
+  chat.refresh_queue()
   follow = true
   scroll_bottom()
   if switching then
