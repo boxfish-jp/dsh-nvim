@@ -486,9 +486,14 @@ function ui.render(bufnr, items)
       end
     end
   end
-  local paddings = line_paddings(lines, user_lines, buffer_text_width(bufnr))
+  local width = buffer_text_width(bufnr)
+  local paddings = line_paddings(lines, user_lines, width)
   for index = 1, #lines do
-    lines[index] = string.rep(' ', paddings[index]) .. lines[index]
+    local line = string.rep(' ', paddings[index]) .. lines[index]
+    if width ~= nil and vim.fn.strdisplaywidth(line) < width then
+      line = line .. ' '
+    end
+    lines[index] = line
   end
   vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
   local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, lines)

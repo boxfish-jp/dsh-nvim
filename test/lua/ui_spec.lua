@@ -965,6 +965,51 @@ describe('ui.render alignment', function()
     return #line:match('^ *')
   end
 
+  local function trailing_padding(bufnr, lnum)
+    local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
+    return #line:match(' *$')
+  end
+
+  it('通常行は左右に同じ1セルの余白を持つ', function()
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'hello', streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(trailing_padding(bufnr, 1), 1)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('右寄せのユーザー行も右端に1セル残す', function()
+    local bufnr, winid, available = rendered_in_window({
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+    }, 40)
+    local line = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
+    check_eq(trailing_padding(bufnr, 1), 1)
+    check_eq(vim.fn.strdisplaywidth(line), available)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('日本語の行も左右1セルずつ余白を取る', function()
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'こんにちは', streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(trailing_padding(bufnr, 1), 1)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('窓幅いっぱいの行には右余白を足さない', function()
+    local _, width_win, available = rendered_in_window({}, 40)
+    vim.api.nvim_win_close(width_win, true)
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = string.rep('x', available - 1), streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(vim.fn.strdisplaywidth(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]), available)
+    check_eq(trailing_padding(bufnr, 1), 0)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
   it('窓幅に合わせてユーザー行だけを右寄せする', function()
     local bufnr, winid, available = rendered_in_window({
       { kind = 'assistant', id = 'a1', seq = 1, text = 'a', streaming = false },

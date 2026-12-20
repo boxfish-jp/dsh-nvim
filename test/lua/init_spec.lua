@@ -17,7 +17,8 @@ end
 
 local function check_padded_line(bufnr, lnum, text, right_aligned)
   local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
-  local padding, body = line:match('^( *)(.*)$')
+  local padding, rest = line:match('^( *)(.*)$')
+  local body = rest:gsub(' +$', '')
   check_eq(body, text)
   check_true(#padding >= 1)
   if not right_aligned then
@@ -27,7 +28,7 @@ local function check_padded_line(bufnr, lnum, text, right_aligned)
   local winid = vim.fn.win_findbuf(bufnr)[1]
   check_true(winid ~= nil)
   local available = vim.api.nvim_win_get_width(winid) - vim.fn.getwininfo(winid)[1].textoff
-  check_true(vim.fn.strdisplaywidth(line) <= available - 1)
+  check_true(vim.fn.strdisplaywidth(padding .. body) <= available - 1)
 end
 
 local function reset_init()

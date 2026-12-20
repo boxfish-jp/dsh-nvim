@@ -125,11 +125,23 @@ local function scroll_bottom()
     return
   end
   local last_line = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ''
+  local last_col = last_column(last_line)
   vim.api.nvim_win_call(hist_win, function()
+    local height = vim.api.nvim_win_get_height(hist_win)
+    local info = vim.fn.getwininfo(hist_win)[1]
+    local width = math.max(1, vim.api.nvim_win_get_width(hist_win) - (info ~= nil and info.textoff or 0))
+    local reserve = math.min(bottom_reserve(), math.max(0, height - 1))
+    local rows = math.max(1, math.ceil(vim.fn.strdisplaywidth(last_line) / width))
+    if rows > height - reserve then
+      local skipcol = math.max(0, vim.fn.strdisplaywidth(last_line) - (height - reserve - 1) * width)
+      vim.api.nvim_win_set_cursor(hist_win, { count, last_col })
+      vim.fn.winrestview({ topline = count, skipcol = skipcol })
+      return
+    end
     vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
     vim.cmd('normal! zb')
     local head_skipcol = vim.fn.winsaveview().skipcol
-    vim.api.nvim_win_set_cursor(hist_win, { count, last_column(last_line) })
+    vim.api.nvim_win_set_cursor(hist_win, { count, last_col })
     if vim.fn.winsaveview().skipcol == head_skipcol then
       vim.api.nvim_win_set_cursor(hist_win, { count, 0 })
     end
@@ -1971,7 +1983,7 @@ local function open_input_float()
     height = INPUT_HEIGHT,
     title = '',
     close_keys = {},
-    win_options = { wrap = true, signcolumn = 'yes:1' },
+    win_options = { wrap = true },
     highlights = {
       Normal = highlights.groups.input_normal,
       FloatBorder = highlights.groups.input_border,
@@ -2217,6 +2229,7 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('wrap', true, { win = hist_win })
   vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = hist_win })
   vim.api.nvim_set_option_value('breakindent', true, { win = hist_win })
+  vim.api.nvim_set_option_value('statusline', ' ', { win = hist_win })
   vim.api.nvim_set_option_value('winhighlight', 'WinBar:' .. highlights.groups.winbar_normal, { win = hist_win })
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })

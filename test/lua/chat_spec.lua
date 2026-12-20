@@ -320,13 +320,68 @@ describe('chat window', function()
     check_eq(vim.api.nvim_get_current_win(), input)
   end)
 
-  it('履歴窓と入力欄のサイン列を1桁で確保する', function()
+  local function last_line_above_input(hist, input)
+    local hist_top = vim.fn.win_screenpos(hist)[1]
+    local input_top = vim.fn.win_screenpos(input)[1]
+    local winline = vim.api.nvim_win_call(hist, function()
+      return vim.fn.winline()
+    end)
+    return hist_top + winline - 1 < input_top
+  end
+
+  it('末尾追従の最終行は入力フロートの上に見える', function()
+    local chat = fresh_chat()
+    local lines = {}
+    for i = 1, 100 do
+      lines[i] = 'line ' .. i
+    end
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist, input = chat_wins()
+    check_true(last_line_above_input(hist, input))
+  end)
+
+  it('長い折返し行の末尾も入力フロートの上に見える', function()
+    local chat = fresh_chat()
+    local lines = {}
+    for i = 1, 30 do
+      lines[i] = 'line ' .. i
+    end
+    lines[31] = string.rep('x', 4000) .. 'tail'
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist, input = chat_wins()
+    check_true(last_line_above_input(hist, input))
+  end)
+
+  it('空行と複数行の発言の後でも末尾追従が破綻しない', function()
+    local chat = fresh_chat()
+    local lines = { string.rep('y', 2000), '', '> 一行目', '> 二行目', string.rep('z', 3000) .. 'end' }
+    transcript_buf = make_transcript(lines)
+    chat.open()
+    local hist, input = chat_wins()
+    check_true(last_line_above_input(hist, input))
+    chat.on_render(transcript_buf)
+    check_true(last_line_above_input(hist, input))
+  end)
+
+  it('履歴窓だけサイン列を1桁で確保する', function()
     local chat = fresh_chat()
     transcript_buf = make_transcript({ '> hi' })
     chat.open()
     local hist, input = chat_wins()
     check_eq(vim.api.nvim_get_option_value('signcolumn', { win = hist }), 'yes:1')
-    check_eq(vim.api.nvim_get_option_value('signcolumn', { win = input }), 'yes:1')
+    check_eq(vim.api.nvim_get_option_value('signcolumn', { win = input }), 'auto')
+  end)
+
+  it('履歴窓のstatuslineに[No Name]を出さない', function()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist = chat_wins()
+    local statusline = vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' })
+    check_eq(statusline, ' ')
+    check_true(statusline:find('[No Name]', 1, true) == nil)
   end)
 
   it('履歴と入力欄の窓にwinhighlightを当てる', function()
