@@ -70,6 +70,7 @@ describe('plugin commands', function()
         'DshChat',
         'DshActivity',
         'DshParent',
+        'DshQueue',
         'DshCancel',
         'DshOlder',
         'DshRename',
@@ -95,6 +96,20 @@ describe('plugin commands', function()
       vim.g.loaded_dsh_nvim = nil
       dofile('plugin/dsh_nvim.lua')
       check_eq(vim.fn.exists(':DshChat'), 2)
+    end)
+    unstub_ui()
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('DshQueueコマンドが定義されている', function()
+    stub_ui()
+    local ok, err = pcall(function()
+      require('dsh_nvim').setup({ bridge_entry = 'test/lua/run.lua' })
+      vim.g.loaded_dsh_nvim = nil
+      dofile('plugin/dsh_nvim.lua')
+      check_eq(vim.fn.exists(':DshQueue'), 2)
     end)
     unstub_ui()
     if not ok then
@@ -167,7 +182,7 @@ describe('plugin commands', function()
       end
       check_true(found ~= nil)
       local lines = vim.api.nvim_buf_get_lines(found, 0, -1, false)
-      check_eq(#lines, 4)
+      check_eq(#lines, 9)
       for _, line in ipairs(lines) do
         check_true(line:find('パネル', 1, true) ~= nil)
       end

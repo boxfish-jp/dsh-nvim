@@ -566,7 +566,83 @@ describe('session.open', () => {
       items: [],
       revision: 7,
       meta: { sessionId: 's1' },
+      queue: [],
     })
+  })
+
+  it('inboxのnext-turnをキューの表示用に正規化する', async () => {
+    const projections = projections_with({
+      inbox: {
+        'next-turn': [
+          {
+            id: 'm1',
+            content: [
+              { type: 'text', text: 'first' },
+              { type: 'text', text: ' second' },
+            ],
+          },
+          {
+            id: 'm2',
+            content: [
+              { type: 'text', text: 'look' },
+              { type: 'image', attachment: { attachmentId: 'a1' } },
+            ],
+          },
+          { id: 'm3', content: [{ type: 'file', attachment: { attachmentId: 'a2' } }] },
+          { content: [{ type: 'text', text: 'no id' }] },
+        ],
+        'next-step': [{ id: 'm4', content: [{ type: 'text', text: 'ignored' }] }],
+      },
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.deepEqual((result as { queue: unknown }).queue, [
+      { id: 'm1', text: 'first second', attachments: [], editable: true },
+      { id: 'm2', text: 'look', attachments: ['image'], editable: false },
+      { id: 'm3', text: '', attachments: ['file'], editable: false },
+    ])
+  })
+
+  it('inboxの変更をキュー通知に流す', async () => {
+    const queues: unknown[] = []
+    const projections = projections_with({
+      inbox: { 'next-turn': [{ id: 'm1', content: [{ type: 'text', text: 'one' }] }], 'next-step': [] },
+    })
+    const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }), {
+      items: () => {},
+      state: () => {},
+      meta: () => {},
+      queue: (params) => queues.push(params),
+    })
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    projections.set('inbox', { 'next-turn': [{ id: 'm1', content: [{ type: 'text', text: 'one' }] }], 'next-step': [] })
+    assert.deepEqual(queues, [])
+    projections.set('inbox', { 'next-turn': [{ id: 'm1', content: [{ type: 'text', text: 'two' }] }], 'next-step': [] })
+    assert.deepEqual(queues, [{ sessionId: 's1', items: [{ id: 'm1', text: 'two', attachments: [], editable: true }] }])
+    projections.set('inbox', {
+      'next-turn': [
+        {
+          id: 'm1',
+          content: [
+            { type: 'text', text: 'two' },
+            { type: 'image', attachment: { attachmentId: 'a1' } },
+          ],
+        },
+      ],
+      'next-step': [],
+    })
+    assert.deepEqual(queues, [
+      { sessionId: 's1', items: [{ id: 'm1', text: 'two', attachments: [], editable: true }] },
+      { sessionId: 's1', items: [{ id: 'm1', text: 'two', attachments: ['image'], editable: false }] },
+    ])
+    projections.set('inbox', { 'next-turn': [], 'next-step': [] })
+    assert.deepEqual(queues, [
+      { sessionId: 's1', items: [{ id: 'm1', text: 'two', attachments: [], editable: true }] },
+      { sessionId: 's1', items: [{ id: 'm1', text: 'two', attachments: ['image'], editable: false }] },
+      { sessionId: 's1', items: [] },
+    ])
   })
 
   it('context windowが窓に無ければ古い履歴を読み進める', async () => {
@@ -579,6 +655,7 @@ describe('session.open', () => {
       items: () => {},
       state: (state) => states.push(state),
       meta: () => {},
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     await flush()
@@ -682,6 +759,7 @@ describe('session.open', () => {
       items: () => {},
       state: (state) => states.push(state),
       meta: () => {},
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     await flush()
@@ -715,6 +793,7 @@ describe('session.open', () => {
       items: () => {},
       state: (state) => states.push(state),
       meta: () => {},
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     window.replace([durable(request_context_event(3, undefined))])
@@ -847,6 +926,7 @@ describe('session.open', () => {
       items: () => {},
       state: () => {},
       meta: (params) => metas.push(params),
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     projections.set('permissions', { currentValue: 'danger-full-access' })
@@ -864,15 +944,18 @@ describe('session.open', () => {
     const projections = projections_with({
       modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'chat' } },
       permissions: { currentValue: 'workspace-write' },
+      inbox: { 'next-turn': [], 'next-step': [] },
     })
     const { reference } = reference_with(binding_with(face_with({ projections: projections.reader })))
     const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
     await handlers['session.open']!('1', { sessionId: 's1' })
     assert.equal(projections.listenerCount('modelSelection'), 1)
     assert.equal(projections.listenerCount('permissions'), 1)
+    assert.equal(projections.listenerCount('inbox'), 1)
     await handlers['session.release']!('2', { sessionId: 's1' })
     assert.equal(projections.listenerCount('modelSelection'), 0)
     assert.equal(projections.listenerCount('permissions'), 0)
+    assert.equal(projections.listenerCount('inbox'), 0)
   })
 
   it('破棄で購読を止める', async () => {
@@ -920,6 +1003,7 @@ describe('session.open', () => {
       items: () => {},
       state: () => {},
       meta: (params) => metas.push(params),
+      queue: () => {},
     })
     const result = result_of(await handlers['session.open']!('1', { sessionId: 's1' }))
     assert.ok(typeof result === 'object' && result !== null && 'meta' in result)
@@ -1017,6 +1101,7 @@ describe('session.open', () => {
       items: () => {},
       state: () => {},
       meta: (params) => metas.push(params),
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     projections.set_all({
@@ -1889,6 +1974,7 @@ describe('session.openの初回窓', () => {
       items: [{ kind: 'user', id: 'e2', seq: 2, text: 'hi' }],
       revision: 7,
       meta: { sessionId: 's1' },
+      queue: [],
     })
   })
 })
@@ -1929,6 +2015,7 @@ describe('窓購読の通知', () => {
       },
       state: () => {},
       meta: () => {},
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     feeder.publish([...base, durable(assistant_event(3, [text_block('yo')]))], 2)
@@ -1953,6 +2040,7 @@ describe('窓購読の通知', () => {
       },
       state: () => {},
       meta: () => {},
+      queue: () => {},
     })
     await handlers['session.open']!('1', { sessionId: 's1' })
     await handlers['session.release']!('2', { sessionId: 's1' })
@@ -1976,6 +2064,7 @@ describe('窓購読の状態通知', () => {
           states.push(state)
         },
         meta: () => {},
+        queue: () => {},
       },
     }
   }
@@ -2081,7 +2170,7 @@ describe('activity連携', () => {
     const { reference } = reference_with(binding_with(face_with({})))
     const { handlers } = create_session_handlers(
       sessions_with({ retain: () => reference }),
-      { items: () => {}, state: () => {}, meta: () => {} },
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
       undefined,
       {
         lifecycle: {
@@ -2103,7 +2192,7 @@ describe('activity連携', () => {
     const by_target = (target: unknown) => (String(target) === 's1' ? first : second)
     const { handlers } = create_session_handlers(
       sessions_with({ retain: by_target }),
-      { items: () => {}, state: () => {}, meta: () => {} },
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
       undefined,
       {
         lifecycle: {
@@ -2124,7 +2213,7 @@ describe('activity連携', () => {
     const made = reference_with(binding_with(face_with({})))
     const { handlers } = create_session_handlers(
       sessions_with({ retain: () => made.reference }),
-      { items: () => {}, state: () => {}, meta: () => {} },
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
       undefined,
       {
         lifecycle: {
@@ -2149,7 +2238,7 @@ describe('activity連携', () => {
     const made = reference_with(binding_with(face_with({})))
     const { handlers, dispose } = create_session_handlers(
       sessions_with({ retain: () => made.reference }),
-      { items: () => {}, state: () => {}, meta: () => {} },
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
       undefined,
       {
         lifecycle: {

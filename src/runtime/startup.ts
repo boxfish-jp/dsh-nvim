@@ -251,6 +251,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         items: (params) => emit('session.items', params),
         state: (state) => emit('session.state', state),
         meta: (params) => emit('session.meta', params),
+        queue: (params) => emit('session.queue', params),
       },
       resolve_workspace_id,
       { lifecycle: activity },
