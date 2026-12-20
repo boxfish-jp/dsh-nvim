@@ -2066,14 +2066,10 @@ local function ensure_zone_buf()
   if zone_buf ~= nil and vim.api.nvim_buf_is_valid(zone_buf) then
     return zone_buf
   end
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(bufnr) then
-      local name = vim.api.nvim_buf_get_name(bufnr)
-      if name == INPUT_ZONE_NAME or name:sub(-#INPUT_ZONE_NAME - 1) == '/' .. INPUT_ZONE_NAME then
-        zone_buf = bufnr
-        return zone_buf
-      end
-    end
+  local existing = find_named_buffer(INPUT_ZONE_NAME)
+  if existing ~= nil then
+    zone_buf = existing
+    return zone_buf
   end
   zone_buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_option_value('buftype', 'nofile', { buf = zone_buf })
