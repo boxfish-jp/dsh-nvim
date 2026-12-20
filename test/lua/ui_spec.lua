@@ -1388,7 +1388,7 @@ describe('ui.key_lines', function()
       check_true(line:find('パネル', 1, true) ~= nil)
     end
     local commands = ui.key_lines(':Dsh')
-    check_eq(#commands, 20)
+    check_eq(#commands, 21)
     for _, line in ipairs(commands) do
       check_true(line:find(':Dsh', 1, true) ~= nil)
     end

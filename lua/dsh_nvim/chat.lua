@@ -1,6 +1,7 @@
 local ui = require('dsh_nvim.ui')
 local float = require('dsh_nvim.float')
 local highlights = require('dsh_nvim.highlights')
+local icons = require('dsh_nvim.icons')
 local interaction = require('dsh_nvim.interaction')
 local metrics = require('dsh_nvim.metrics')
 
@@ -549,12 +550,15 @@ local PANEL_MAX_WIDTH = 80
 local function panel_title(state)
   if state ~= nil and state.request ~= nil and interaction.is_question(state.request) then
     local total = #state.request.questions
+    local icon = icons.get('question')
+    local label = icon ~= '' and icon .. ' 質問' or '質問'
     if total > 1 then
-      return ' 質問 ' .. state.index .. '/' .. total .. ' '
+      return ' ' .. label .. ' ' .. state.index .. '/' .. total .. ' '
     end
-    return ' 質問 '
+    return ' ' .. label .. ' '
   end
-  return ' 承認 '
+  local icon = icons.get('approval')
+  return ' ' .. (icon ~= '' and icon .. ' 承認' or '承認') .. ' '
 end
 
 local function decorate_panel(marks, lines)

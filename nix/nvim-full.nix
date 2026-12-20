@@ -31,6 +31,7 @@ let
       })
       vim.keymap.set('n', '<leader>e', '<cmd>Neotree toggle source=dsh_sessions<cr>', { desc = 'DSH セッション一覧' })
       vim.keymap.set('n', '<leader>c', '<cmd>DshChat<cr>', { desc = 'DSH チャット' })
+      vim.keymap.set('n', '<leader>D', '<cmd>DshMenu<cr>', { desc = 'DSH コマンド' })
       vim.keymap.set("n", "<C-h>", "<C-w><C-h>", { desc = "左のウィンドウにフォーカスを移動" })
       vim.keymap.set("n", "<C-l>", "<C-w><C-l>", { desc = "右のウィンドウにフォーカスを移動" })
       vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "下のウィンドウにフォーカスを移動" })

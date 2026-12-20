@@ -1,6 +1,7 @@
 local codec = require('dsh_nvim.codec')
 local float = require('dsh_nvim.float')
 local highlights = require('dsh_nvim.highlights')
+local icons = require('dsh_nvim.icons')
 local input_ui = require('dsh_nvim.input')
 local picker = require('dsh_nvim.picker')
 
@@ -633,6 +634,7 @@ local KEY_LINES = {
   ':DshActivity — 右の一覧を開閉・フォーカスする',
   ':DshParent — 親セッションに戻る',
   ':DshQueue — メッセージキューを操作する',
+  ':DshMenu — DSH コマンドの一覧から実行する',
   ':DshCancel — 生成を取り消す',
   ':DshOlder — 古い履歴を読み込む',
   ':DshRename [title] — 名前を付ける',
@@ -667,7 +669,7 @@ local KEY_LINES = {
   'キューパネル d — 削除する',
   'キューパネル q/<Esc> — 閉じる',
   'neo-tree a — 選んだ作業場所で空のセッションを作って開く',
-  '※ <leader>e / <leader>c 等は nix run .#full の設定です',
+  '※ <leader>e / <leader>c / <leader>D 等は nix run .#full の設定です',
 }
 
 function ui.key_lines(filter)
@@ -721,15 +723,15 @@ end
 
 local function session_status_icon(session)
   if session.pending_icon == '!' then
-    return { text = '!', highlight = highlights.groups.session_pending }
+    return { text = icons.get('session_pending'), highlight = highlights.groups.session_pending }
   end
   if session.pending_icon == '?' then
-    return { text = '?', highlight = highlights.groups.session_pending }
+    return { text = icons.get('session_question'), highlight = highlights.groups.session_pending }
   end
   if session.status == 'busy' then
-    return { text = '●', highlight = highlights.groups.session_busy }
+    return { text = icons.get('session_busy'), highlight = highlights.groups.session_busy }
   end
-  return { text = '○', highlight = highlights.groups.session_idle }
+  return { text = icons.get('session_idle'), highlight = highlights.groups.session_idle }
 end
 
 function ui.show_sessions(sessions, callback)

@@ -54,6 +54,10 @@ vim.api.nvim_create_user_command('DshQueue', function()
   require('dsh_nvim.chat').open_queue_panel()
 end, { nargs = 0, desc = 'メッセージキューを操作する' })
 
+vim.api.nvim_create_user_command('DshMenu', function()
+  require('dsh_nvim.menu').open()
+end, { nargs = 0, desc = 'DSH コマンドの一覧から実行する' })
+
 vim.api.nvim_create_user_command('DshCancel', function()
   init().cancel()
 end, { nargs = 0, desc = '実行中を取り消す' })
