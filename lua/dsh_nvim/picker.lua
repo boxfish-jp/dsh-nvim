@@ -79,38 +79,37 @@ function picker.select(items, opts, on_choice)
     return
   end
   local source = items or {}
-  local state = {
-    visible = {},
-    filter = nil,
-    finished = false,
-    handle = nil,
-  }
+  local visible = {}
+  local filter = nil
+  local finished = false
+  local handle = nil
   local prompt = type(opts.prompt) == 'string' and opts.prompt or 'select:'
   local namespace = vim.api.nvim_create_namespace(MARKS_NAMESPACE)
 
   local function refresh()
-    state.visible = {}
+    visible = {}
     for index, item in ipairs(source) do
-      if matches(entry_of(item, index, opts), state.filter) then
-        state.visible[#state.visible + 1] = { item = item, index = index }
+      local entry = entry_of(item, index, opts)
+      if matches(entry, filter) then
+        visible[#visible + 1] = { item = item, entry = entry }
       end
     end
   end
 
   local function set_cursor(row)
-    if state.handle == nil or not state.handle.is_valid() or #state.visible == 0 then
+    if handle == nil or not handle.is_valid() or #visible == 0 then
       return nil
     end
-    local target = math.max(1, math.min(#state.visible, row))
-    pcall(vim.api.nvim_win_set_cursor, state.handle.win, { target, 0 })
+    local target = math.max(1, math.min(#visible, row))
+    pcall(vim.api.nvim_win_set_cursor, handle.win, { target, 0 })
     return target
   end
 
   local function cursor_row()
-    if state.handle == nil or not state.handle.is_valid() then
+    if handle == nil or not handle.is_valid() then
       return 1
     end
-    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, state.handle.win)
+    local ok, cursor = pcall(vim.api.nvim_win_get_cursor, handle.win)
     if not ok or type(cursor) ~= 'table' or type(cursor[1]) ~= 'number' then
       return 1
     end
@@ -118,15 +117,14 @@ function picker.select(items, opts, on_choice)
   end
 
   local function draw()
-    local handle = state.handle
     if handle == nil or not handle.is_valid() then
       return
     end
     local lines = {}
     local row_marks = {}
     local width = 0
-    for row, visible in ipairs(state.visible) do
-      local line, marks = entry_line(entry_of(visible.item, visible.index, opts))
+    for row, candidate in ipairs(visible) do
+      local line, marks = entry_line(candidate.entry)
       lines[row] = line
       row_marks[row] = marks
       width = math.max(width, vim.fn.strdisplaywidth(line))
@@ -150,8 +148,8 @@ function picker.select(items, opts, on_choice)
     end
     handle.resize(target_width, math.min(#lines, MAX_HEIGHT))
     local title = ' ' .. prompt .. ' '
-    if state.filter ~= nil and state.filter ~= '' then
-      title = ' ' .. prompt .. ' [' .. state.filter .. '] '
+    if filter ~= nil and filter ~= '' then
+      title = ' ' .. prompt .. ' [' .. filter .. '] '
     end
     handle.set_title(title)
     set_cursor(cursor_row())
@@ -161,25 +159,21 @@ function picker.select(items, opts, on_choice)
     set_cursor(cursor_row() + delta)
   end
 
-  local function jump(row)
-    set_cursor(row)
-  end
-
   local function finish(item)
-    if state.finished then
+    if finished then
       return
     end
-    state.finished = true
-    state.handle.close()
+    finished = true
+    handle.close()
     on_choice(item)
   end
 
   local function choose()
-    local visible = state.visible[cursor_row()]
-    if visible == nil then
+    local candidate = visible[cursor_row()]
+    if candidate == nil then
       return
     end
-    finish(visible.item)
+    finish(candidate.item)
   end
 
   local function cancel()
@@ -187,29 +181,29 @@ function picker.select(items, opts, on_choice)
   end
 
   local function open_filter()
-    input_ui.open({ prompt = '絞り込み: ', default = state.filter or '' }, function(text)
+    input_ui.open({ prompt = '絞り込み: ', default = filter or '' }, function(text)
       if text == nil then
         return
       end
-      state.filter = text ~= '' and text or nil
+      filter = text ~= '' and text or nil
       refresh()
       draw()
       set_cursor(1)
-      if state.handle ~= nil and state.handle.is_valid() then
-        vim.api.nvim_set_current_win(state.handle.win)
+      if handle ~= nil and handle.is_valid() then
+        vim.api.nvim_set_current_win(handle.win)
       end
     end)
   end
 
   local function clear_filter()
-    state.filter = nil
+    filter = nil
     refresh()
     draw()
     set_cursor(1)
   end
 
   refresh()
-  state.handle = float.open({
+  handle = float.open({
     lines = {},
     title = ' ' .. prompt .. ' ',
     footer = ' j/k 移動  / 絞り込み  <CR> 選択  <Esc> 閉じる ',
@@ -256,13 +250,13 @@ function picker.select(items, opts, on_choice)
       {
         lhs = 'gg',
         callback = function()
-          jump(1)
+          set_cursor(1)
         end,
       },
       {
         lhs = 'G',
         callback = function()
-          jump(#state.visible)
+          set_cursor(#visible)
         end,
       },
       { lhs = '<CR>', callback = choose },
