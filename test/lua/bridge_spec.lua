@@ -49,7 +49,7 @@ end)
 
 describe('bridge open', function()
   it('helloで版を確認して渡す', function()
-    reset_fake({ { err = nil, result = { bridge = 'b', dsh = 'd', version = 1 } } })
+    reset_fake({ { err = nil, result = { bridge = 'b', dsh = 'd', version = 2 } } })
     local ready_err, ready_handle = nil, nil
     bridge.open({ node_cmd = 'node', bridge_entry = 'e', token_url = 'u' }, function(err, handle)
       ready_err, ready_handle = err, handle
@@ -68,7 +68,7 @@ describe('bridge open', function()
     check_eq(closed_count, 1)
   end)
   it('版違いで閉じて落とす', function()
-    reset_fake({ { err = nil, result = { bridge = 'b', dsh = 'd', version = 2 } } })
+    reset_fake({ { err = nil, result = { bridge = 'b', dsh = 'd', version = 1 } } })
     local ready_err = nil
     bridge.open({ node_cmd = 'node', bridge_entry = 'e', token_url = 'u' }, function(err)
       ready_err = err

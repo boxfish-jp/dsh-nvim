@@ -19,7 +19,7 @@ import {
   turn_start,
   user_event,
 } from '../support/events.ts'
-import { diff_items, project_entries } from '../../src/view/transcript.ts'
+import { create_projector, diff_items, project_entries } from '../../src/view/transcript.ts'
 import type { TranscriptItem } from '../../src/wire/protocol.ts'
 import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export'
 
@@ -778,6 +778,19 @@ describe('diff_items', () => {
     })
   })
 
+  it('先頭一致の後ろをpatchにする', () => {
+    assert.deepEqual(diff_items([row('e1', 'a'), row('e2', 'b')], [row('e1', 'a'), row('e2', 'changed')]), {
+      kind: 'patch',
+      from: 1,
+      items: [row('e2', 'changed')],
+    })
+  })
+
+  it('同一参照はJSON比較なしで一致にする', () => {
+    const shared = row('e1', 'a')
+    assert.deepEqual(diff_items([shared], [shared]), { kind: 'append', items: [] })
+  })
+
   it('実行中から完了への変化をreplaceにする', () => {
     const running: TranscriptItem = {
       kind: 'tool',
@@ -790,6 +803,72 @@ describe('diff_items', () => {
     }
     const done: TranscriptItem = { ...running, status: 'done', text: 'out' }
     assert.deepEqual(diff_items([running], [done]), { kind: 'replace', items: [done] })
+  })
+})
+
+describe('create_projector', () => {
+  const stream = [
+    durable(turn_start(1, 0)),
+    durable(user_event(2, 'hi')),
+    live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'he' }),
+    live_chunk(2.6, 'a1', { type: 'reasoning-delta', index: 0, text: 'think' }),
+    durable(assistant_event(3, [text_block('half done')])),
+    durable(tool_call_event(4, 'c1', 'bash', '{"cmd":"ls"}')),
+    durable(tool_result_event(5, 'c1', 'out')),
+    live_chunk(6.5, 'a2', { type: 'text-delta', index: 0, text: 'again' }),
+  ]
+
+  it('各prefixで全投影と一致する', () => {
+    const projector = create_projector()
+    for (let end = 0; end <= stream.length; end += 1) {
+      const prefix = stream.slice(0, end)
+      projector.push(prefix)
+      assert.deepEqual(projector.items(), project_entries(prefix))
+    }
+  })
+
+  it('窓の先頭がシフトしたら全件を投影し直す', () => {
+    const projector = create_projector()
+    projector.push(stream.slice(1, 5))
+    projector.push(stream.slice(0, 5))
+    assert.deepEqual(projector.items(), project_entries(stream.slice(0, 5)))
+  })
+
+  it('中間のtransientがdurableに置き換わっても投影し直す', () => {
+    const head = durable(turn_start(1, 0))
+    const tail = durable(user_event(3, 'next'))
+    const projector = create_projector()
+    projector.push([head, live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'typing' }), tail])
+    const next = [head, durable(assistant_event(2, [text_block('typed')])), tail]
+    projector.push(next)
+    assert.deepEqual(projector.items(), project_entries(next))
+  })
+
+  it('窓が縮んだら全件を投影し直す', () => {
+    const projector = create_projector()
+    projector.push(stream.slice(0, 5))
+    projector.push(stream.slice(0, 2))
+    assert.deepEqual(projector.items(), project_entries(stream.slice(0, 2)))
+  })
+
+  it('窓の末尾が置き換わったら全件を投影し直す', () => {
+    const projector = create_projector()
+    const base = stream.slice(0, 4)
+    projector.push(base)
+    const next = [...base.slice(0, 3), durable(assistant_event(9, [text_block('other')]))]
+    projector.push(next)
+    assert.deepEqual(projector.items(), project_entries(next))
+  })
+
+  it('変化が無ければ永続行の参照を保つ', () => {
+    const entries = [durable(user_event(2, 'hi')), durable(assistant_event(3, [text_block('done')]))]
+    const projector = create_projector()
+    projector.push(entries)
+    const first = projector.items()
+    projector.push(entries)
+    const second = projector.items()
+    assert.equal(first[0], second[0])
+    assert.equal(first[1], second[1])
   })
 })
 

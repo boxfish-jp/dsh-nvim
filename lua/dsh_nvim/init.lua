@@ -126,10 +126,10 @@ local function on_notification(method, params)
     if type(params.sessionId) ~= 'string' or type(params.change) ~= 'table' or type(params.change.items) ~= 'table' then
       return
     end
-    local ok = state.apply_items(mirror, params.sessionId, params.revision, params.change)
-    if ok and mirror.open ~= nil and params.sessionId == mirror.open.id then
+    local changed, first = state.apply_items(mirror, params.sessionId, params.revision, params.change)
+    if changed and mirror.open ~= nil and params.sessionId == mirror.open.id then
       local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
-      ui.render(bufnr, mirror.open.items)
+      ui.render_from(bufnr, mirror.open.items, first)
       for _, winid in ipairs(vim.fn.win_findbuf(bufnr)) do
         ui.apply_folds(winid)
       end

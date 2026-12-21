@@ -11,6 +11,7 @@ local hooks = {}
 
 local kinds_cache = {}
 local items_cache = {}
+local render_cache = {}
 
 ui.tool_text_lines = 30
 
@@ -60,10 +61,12 @@ function ui.configure(options)
       hooks[name] = value
     end
   end
+  render_cache = {}
 end
 
 function ui.reset()
   hooks = {}
+  render_cache = {}
 end
 
 function ui.hook(name)
@@ -458,9 +461,9 @@ local function buffer_text_metrics(bufnr)
   return { width = vim.api.nvim_win_get_width(winid) - info.textoff, textoff = info.textoff }
 end
 
-local function line_paddings(lines, lnums, width, right_margin)
+local function line_paddings(lines, lnums, width, right_margin, first)
   local paddings = {}
-  for index = 1, #lines do
+  for index = first or 1, #lines do
     paddings[index] = 1
   end
   if width == nil then
@@ -479,8 +482,8 @@ local function line_paddings(lines, lnums, width, right_margin)
   return paddings
 end
 
-local function decorate_user_lines(bufnr, lnums)
-  vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
+local function decorate_user_lines(bufnr, lnums, clear_from)
+  vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, clear_from or 0, -1)
   local line_count = vim.api.nvim_buf_line_count(bufnr)
   for _, lnum in ipairs(lnums) do
     vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, lnum - 1, 0, {
@@ -506,21 +509,27 @@ local function decorate_user_lines(bufnr, lnums)
   end
 end
 
-local function decorate_transcript_marks(bufnr, lines, marks, paddings)
-  vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
+local TRANSCRIPT_MARK_PRIORITY = (vim.highlight.priorities and vim.highlight.priorities.treesitter or 100) + 1
+
+local function put_transcript_mark(bufnr, lnum, line, mark, padding)
+  local start = math.min((mark.start or 0) + padding, #line)
+  local finish = math.min((mark.finish or #line) + padding, #line)
+  if finish > start then
+    vim.api.nvim_buf_set_extmark(bufnr, transcript_marks_ns, lnum - 1, start, {
+      end_col = finish,
+      hl_group = mark.group,
+      priority = TRANSCRIPT_MARK_PRIORITY,
+    })
+  end
+end
+
+local function decorate_transcript_marks(bufnr, lines, marks, paddings, clear_from)
+  vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, clear_from or 0, -1)
   for lnum, line_marks in pairs(marks) do
     local line = lines[lnum] or ''
     local padding = paddings[lnum] or 0
     for _, mark in ipairs(line_marks) do
-      local start = math.min((mark.start or 0) + padding, #line)
-      local finish = math.min((mark.finish or #line) + padding, #line)
-      if finish > start then
-        vim.api.nvim_buf_set_extmark(bufnr, transcript_marks_ns, lnum - 1, start, {
-          end_col = finish,
-          hl_group = mark.group,
-          priority = (vim.highlight.priorities and vim.highlight.priorities.treesitter or 100) + 1,
-        })
-      end
+      put_transcript_mark(bufnr, lnum, line, mark, padding)
     end
   end
 end
@@ -531,11 +540,12 @@ function ui.render(bufnr, items)
   local marks = {}
   local idmap = {}
   local user_lines = {}
-  for _, item in ipairs(items) do
+  local ranges = {}
+  for index, item in ipairs(items) do
+    ranges[index] = #lines + 1
     local push = renderer_for(item.kind)
     if push ~= nil then
-      local first = #lines + 1
-      idmap[item.id] = first
+      idmap[item.id] = ranges[index]
       local start, last = push(lines, kinds, marks, item)
       if start ~= nil then
         for lnum = start, last do
@@ -574,6 +584,14 @@ function ui.render(bufnr, items)
   place_user_signs(bufnr, user_lines)
   decorate_user_lines(bufnr, user_lines)
   decorate_transcript_marks(bufnr, lines, marks, paddings)
+  render_cache[bufnr] = {
+    ranges = ranges,
+    lines = lines,
+    user_lines = user_lines,
+    width = width,
+    right_margin = right_margin,
+    tool_text_lines = ui.tool_text_lines,
+  }
   return idmap
 end
 
@@ -594,6 +612,117 @@ function ui.rerender(bufnr)
   vim.api.nvim_win_call(winid, function()
     vim.fn.winrestview(view)
   end)
+end
+
+function ui.render_from(bufnr, items, first_item)
+  local cache = render_cache[bufnr]
+  local previous_items = items_cache[bufnr]
+  local text_metrics = buffer_text_metrics(bufnr)
+  local width = text_metrics ~= nil and text_metrics.width or nil
+  local right_margin = (text_metrics ~= nil and text_metrics.textoff or 0) + 1
+  if
+    cache == nil
+    or previous_items == nil
+    or type(first_item) ~= 'number'
+    or first_item <= 1
+    or first_item > #previous_items + 1
+    or #items < first_item - 1
+    or cache.width ~= width
+    or cache.right_margin ~= right_margin
+    or cache.tool_text_lines ~= ui.tool_text_lines
+    or not vim.api.nvim_buf_is_valid(bufnr)
+  then
+    return ui.render(bufnr, items)
+  end
+  for index = 1, first_item - 1 do
+    if items[index] ~= previous_items[index] then
+      return ui.render(bufnr, items)
+    end
+  end
+  local ranges = cache.ranges
+  local line_count = #cache.lines
+  local function lines_at(index)
+    local start = ranges[index] or (line_count + 1)
+    local following = index < #previous_items and ranges[index + 1] or (line_count + 1)
+    return following - start
+  end
+  while first_item > 1 do
+    local before = items[first_item - 1]
+    if before == nil then
+      break
+    end
+    if before.kind ~= 'user' and lines_at(first_item - 1) > 0 then
+      break
+    end
+    first_item = first_item - 1
+  end
+  local first_line = ranges[first_item] or (line_count + 1)
+  local lines = cache.lines
+  local kinds = kinds_cache[bufnr]
+  for index = #lines, first_line, -1 do
+    lines[index] = nil
+  end
+  for index = #kinds, first_line, -1 do
+    kinds[index] = nil
+  end
+  local kept_users = 0
+  for index, lnum in ipairs(cache.user_lines) do
+    if lnum >= first_line then
+      break
+    end
+    kept_users = index
+  end
+  for index = #cache.user_lines, kept_users + 1, -1 do
+    cache.user_lines[index] = nil
+  end
+  for index = #previous_items, first_item, -1 do
+    ranges[index] = nil
+  end
+  local marks = {}
+  local tail_users = {}
+  for index = first_item, #items do
+    ranges[index] = #lines + 1
+    local push = renderer_for(items[index].kind)
+    if push ~= nil then
+      local start, last = push(lines, kinds, marks, items[index])
+      if start ~= nil then
+        for lnum = start, last do
+          tail_users[#tail_users + 1] = lnum
+        end
+      end
+    end
+  end
+  for _, lnum in ipairs(tail_users) do
+    cache.user_lines[#cache.user_lines + 1] = lnum
+  end
+  local paddings = line_paddings(lines, tail_users, width, right_margin, first_line)
+  local tail = {}
+  for index = first_line, #lines do
+    local line = string.rep(' ', paddings[index]) .. lines[index]
+    if width ~= nil then
+      local room = width - vim.fn.strdisplaywidth(line)
+      if room > 0 then
+        line = line .. string.rep(' ', math.min(right_margin, room))
+      end
+    end
+    lines[index] = line
+    tail[#tail + 1] = line
+  end
+  vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
+  local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, first_line - 1, -1, false, tail)
+  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
+  if not ok then
+    error(err, 2)
+  end
+  for index = #previous_items, #items + 1, -1 do
+    previous_items[index] = nil
+  end
+  for index = first_item, #items do
+    previous_items[index] = items[index]
+  end
+  place_user_signs(bufnr, cache.user_lines)
+  decorate_user_lines(bufnr, tail_users, first_line - 1)
+  decorate_transcript_marks(bufnr, lines, marks, paddings, first_line - 1)
 end
 
 function ui.fold_expr(lnum)
@@ -654,6 +783,7 @@ function ui.ensure_buffer(buffers, session_id)
   if bufnr ~= nil then
     kinds_cache[bufnr] = nil
     items_cache[bufnr] = nil
+    render_cache[bufnr] = nil
   end
   bufnr = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_option_value('swapfile', false, { buf = bufnr })
@@ -676,6 +806,7 @@ function ui.forget_buffer(buffers, session_id)
     end
     kinds_cache[bufnr] = nil
     items_cache[bufnr] = nil
+    render_cache[bufnr] = nil
   end
   buffers[session_id] = nil
 end

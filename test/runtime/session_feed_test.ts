@@ -98,15 +98,31 @@ describe('create_session_feedの追従', () => {
     feed.dispose()
   })
 
-  it('行の無い先頭追加は空のappendで送る', () => {
+  it('live行の伸びをpatchで送る', () => {
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, live_chunk(3.5, 'a1', { type: 'text-delta', index: 0, text: 'he' })], 2)
+    feeder.publish([...base, live_chunk(3.5, 'a1', { type: 'text-delta', index: 0, text: 'llo' })], 3)
+    assert.equal(seen.items.length, 2)
+    const change = seen.items[1]?.change
+    assert.equal(change?.kind, 'patch')
+    assert.equal(change?.kind === 'patch' && change.from, 1)
+    assert.equal(change?.kind === 'patch' && change.items.length, 1)
+    assert.equal(change?.kind === 'patch' && change.items[0]?.id, 'live:a1')
+    feed.dispose()
+  })
+
+  it('行の無い先頭追加は送らない', () => {
     const base = [durable(user_event(2, 'hi'))]
     const feeder = source_with(base, 1)
     const seen = sinks_with()
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([durable(turn_start(1, 0)), ...base], 2)
-    assert.equal(seen.items.length, 1)
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    assert.equal(seen.items.length, 0)
     feed.dispose()
   })
 
@@ -134,16 +150,14 @@ describe('create_session_feedの追従', () => {
     feed.dispose()
   })
 
-  it('変化が無くても版を送る', () => {
+  it('変化が無ければ送らない', () => {
     const base = [durable(user_event(2, 'hi'))]
     const feeder = source_with(base, 1)
     const seen = sinks_with()
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
-    assert.equal(seen.items[0]?.revision, 2)
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    assert.equal(seen.items.length, 0)
     feed.dispose()
   })
 
@@ -371,7 +385,7 @@ describe('create_session_feedの状態通知', () => {
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items.length, 0)
     assert.deepEqual(seen.states, [])
     feed.dispose()
   })

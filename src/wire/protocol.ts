@@ -1,5 +1,5 @@
-export const WIRE_VERSION = 1 as const
-export const SUPPORTED_WIRE_VERSIONS = [1] as const
+export const WIRE_VERSION = 2 as const
+export const SUPPORTED_WIRE_VERSIONS = [2] as const
 
 export const ERROR_CODES = {
   parse_error: -32700,
@@ -421,9 +421,11 @@ export type TranscriptItem =
   | TranscriptToolItem
   | TranscriptNoticeItem
 
+// wire の patch.from は「先頭から保持する item 数」で、items はその後の内容（0-based 個数）
 export type ItemsChange =
   | { readonly kind: 'append'; readonly items: readonly TranscriptItem[] }
   | { readonly kind: 'replace'; readonly items: readonly TranscriptItem[] }
+  | { readonly kind: 'patch'; readonly from: number; readonly items: readonly TranscriptItem[] }
 
 export type SessionItemsParams = {
   readonly sessionId: string
@@ -674,6 +676,11 @@ export const is_transcript_item = (value: unknown): value is TranscriptItem => {
 
 export const is_items_change = (value: unknown): value is ItemsChange => {
   if (!is_record(value) || !Array.isArray(value['items'])) return false
-  if (value['kind'] !== 'append' && value['kind'] !== 'replace') return false
+  if (value['kind'] === 'patch') {
+    const from = value['from']
+    if (typeof from !== 'number' || !Number.isInteger(from) || from < 0) return false
+  } else if (value['kind'] !== 'append' && value['kind'] !== 'replace') {
+    return false
+  }
   return (value['items'] as readonly unknown[]).every(is_transcript_item)
 }

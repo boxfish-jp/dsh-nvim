@@ -92,7 +92,7 @@ const live_reasoning_text = (attempt: LiveAttempt): string => {
   return parts.join('\n\n')
 }
 
-const fold_live_chunk = (live: Map<string, LiveAttempt>, order: string[], event: AssistantLiveChunkEvent): void => {
+const fold_live_chunk = (live: Map<string, LiveAttempt>, event: AssistantLiveChunkEvent): void => {
   const id = String(event.data.attemptId)
   let attempt = live.get(id)
   if (attempt === undefined) {
@@ -107,7 +107,6 @@ const fold_live_chunk = (live: Map<string, LiveAttempt>, order: string[], event:
       tools: new Map(),
     }
     live.set(id, attempt)
-    order.push(id)
   }
   const chunk: StreamChunk = event.data.chunk
   switch (chunk.type) {
@@ -165,16 +164,29 @@ const notice_item = (seq: number, level: 'info' | 'warn' | 'error', text: string
   text,
 })
 
-export const project_entries = (entries: readonly SessionEventLikeEntry[]): TranscriptItem[] => {
-  const items: TranscriptItem[] = []
-  const tools: ToolIndex = new Map()
-  const command_names = new Map<string, string>()
-  const durable_thinking_steps = new Set<string>()
-  const live = new Map<string, LiveAttempt>()
-  const live_order: string[] = []
-  for (const entry of entries) {
+type ProjectionState = {
+  items: TranscriptItem[]
+  tools: ToolIndex
+  command_names: Map<string, string>
+  durable_thinking_steps: Set<string>
+  live: Map<string, LiveAttempt>
+}
+
+const new_projection_state = (): ProjectionState => ({
+  items: [],
+  tools: new Map(),
+  command_names: new Map(),
+  durable_thinking_steps: new Set(),
+  live: new Map(),
+})
+
+const fold_entries = (state: ProjectionState, entries: readonly SessionEventLikeEntry[], from: number): void => {
+  const { items, tools, command_names, durable_thinking_steps, live } = state
+  for (let index = from; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (entry === undefined) continue
     if (entry.type === 'transient') {
-      fold_live_chunk(live, live_order, entry.event)
+      fold_live_chunk(live, entry.event)
       continue
     }
     const event: SessionEvent = entry.event
@@ -345,10 +357,12 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
       }
     }
   }
+}
+
+const project_items = (state: ProjectionState): TranscriptItem[] => {
+  const { items, live, durable_thinking_steps } = state
   const live_rows: TranscriptItem[] = []
-  for (const attempt_id of live_order) {
-    const attempt = live.get(attempt_id)
-    if (attempt === undefined) continue
+  for (const [attempt_id, attempt] of live) {
     const reasoning_text = live_reasoning_text(attempt)
     const step_key = `${String(attempt.turn)}:${String(attempt.step)}`
     if (reasoning_text !== '' && !durable_thinking_steps.has(step_key)) {
@@ -404,8 +418,40 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
   return merged
 }
 
+export const project_entries = (entries: readonly SessionEventLikeEntry[]): TranscriptItem[] => {
+  const state = new_projection_state()
+  fold_entries(state, entries, 0)
+  return project_items(state)
+}
+
+export type TranscriptProjector = {
+  readonly push: (entries: readonly SessionEventLikeEntry[]) => void
+  readonly items: () => TranscriptItem[]
+}
+
+export const create_projector = (): TranscriptProjector => {
+  let state = new_projection_state()
+  let processed = 0
+  let previous: readonly SessionEventLikeEntry[] | undefined
+  const push = (entries: readonly SessionEventLikeEntry[]): void => {
+    let shared = 0
+    if (previous !== undefined) {
+      const limit = Math.min(processed, entries.length)
+      while (shared < limit && entries[shared] === previous[shared]) shared += 1
+    }
+    if (shared < processed) {
+      state = new_projection_state()
+      shared = 0
+    }
+    fold_entries(state, entries, shared)
+    processed = entries.length
+    previous = entries
+  }
+  return { push, items: () => project_items(state) }
+}
+
 const same_item = (left: TranscriptItem, right: TranscriptItem): boolean =>
-  JSON.stringify(left) === JSON.stringify(right)
+  left === right || JSON.stringify(left) === JSON.stringify(right)
 
 export const diff_items = (previous: readonly TranscriptItem[], next: readonly TranscriptItem[]): ItemsChange => {
   let shared = 0
@@ -416,5 +462,6 @@ export const diff_items = (previous: readonly TranscriptItem[], next: readonly T
     shared += 1
   }
   if (shared === previous.length) return { kind: 'append', items: next.slice(shared) }
-  return { kind: 'replace', items: [...next] }
+  if (shared === 0) return { kind: 'replace', items: [...next] }
+  return { kind: 'patch', from: shared, items: next.slice(shared) }
 }

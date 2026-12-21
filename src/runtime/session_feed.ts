@@ -1,6 +1,6 @@
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { diff_items, project_entries } from '../view/transcript.ts'
+import { create_projector, diff_items } from '../view/transcript.ts'
 import type {
   ItemsChange,
   SessionItemsParams,
@@ -154,6 +154,11 @@ export const create_session_feed = (
 ): SessionFeed => {
   let previous: readonly TranscriptItem[] | undefined
   let previous_state: SessionStateView | undefined
+  const projector = create_projector()
+  const project = (snapshot: SessionFeedSnapshot): TranscriptItem[] => {
+    projector.push(snapshot.entries)
+    return projector.items()
+  }
   const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {
     const turn = window_turn_state(snapshot.entries)
     const started_at = turn_started_at(turn, previous_state, now)
@@ -169,7 +174,7 @@ export const create_session_feed = (
   }
   const read = (): SessionFeedRead => {
     const snapshot = source.getSnapshot()
-    previous = project_entries(snapshot.entries)
+    previous = project(snapshot)
     previous_state = state_of(snapshot)
     return {
       items: previous,
@@ -180,11 +185,13 @@ export const create_session_feed = (
   }
   const unsubscribe = source.subscribe(() => {
     const snapshot = source.getSnapshot()
-    const next = project_entries(snapshot.entries)
+    const next = project(snapshot)
     const change: ItemsChange =
       previous === undefined ? { kind: 'append', items: [...next] } : diff_items(previous, next)
     previous = next
-    sinks.items({ sessionId: session_id, revision: snapshot.revision, change })
+    if (!(change.kind === 'append' && change.items.length === 0)) {
+      sinks.items({ sessionId: session_id, revision: snapshot.revision, change })
+    }
     const next_state = state_of(snapshot)
     if (previous_state === undefined || !same_state(previous_state, next_state)) {
       sinks.state(next_state)

@@ -1,4 +1,5 @@
 local ui = require('dsh_nvim.ui')
+local mirror_state = require('dsh_nvim.state')
 
 local function rendered(items)
   local bufnr = ui.ensure_buffer({}, 's1')
@@ -1169,6 +1170,232 @@ describe('ui.render alignment', function()
     check_eq(user_sign_lines(bufnr), {})
     check_eq(user_marks(bufnr), {})
     check_eq(vim.b[bufnr].dsh_line_kinds, nil)
+  end)
+end)
+
+describe('ui.render_from', function()
+  local function open(items)
+    local bufnr = ui.ensure_buffer({}, 's1')
+    local winid = vim.api.nvim_open_win(bufnr, false, {
+      relative = 'editor',
+      width = 40,
+      height = 12,
+      row = 1,
+      col = 1,
+    })
+    vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = winid })
+    ui.render(bufnr, items)
+    return bufnr, winid
+  end
+
+  local function snapshot(bufnr)
+    return {
+      lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false),
+      user_marks = user_marks(bufnr),
+      user_virt = user_virt_marks(bufnr),
+      transcript = transcript_marks(bufnr),
+      signs = user_sign_lines(bufnr),
+    }
+  end
+
+  local function check_matches_full_render(bufnr, items)
+    local reference, winid = open(items)
+    check_eq(snapshot(bufnr), snapshot(reference))
+    vim.api.nvim_win_close(winid, true)
+  end
+
+  it('連続するpatchの後も全描画と一致する', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+      { kind = 'thinking', id = 't1', seq = 3, text = 'think', streaming = true },
+    }
+    local bufnr, winid = open(items)
+    local steps = {
+      {
+        from = 2,
+        run = function()
+          items[2] = { kind = 'assistant', id = 'a1', seq = 2, text = 'first more', streaming = true }
+        end,
+      },
+      {
+        from = 3,
+        run = function()
+          items[3] = { kind = 'thinking', id = 't1', seq = 3, text = 'think\ndeeper', streaming = false }
+        end,
+      },
+      {
+        from = 4,
+        run = function()
+          items[4] = {
+            kind = 'tool',
+            id = 'tool:1',
+            seq = 4,
+            name = 'bash',
+            status = 'running',
+            args = '{"cmd":"ls"}',
+            text = '{"cmd":"ls"}',
+          }
+        end,
+      },
+      {
+        from = 4,
+        run = function()
+          items[4] = {
+            kind = 'tool',
+            id = 'tool:1',
+            seq = 4,
+            name = 'bash',
+            status = 'done',
+            args = '{"cmd":"ls"}',
+            text = string.rep('line\n', 39) .. 'tail',
+          }
+        end,
+      },
+      {
+        from = 5,
+        run = function()
+          items[5] = { kind = 'user', id = 'u2', seq = 5, text = '次の質問' }
+        end,
+      },
+      {
+        from = 6,
+        run = function()
+          items[6] = { kind = 'assistant', id = 'a2', seq = 6, text = '答え', streaming = false }
+          items[7] = { kind = 'agent', id = 'g1', seq = 7, text = 'relayed message' }
+        end,
+      },
+      {
+        from = 2,
+        run = function()
+          items[2] = { kind = 'user', id = 'u2b', seq = 2, text = '連続ユーザー' }
+        end,
+      },
+      {
+        from = 3,
+        run = function()
+          for index = #items, 4, -1 do
+            items[index] = nil
+          end
+          items[3] = { kind = 'notice', id = 'n1', seq = 3, level = 'info', text = 'short' }
+        end,
+      },
+    }
+    for _, step in ipairs(steps) do
+      step.run()
+      ui.render_from(bufnr, items, step.from)
+      check_matches_full_render(bufnr, items)
+    end
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('キャッシュが無いときは全描画へ落とす', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    ui.render_from(bufnr, { { kind = 'user', id = 'u1', seq = 1, text = 'hello' } }, 3)
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { ' > hello' })
+  end)
+
+  it('未知kindを挟んでも全描画と一致する', function()
+    local items = {
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'one', streaming = false },
+      { kind = 'mystery', id = 'x1', seq = 2, text = 'unknown' },
+      { kind = 'assistant', id = 'a2', seq = 3, text = 'two', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    items[3] = { kind = 'assistant', id = 'a2', seq = 3, text = 'two more', streaming = false }
+    ui.render_from(bufnr, items, 3)
+    check_matches_full_render(bufnr, items)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('0行のitemを挟むuserブロックも巻き戻す', function()
+    ui.configure({
+      renderers = {
+        assistant = function() end,
+      },
+    })
+    local ok, err = pcall(function()
+      local items = {
+        { kind = 'user', id = 'u1', seq = 1, text = 'aa' },
+        { kind = 'assistant', id = 'a1', seq = 2, text = 'hidden', streaming = false },
+        { kind = 'user', id = 'u2', seq = 3, text = 'bb' },
+      }
+      local bufnr, winid = open(items)
+      items[3] = { kind = 'user', id = 'u2', seq = 3, text = 'bbbb' }
+      ui.render_from(bufnr, items, 3)
+      check_matches_full_render(bufnr, items)
+      vim.api.nvim_win_close(winid, true)
+    end)
+    ui.reset()
+    if not ok then
+      error(err)
+    end
+  end)
+
+  it('変更行以降だけを書き換える', function()
+    local items = {
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'one', streaming = false },
+      { kind = 'assistant', id = 'a2', seq = 2, text = 'two', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    local starts = {}
+    local original = vim.api.nvim_buf_set_lines
+    vim.api.nvim_buf_set_lines = function(buf, start, finish, strict, lines)
+      starts[#starts + 1] = start
+      return original(buf, start, finish, strict, lines)
+    end
+    items[2] = { kind = 'assistant', id = 'a2', seq = 2, text = 'two more', streaming = false }
+    local ok, err = pcall(ui.render_from, bufnr, items, 2)
+    vim.api.nvim_buf_set_lines = original
+    if not ok then
+      error(err)
+    end
+    check_eq(starts, { 1 })
+    check_matches_full_render(bufnr, items)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('state.apply_itemsのfirstでrender_fromへ繋ぐ', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(
+      mirror,
+      's1',
+      {
+        { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+        { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+      },
+      1,
+      { status = 'busy', has_more = false, revision = 1 }
+    )
+    local bufnr, winid = open(mirror.open.items)
+    local changes = {
+      {
+        kind = 'patch',
+        from = 1,
+        items = { { kind = 'assistant', id = 'a1', seq = 2, text = 'first more', streaming = true } },
+      },
+      { kind = 'append', items = { { kind = 'user', id = 'u2', seq = 3, text = 'next' } } },
+      { kind = 'patch', from = 0, items = { { kind = 'notice', id = 'n1', seq = 0, level = 'info', text = 'compacted' } } },
+    }
+    for index, change in ipairs(changes) do
+      local changed, first = mirror_state.apply_items(mirror, 's1', index + 1, change)
+      check_eq(changed, true)
+      ui.render_from(bufnr, mirror.open.items, first)
+      check_matches_full_render(bufnr, mirror.open.items)
+    end
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('先頭の変更は全描画へ落とす', function()
+    local items = {
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'a', streaming = false },
+      { kind = 'assistant', id = 'a2', seq = 2, text = 'b', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    items[1] = { kind = 'assistant', id = 'a1', seq = 1, text = 'changed', streaming = false }
+    ui.render_from(bufnr, items, 1)
+    check_matches_full_render(bufnr, items)
+    vim.api.nvim_win_close(winid, true)
   end)
 end)
 

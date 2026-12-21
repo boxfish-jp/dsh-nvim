@@ -65,20 +65,34 @@ end
 
 function state.apply_items(mirror, session_id, revision, change)
   if mirror.open == nil or mirror.open.id ~= session_id then
-    local total = 0
-    if change ~= nil and change.items ~= nil then
-      total = #change.items
-    end
-    return false, total
+    return false
   end
+  local items = mirror.open.items
+  local first
   if change.kind == 'replace' then
-    mirror.open.items = {}
+    items = {}
+    mirror.open.items = items
+    first = 1
+  elseif change.kind == 'patch' then
+    local from = change.from
+    if type(from) ~= 'number' or from < 0 or from % 1 ~= 0 then
+      return false
+    end
+    for index = #items, from + 1, -1 do
+      items[index] = nil
+    end
+    first = from + 1
+  else
+    first = #items + 1
   end
   for _, item in ipairs(change.items) do
-    mirror.open.items[#mirror.open.items + 1] = item
+    items[#items + 1] = item
   end
   mirror.open.revision = revision
-  return true, #change.items
+  if change.kind == 'append' and #change.items == 0 then
+    return false
+  end
+  return true, first
 end
 
 function state.apply_state(mirror, session_id, session_state)

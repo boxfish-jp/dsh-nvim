@@ -2149,7 +2149,7 @@ describe('窓購読の状態通知', () => {
     const base = [durable(user_event(2, 'hi'))]
     const { feeder, handlers, seen } = await opened_with(base)
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items.length, 0)
     assert.deepEqual(seen.states, [])
     await handlers['session.release']!('2', { sessionId: 's1' })
   })

@@ -95,34 +95,74 @@ describe('apply_items', function()
   it('appendで末尾に足す', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', { { id = 'e1' } }, 1, { status = 'idle', has_more = false, revision = 1 })
-    local ok, count = mirror_state.apply_items(mirror, 's1', 2, { kind = 'append', items = { { id = 'e2' } } })
+    local ok, first = mirror_state.apply_items(mirror, 's1', 2, { kind = 'append', items = { { id = 'e2' } } })
     check_eq(ok, true)
-    check_eq(count, 1)
+    check_eq(first, 2)
     check_eq(mirror.open.items, { { id = 'e1' }, { id = 'e2' } })
     check_eq(mirror.open.revision, 2)
+  end)
+  it('patchでfrom以降を置き換える', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(
+      mirror,
+      's1',
+      { { id = 'e1' }, { id = 'e2' }, { id = 'e3' } },
+      1,
+      { status = 'idle', has_more = false, revision = 1 }
+    )
+    local ok, first = mirror_state.apply_items(mirror, 's1', 3, {
+      kind = 'patch',
+      from = 1,
+      items = { { id = 'x1' }, { id = 'x2' } },
+    })
+    check_eq(ok, true)
+    check_eq(first, 2)
+    check_eq(mirror.open.items, { { id = 'e1' }, { id = 'x1' }, { id = 'x2' } })
+    check_eq(mirror.open.revision, 3)
+  end)
+  it('patchで短く切り詰める', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(
+      mirror,
+      's1',
+      { { id = 'e1' }, { id = 'e2' }, { id = 'e3' } },
+      1,
+      { status = 'idle', has_more = false, revision = 1 }
+    )
+    local ok, first = mirror_state.apply_items(mirror, 's1', 4, { kind = 'patch', from = 2, items = {} })
+    check_eq(ok, true)
+    check_eq(first, 3)
+    check_eq(mirror.open.items, { { id = 'e1' }, { id = 'e2' } })
+  end)
+  it('空のappendは変化なしにする', function()
+    local mirror = mirror_state.new()
+    mirror_state.open_session(mirror, 's1', { { id = 'e1' } }, 1, { status = 'idle', has_more = false, revision = 1 })
+    local ok, first = mirror_state.apply_items(mirror, 's1', 2, { kind = 'append', items = {} })
+    check_eq(ok, false)
+    check_eq(first, nil)
   end)
   it('replaceで置き換える', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', { { id = 'e1' } }, 1, { status = 'idle', has_more = false, revision = 1 })
-    local ok, count = mirror_state.apply_items(mirror, 's1', 5, { kind = 'replace', items = { { id = 'e9' } } })
+    local ok, first = mirror_state.apply_items(mirror, 's1', 5, { kind = 'replace', items = { { id = 'e9' } } })
     check_eq(ok, true)
-    check_eq(count, 1)
+    check_eq(first, 1)
     check_eq(mirror.open.items, { { id = 'e9' } })
     check_eq(mirror.open.revision, 5)
   end)
   it('別sessionの更新を破棄する', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', { { id = 'e1' } }, 1, { status = 'idle', has_more = false, revision = 1 })
-    local ok, count = mirror_state.apply_items(mirror, 's9', 2, { kind = 'append', items = { { id = 'ex' } } })
+    local ok, first = mirror_state.apply_items(mirror, 's9', 2, { kind = 'append', items = { { id = 'ex' } } })
     check_eq(ok, false)
-    check_eq(count, 1)
+    check_eq(first, nil)
     check_eq(mirror.open.items, { { id = 'e1' } })
   end)
   it('未openの更新を破棄する', function()
     local mirror = mirror_state.new()
-    local ok, count = mirror_state.apply_items(mirror, 's1', 1, { kind = 'append', items = {} })
+    local ok, first = mirror_state.apply_items(mirror, 's1', 1, { kind = 'append', items = {} })
     check_eq(ok, false)
-    check_eq(count, 0)
+    check_eq(first, nil)
   end)
 end)
 
