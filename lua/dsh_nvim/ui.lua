@@ -74,11 +74,7 @@ function ui.hook(name)
 end
 
 local function split_text(text)
-  local lines = {}
-  for line in (text .. '\n'):gmatch('([^\n]*)\n') do
-    lines[#lines + 1] = line
-  end
-  return lines
+  return vim.split(text, '\n', { plain = true })
 end
 
 local function push_line(lines, kinds, marks, text, kind, line_marks)
@@ -576,11 +572,7 @@ function ui.render(bufnr, items)
   end
   vim.b[bufnr].dsh_line_kinds = kinds
   kinds_cache[bufnr] = kinds
-  local cached = {}
-  for index, item in ipairs(items) do
-    cached[index] = item
-  end
-  items_cache[bufnr] = cached
+  items_cache[bufnr] = vim.list_slice(items)
   place_user_signs(bufnr, user_lines)
   decorate_user_lines(bufnr, user_lines)
   decorate_transcript_marks(bufnr, lines, marks, paddings)
@@ -874,13 +866,15 @@ local KEY_LINES = {
 }
 
 function ui.key_lines(filter)
-  local lines = {}
-  for _, line in ipairs(KEY_LINES) do
-    if filter == nil or filter == '' or line:find(filter, 1, true) ~= nil then
-      lines[#lines + 1] = line
-    end
+  if filter == nil or filter == '' then
+    return vim.list_slice(KEY_LINES)
   end
-  return lines
+  return vim
+    .iter(KEY_LINES)
+    :filter(function(line)
+      return line:find(filter, 1, true) ~= nil
+    end)
+    :totable()
 end
 
 function ui.show_keys(filter)

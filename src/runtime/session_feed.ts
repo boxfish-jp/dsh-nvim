@@ -1,4 +1,4 @@
-import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionEventChange, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { create_projector, diff_items } from '../view/transcript.ts'
 import type {
@@ -14,6 +14,7 @@ export type SessionFeedSnapshot = {
   readonly entries: readonly SessionEventLikeEntry[]
   readonly hasMore: boolean
   readonly revision: number
+  readonly change: SessionEventChange
 }
 
 export type SessionEventFeed = {
@@ -156,7 +157,7 @@ export const create_session_feed = (
   let previous_state: SessionStateView | undefined
   const projector = create_projector()
   const project = (snapshot: SessionFeedSnapshot): TranscriptItem[] => {
-    projector.push(snapshot.entries)
+    projector.push(snapshot)
     return projector.items()
   }
   const state_of = (snapshot: SessionFeedSnapshot): SessionStateView => {

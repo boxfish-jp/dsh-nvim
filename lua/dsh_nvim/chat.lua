@@ -415,14 +415,8 @@ end
 local function retain_panel_state(state)
   if state ~= nil and state.request ~= nil and type(state.request.id) == 'string' then
     retained_panels[state.request.id] = state
-    local count = 0
-    local first = nil
-    for key in pairs(retained_panels) do
-      count = count + 1
-      first = first or key
-    end
-    if count > 20 then
-      retained_panels[first] = nil
+    if vim.tbl_count(retained_panels) > 20 then
+      retained_panels[next(retained_panels)] = nil
     end
   end
 end
@@ -1030,15 +1024,9 @@ local function queue_item_index(item_id)
 end
 
 local function queue_attachment_label(item)
-  local image = false
-  local file = false
-  for _, kind in ipairs(item.attachments or {}) do
-    if kind == 'image' then
-      image = true
-    elseif kind == 'file' then
-      file = true
-    end
-  end
+  local kinds = item.attachments or {}
+  local image = vim.tbl_contains(kinds, 'image')
+  local file = vim.tbl_contains(kinds, 'file')
   if image and file then
     return '[画像/ファイル] '
   end
@@ -1083,9 +1071,6 @@ local function stop_queue_edit()
   clear_queue_edit()
   if buf_valid(input_buf) then
     local lines = vim.split(previous or '', '\n', { plain = true })
-    if #lines == 0 then
-      lines = { '' }
-    end
     vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
     vim.bo[input_buf].modified = false
   end
@@ -1103,9 +1088,6 @@ local function start_queue_edit(item)
   end
   editing_queue = { id = item.id, session_id = app().open_session_id(), previous = buf_text(input_buf) }
   local lines = vim.split(tostring(item.text or ''), '\n', { plain = true })
-  if #lines == 0 then
-    lines = { '' }
-  end
   vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
   vim.bo[input_buf].modified = false
   refresh_edit_indicator()
@@ -1127,9 +1109,6 @@ local function sync_queue_edit_session()
   if session_id == nil then
     if buf_valid(input_buf) then
       local lines = vim.split(previous or '', '\n', { plain = true })
-      if #lines == 0 then
-        lines = { '' }
-      end
       vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
       vim.bo[input_buf].modified = false
     end
@@ -1968,11 +1947,9 @@ local function statusline_highlighted_segments(session_state, now_ms)
 end
 
 local function statusline_segments(session_state, now_ms)
-  local segments = {}
-  for index, segment in ipairs(statusline_highlighted_segments(session_state, now_ms)) do
-    segments[index] = segment.text
-  end
-  return segments
+  return vim.tbl_map(function(segment)
+    return segment.text
+  end, statusline_highlighted_segments(session_state, now_ms))
 end
 
 local function statusline_text(session_state, now_ms)
@@ -1985,10 +1962,9 @@ local function statusline_highlighted(session_state, now_ms)
   if edit ~= nil then
     table.insert(segments, 1, { group = highlights.groups.status_busy, text = edit })
   end
-  local parts = {}
-  for index, segment in ipairs(segments) do
-    parts[index] = status_segment(segment.group, segment.text)
-  end
+  local parts = vim.tbl_map(function(segment)
+    return status_segment(segment.group, segment.text)
+  end, segments)
   return table.concat(parts, '  ')
 end
 

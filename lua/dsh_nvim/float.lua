@@ -16,25 +16,14 @@ local MIN_WIDTH = 10
 local generation_count = 0
 
 local function max_line_width(lines)
-  local width = 0
-  for _, line in ipairs(lines) do
-    width = math.max(width, vim.fn.strdisplaywidth(line))
-  end
-  return width
+  return vim.iter(lines):map(vim.fn.strdisplaywidth):fold(0, math.max)
 end
 
 local function winhighlight(overrides)
-  local merged = {}
-  for from, to in pairs(DEFAULT_HIGHLIGHTS) do
-    merged[from] = to
-  end
-  for from, to in pairs(overrides or {}) do
-    merged[from] = to
-  end
-  local parts = {}
-  for from, to in pairs(merged) do
-    parts[#parts + 1] = from .. ':' .. to
-  end
+  local merged = vim.tbl_extend('force', DEFAULT_HIGHLIGHTS, overrides or {})
+  local parts = vim.tbl_map(function(from)
+    return from .. ':' .. merged[from]
+  end, vim.tbl_keys(merged))
   table.sort(parts)
   return table.concat(parts, ',')
 end
@@ -55,11 +44,7 @@ local function single_line(text)
 end
 
 local function single_lines(lines)
-  local normalized = {}
-  for index, line in ipairs(lines or {}) do
-    normalized[index] = single_line(line)
-  end
-  return normalized
+  return vim.tbl_map(single_line, lines or {})
 end
 
 local function compute(state)

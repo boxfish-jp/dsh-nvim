@@ -1,5 +1,9 @@
 import { deriveEventMessage, isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session'
-import type { AssistantLiveChunkEvent, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  AssistantLiveChunkEvent,
+  SessionEventChange,
+  SessionEventLikeEntry,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -424,28 +428,35 @@ export const project_entries = (entries: readonly SessionEventLikeEntry[]): Tran
   return project_items(state)
 }
 
+export type ProjectionInput = {
+  readonly entries: readonly SessionEventLikeEntry[]
+  readonly change: SessionEventChange
+  readonly revision: number
+}
+
 export type TranscriptProjector = {
-  readonly push: (entries: readonly SessionEventLikeEntry[]) => void
+  readonly push: (input: ProjectionInput) => void
   readonly items: () => TranscriptItem[]
 }
 
 export const create_projector = (): TranscriptProjector => {
   let state = new_projection_state()
   let processed = 0
-  let previous: readonly SessionEventLikeEntry[] | undefined
-  const push = (entries: readonly SessionEventLikeEntry[]): void => {
-    let shared = 0
-    if (previous !== undefined) {
-      const limit = Math.min(processed, entries.length)
-      while (shared < limit && entries[shared] === previous[shared]) shared += 1
-    }
-    if (shared < processed) {
+  let last_revision: number | undefined
+  let last_entries: readonly SessionEventLikeEntry[] | undefined
+  const push = ({ entries, change, revision }: ProjectionInput): void => {
+    if (revision === last_revision && entries === last_entries) return
+    const continues = last_revision !== undefined && revision === last_revision + 1
+    const appended =
+      continues && change.kind === 'append' && entries.length === processed + change.entries.length
+    if (!appended) {
       state = new_projection_state()
-      shared = 0
+      processed = 0
     }
-    fold_entries(state, entries, shared)
+    fold_entries(state, entries, processed)
     processed = entries.length
-    previous = entries
+    last_revision = revision
+    last_entries = entries
   }
   return { push, items: () => project_items(state) }
 }
