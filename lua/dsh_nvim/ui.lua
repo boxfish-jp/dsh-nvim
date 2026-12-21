@@ -559,13 +559,17 @@ function ui.render(bufnr, items)
     lines[index] = line
   end
   vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
+  local previous_cached_kinds = kinds_cache[bufnr]
+  local previous_buffer_kinds = vim.b[bufnr].dsh_line_kinds
+  kinds_cache[bufnr] = kinds
+  vim.b[bufnr].dsh_line_kinds = kinds
   local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, lines)
   vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
   if not ok then
+    kinds_cache[bufnr] = previous_cached_kinds
+    vim.b[bufnr].dsh_line_kinds = previous_buffer_kinds
     error(err, 2)
   end
-  vim.b[bufnr].dsh_line_kinds = kinds
-  kinds_cache[bufnr] = kinds
   local cached = {}
   for index, item in ipairs(items) do
     cached[index] = item
