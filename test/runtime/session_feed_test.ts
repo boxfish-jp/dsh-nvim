@@ -79,7 +79,12 @@ const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1, ha
       publish_with(change_between(entries_value, next), next, next_revision, next_has_more)
     },
     publish_settle: (next: readonly SessionEventLikeEntry[], next_revision: number, attempt_id: string) => {
-      publish_with({ kind: 'settle-assistant', attemptId: LlmAttemptId(attempt_id) }, next, next_revision, has_more_value)
+      publish_with(
+        { kind: 'settle-assistant', attemptId: LlmAttemptId(attempt_id) },
+        next,
+        next_revision,
+        has_more_value,
+      )
     },
     count: () => listeners.size,
   }

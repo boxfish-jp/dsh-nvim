@@ -1425,16 +1425,10 @@ describe('ui.render_from', function()
 
   it('state.apply_itemsのfirstでrender_fromへ繋ぐ', function()
     local mirror = mirror_state.new()
-    mirror_state.open_session(
-      mirror,
-      's1',
-      {
-        { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
-        { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
-      },
-      1,
-      { status = 'busy', has_more = false, revision = 1 }
-    )
+    mirror_state.open_session(mirror, 's1', {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+    }, 1, { status = 'busy', has_more = false, revision = 1 })
     local bufnr, winid = open(mirror.open.items)
     local changes = {
       {
@@ -1443,7 +1437,11 @@ describe('ui.render_from', function()
         items = { { kind = 'assistant', id = 'a1', seq = 2, text = 'first more', streaming = true } },
       },
       { kind = 'append', items = { { kind = 'user', id = 'u2', seq = 3, text = 'next' } } },
-      { kind = 'patch', from = 0, items = { { kind = 'notice', id = 'n1', seq = 0, level = 'info', text = 'compacted' } } },
+      {
+        kind = 'patch',
+        from = 0,
+        items = { { kind = 'notice', id = 'n1', seq = 0, level = 'info', text = 'compacted' } },
+      },
     }
     for index, change in ipairs(changes) do
       local changed, first = mirror_state.apply_items(mirror, 's1', index + 1, change)

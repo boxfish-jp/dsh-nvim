@@ -447,8 +447,7 @@ export const create_projector = (): TranscriptProjector => {
   const push = ({ entries, change, revision }: ProjectionInput): void => {
     if (revision === last_revision && entries === last_entries) return
     const continues = last_revision !== undefined && revision === last_revision + 1
-    const appended =
-      continues && change.kind === 'append' && entries.length === processed + change.entries.length
+    const appended = continues && change.kind === 'append' && entries.length === processed + change.entries.length
     if (!appended) {
       state = new_projection_state()
       processed = 0
