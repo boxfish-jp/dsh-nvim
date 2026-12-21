@@ -384,6 +384,8 @@ export type TranscriptAssistantItem = {
   readonly seq: number
   readonly text: string
   readonly streaming: boolean
+  // 最後の応答があるターンにだけ付く、ターン終了時刻（epoch ミリ秒）
+  readonly turnEndedAt?: number
 }
 
 export type TranscriptThinkingItem = {
@@ -657,7 +659,10 @@ export const is_transcript_item = (value: unknown): value is TranscriptItem => {
     case 'agent':
       return true
     case 'assistant':
-      return typeof value['streaming'] === 'boolean'
+      return (
+        typeof value['streaming'] === 'boolean' &&
+        (value['turnEndedAt'] === undefined || Number.isSafeInteger(value['turnEndedAt']))
+      )
     case 'thinking':
       return typeof value['streaming'] === 'boolean'
     case 'tool':

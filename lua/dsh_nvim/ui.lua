@@ -1,3 +1,4 @@
+local clock = require('dsh_nvim.clock')
 local codec = require('dsh_nvim.codec')
 local float = require('dsh_nvim.float')
 local highlights = require('dsh_nvim.highlights')
@@ -119,6 +120,11 @@ local function push_assistant(lines, kinds, marks, item)
       line_marks = ellipsis_marks(line, highlights.groups.streaming)
     end
     push_line(lines, kinds, marks, line, 'other', line_marks)
+  end
+  if type(item.turnEndedAt) == 'number' then
+    push_line(lines, kinds, marks, clock.format(item.turnEndedAt), 'other', {
+      { group = highlights.groups.assistant_time },
+    })
   end
 end
 

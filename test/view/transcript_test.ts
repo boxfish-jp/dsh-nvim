@@ -579,6 +579,178 @@ describe('project_entriesのturn通知', () => {
   })
 })
 
+describe('project_entriesのassistant終了時刻', () => {
+  it('ターン終了前は付けない', () => {
+    const items = project_entries([durable(turn_start(1, 0)), durable(assistant_event(3, [text_block('hello')]))])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false }])
+  })
+
+  it('turn/endで末尾のassistant行だけに付ける', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('first')])),
+      durable(assistant_event(5, [text_block('second')])),
+      durable(turn_end(9, 0, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'first', streaming: false },
+      { kind: 'assistant', id: 'e5', seq: 5, text: 'second', streaming: false, turnEndedAt: 9 },
+    ])
+  })
+
+  it('turn/endのtimeをそのまま入れる', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('hello')])),
+      durable(turn_end(9, 0, { kind: 'completed' }, 1700000000000)),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false, turnEndedAt: 1700000000000 },
+    ])
+  })
+
+  it('最終assistantがreasoningのみなら中間の本文にも付けない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('answer')])),
+      durable(assistant_event(5, [{ type: 'reasoning', text: 'hmm' }])),
+      durable(turn_end(7, 0, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'answer', streaming: false },
+      { kind: 'thinking', id: 'e5:thinking:0', seq: 5, text: 'hmm', streaming: false },
+    ])
+  })
+
+  it('最終assistantがtool-callのみなら付けない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [tool_call_block('c1', 'bash', '{}')])),
+      durable(tool_call_event(4, 'c1', 'bash', '{}')),
+      durable(turn_end(5, 0, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'tool', id: 'tool:c1', seq: 4, name: 'bash', status: 'running', args: '{}', text: '{}' },
+    ])
+  })
+
+  it('中断や失敗のturn/endでも末尾がassistant本文なら付ける', () => {
+    const aborted = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('partial')])),
+      durable(turn_end(9, 0, { kind: 'aborted', reason: { kind: 'user' } })),
+    ])
+    assert.deepEqual(aborted, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'partial', streaming: false, turnEndedAt: 9 },
+      { kind: 'notice', id: 'e9', seq: 9, level: 'warn', text: 'turn interrupted' },
+    ])
+    const failed = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('partial')])),
+      durable(turn_end(9, 0, { kind: 'error', error: { message: 'boom', code: 'E1' } })),
+    ])
+    assert.deepEqual(failed, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'partial', streaming: false, turnEndedAt: 9 },
+      { kind: 'notice', id: 'e9', seq: 9, level: 'error', text: 'turn failed: boom' },
+    ])
+  })
+
+  it('turn/startを含まない途中開始でも付ける', () => {
+    const items = project_entries([
+      durable(assistant_event(13, [text_block('hello')], undefined, 4)),
+      durable(turn_end(14, 4, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e13', seq: 13, text: 'hello', streaming: false, turnEndedAt: 14 },
+    ])
+  })
+
+  it('turn/endの後に来たassistantを次のturn/endで付ける', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('first')])),
+      durable(turn_end(4, 0, { kind: 'completed' })),
+      durable(turn_start(5, 1)),
+      durable(assistant_event(6, [text_block('second')], undefined, 1)),
+      durable(turn_end(7, 1, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'first', streaming: false, turnEndedAt: 4 },
+      { kind: 'assistant', id: 'e6', seq: 6, text: 'second', streaming: false, turnEndedAt: 7 },
+    ])
+  })
+
+  it('前のターンのassistant行を新しいturn/endで上書きしない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('first')])),
+      durable(turn_end(4, 0, { kind: 'completed' })),
+      durable(turn_start(5, 1)),
+      durable(turn_end(6, 1, { kind: 'error', error: { message: 'boom', code: 'E1' } })),
+    ])
+    assert.deepEqual(items, [
+      { kind: 'assistant', id: 'e3', seq: 3, text: 'first', streaming: false, turnEndedAt: 4 },
+      { kind: 'notice', id: 'e6', seq: 6, level: 'error', text: 'turn failed: boom' },
+    ])
+  })
+
+  it('直近のturn/startが別のターンなら付けない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('hello')])),
+      durable(turn_end(4, 1, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false }])
+  })
+
+  it('windowにturn/startが無ければ途中開始として付ける', () => {
+    const items = project_entries([
+      durable(assistant_event(3, [text_block('hello')])),
+      durable(turn_end(4, 1, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'e3', seq: 3, text: 'hello', streaming: false, turnEndedAt: 4 }])
+  })
+
+  it('後のturn/startより前のassistant行には付けない', () => {
+    const items = project_entries([
+      durable(assistant_event(3, [text_block('earlier')])),
+      durable(turn_start(5, 1)),
+      durable(turn_end(6, 1, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'e3', seq: 3, text: 'earlier', streaming: false }])
+  })
+
+  it('liveのassistant行には付けない', () => {
+    const items = project_entries([
+      durable(turn_start(1, 0)),
+      live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'typing' }),
+      durable(turn_end(3, 0, { kind: 'completed' })),
+    ])
+    assert.deepEqual(items, [{ kind: 'assistant', id: 'live:a1', seq: 2.5, text: 'typing', streaming: true }])
+  })
+
+  it('projectorの継続pushでも同じ', () => {
+    const entries = [
+      durable(turn_start(1, 0)),
+      durable(assistant_event(3, [text_block('hello')])),
+      durable(turn_end(4, 0, { kind: 'completed' })),
+    ]
+    const projector = create_projector()
+    projector.push({
+      entries: entries.slice(0, 2),
+      change: { kind: 'replace', entries: entries.slice(0, 2) },
+      revision: 1,
+    })
+    assert.deepEqual(projector.items(), project_entries(entries.slice(0, 2)))
+    projector.push({ entries, change: { kind: 'append', entries: entries.slice(2) }, revision: 2 })
+    assert.deepEqual(projector.items(), project_entries(entries))
+    assert.deepEqual(
+      projector.items().map((item) => (item.kind === 'assistant' ? item.turnEndedAt : undefined)),
+      [4],
+    )
+  })
+})
+
 describe('project_entriesのcommand通知', () => {
   it('runとdoneを対応させてnoticeにする', () => {
     const id = brandString<CommandId>('cmd-1')
@@ -941,6 +1113,7 @@ describe('公式投影との対応', () => {
         seq: 6,
         text: 'Two files.',
         streaming: false,
+        turnEndedAt: 7,
       },
     ])
   })

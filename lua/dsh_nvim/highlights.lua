@@ -38,6 +38,7 @@ local SPECS = {
   panel_footer = { name = 'DshNvimPanelFooter', link = 'Comment' },
   thinking = { name = 'DshNvimThinking', link = 'Comment', opts = { italic = true } },
   streaming = { name = 'DshNvimStreaming', link = 'Comment', opts = { italic = true } },
+  assistant_time = { name = 'DshNvimAssistantTime', link = 'Comment' },
 }
 
 highlights.groups = {}
