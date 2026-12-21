@@ -1,21 +1,15 @@
+local support = require('support')
+local close_extra_tabs = support.close_extra_tabs
+local status_line = support.status_line
+
 package.loaded['dsh_nvim.bridge'] = nil
 package.loaded['dsh_nvim'] = nil
 package.loaded['dsh_nvim.init'] = nil
 
-local function close_extra_tabs()
-  local tabs = vim.api.nvim_list_tabpages()
-  for i = #tabs, 2, -1 do
-    vim.api.nvim_set_current_tabpage(tabs[i])
-    vim.cmd('tabclose')
-  end
-  if tabs[1] ~= nil then
-    vim.api.nvim_set_current_tabpage(tabs[1])
-  end
-end
-
 local function check_padded_line(bufnr, lnum, text, right_aligned)
   local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
-  local padding, body = line:match('^( *)(.*)$')
+  local padding, rest = line:match('^( *)(.*)$')
+  local body = rest:gsub(' +$', '')
   check_eq(body, text)
   check_true(#padding >= 1)
   if not right_aligned then
@@ -25,7 +19,7 @@ local function check_padded_line(bufnr, lnum, text, right_aligned)
   local winid = vim.fn.win_findbuf(bufnr)[1]
   check_true(winid ~= nil)
   local available = vim.api.nvim_win_get_width(winid) - vim.fn.getwininfo(winid)[1].textoff
-  check_true(vim.fn.strdisplaywidth(line) <= available - 1)
+  check_true(vim.fn.strdisplaywidth(padding .. body) <= available - 1)
 end
 
 local function reset_init()
@@ -158,6 +152,19 @@ local function with_stubs(select_answers, text, fn)
   if not ok then
     error(err, 2)
   end
+end
+
+local function title_bar(text)
+  return '%#DshNvimWinbarBrand#dsh%* %#DshNvimWinbarTitle#' .. text .. '%*'
+end
+
+local function meta_bar(route, permission)
+  return ' ' .. route .. ' · ' .. permission .. ' '
+end
+
+local function float_title(winid)
+  local title = vim.api.nvim_win_get_config(winid).title
+  return title ~= nil and title[1][1] or ''
 end
 
 describe('init connect', function()
@@ -576,7 +583,7 @@ describe('init flow', function()
       }
       fresh.connect('http://x/?token=t')
       fresh.list()
-      check_eq(labels, { 'T /home/u/proj', 'U', 'V', 'W' })
+      check_eq(labels, { '○ T /home/u/proj', '○ U', '○ V', '○ W' })
     end)
   end)
   it('他sessionの通知を無視する', function()
@@ -1278,6 +1285,65 @@ describe('model and permission pickers', function()
     end)
   end)
 
+  it('モデルとエフォートのformat_itemを組み立てる', function()
+    with_stubs({ 1, 1 }, nil, function()
+      local requests = {}
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['models.list'] = catalog,
+        ['session.selectModel'] = { selected = { provider = 'deepseek', model = 'chat', effort = 'high' } },
+      }, requests)
+      local seen = {}
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        seen[#seen + 1] = { items = items, options = options }
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_model)
+      vim.ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      check_eq(#seen, 2)
+      check_eq(seen[1].options.format_item(seen[1].items[1]), 'Chat  DeepSeek (default)')
+      check_eq(seen[2].options.format_item(seen[2].items[1]), 'High (default)')
+      check_eq(seen[2].options.format_item(seen[2].items[2]), 'Low')
+    end)
+  end)
+
+  it('権限のformat_itemを組み立てる', function()
+    with_stubs({ 1 }, nil, function()
+      local fresh = connected_open({
+        ['session.open'] = open_response,
+        ['commands.list'] = { commands = {} },
+        ['session.permission'] = {
+          current = 'workspace-write',
+          defaultPreset = 'workspace-write',
+          options = {
+            { value = 'read-only', name = 'read-only' },
+            { value = 'workspace-write', name = 'workspace-write', description = '書ける' },
+          },
+        },
+        ['session.command'] = { matched = true },
+      })
+      local seen = nil
+      local raw_select = vim.ui.select
+      vim.ui.select = function(items, options, callback)
+        seen = { items = items, options = options }
+        raw_select(items, options, callback)
+      end
+      local ok, err = pcall(fresh.select_permission)
+      vim.ui.select = raw_select
+      if not ok then
+        error(err, 2)
+      end
+      check_eq(seen.options.format_item(seen.items[1]), 'read-only  read-only')
+      check_eq(seen.options.format_item(seen.items[2]), 'workspace-write  default · workspace-write · 書ける')
+      check_eq(seen.options.format_item(seen.items[3]), '+ 自由入力…')
+    end)
+  end)
+
   it('カタログ取得失敗を知らせる', function()
     with_stubs({}, nil, function()
       local fresh = connected_open({
@@ -1323,7 +1389,12 @@ describe('model and permission pickers', function()
         error(err, 2)
       end
       check_eq(prompts, { 'permission (current: workspace-write):' })
-      check_eq(labels, { 'read-only', 'workspace-write (default)', 'danger-full-access', '自由入力…' })
+      check_eq(labels, {
+        'read-only  read-only',
+        'workspace-write  default · workspace-write',
+        'danger-full-access  danger-full-access',
+        '+ 自由入力…',
+      })
       local command_request = nil
       for _, request in ipairs(requests) do
         if request.method == 'session.command' then
@@ -2425,7 +2496,11 @@ describe('init chat open', function()
       local hist_buf = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(chat_tab)) do
         local buf = vim.api.nvim_win_get_buf(winid)
-        if vim.api.nvim_buf_get_name(buf):sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input' then
+        local name = vim.api.nvim_buf_get_name(buf)
+        if
+          name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input'
+          and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
+        then
           hist_buf = buf
         end
       end
@@ -2544,11 +2619,10 @@ describe('init open_session_meta', function()
     local meta = ''
     for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
-      local bar = vim.api.nvim_get_option_value('winbar', { win = winid })
       if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
-        meta = bar
-      else
-        title = bar
+        meta = float_title(winid)
+      elseif name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone' then
+        title = vim.api.nvim_get_option_value('winbar', { win = winid })
       end
     end
     return title, meta
@@ -2558,8 +2632,8 @@ describe('init open_session_meta', function()
     with_stubs({}, nil, function()
       connect_open({ provider = 'deepseek', model = 'chat', effort = 'high', permission = 'workspace-write' })
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat:high/workspace-write')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat:high', 'workspace-write'))
       bridge_options.on_notification('session.meta', {
         sessionId = 's1',
         provider = 'deepseek',
@@ -2567,8 +2641,8 @@ describe('init open_session_meta', function()
         permission = 'danger-full-access',
       })
       title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat/danger-full-access')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat', 'danger-full-access'))
     end)
   end)
 
@@ -2582,8 +2656,8 @@ describe('init open_session_meta', function()
         permission = 'read-only',
       })
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, 'deepseek/chat/workspace-write')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('deepseek/chat', 'workspace-write'))
     end)
   end)
 
@@ -2636,10 +2710,10 @@ describe('init open_session_meta', function()
       fresh.sessions(function() end)
       fresh.open('s1')
       local title = winbars()
-      check_eq(title, '旧名前')
+      check_eq(title, title_bar('旧名前'))
       fresh.rename('新名前')
       title = winbars()
-      check_eq(title, '新名前')
+      check_eq(title, title_bar('新名前'))
     end)
   end)
 
@@ -2656,8 +2730,8 @@ describe('init open_session_meta', function()
       })
       check_true(ok)
       local title, meta = winbars()
-      check_eq(title, 's1')
-      check_eq(meta, '--/--')
+      check_eq(title, title_bar('s1'))
+      check_eq(meta, meta_bar('--', '--'))
     end)
   end)
 end)
@@ -2959,18 +3033,32 @@ describe('init open_session_state', function()
       fresh.connect('http://x/?token=t')
       fresh.open('s1')
       local input = nil
+      local zone = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
         local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
         if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
           input = winid
+        elseif name:sub(-#'dsh-nvim-input-zone') == 'dsh-nvim-input-zone' then
+          zone = winid
         end
       end
       check_true(input ~= nil)
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), 'deepseek/chat/workspace-write')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '実行中 2分  ctx --  -- tok/s')
+      check_true(zone ~= nil)
+      check_eq(float_title(input), meta_bar('deepseek/chat', 'workspace-write'))
+      check_eq(
+        vim.api.nvim_get_option_value('statusline', { win = zone }),
+        status_line({
+          { 'DshNvimStatusBusy', '実行中 2分' },
+          { 'DshNvimStatusContext', 'ctx --' },
+          { 'DshNvimStatusSpeed', '-- tok/s' },
+        })
+      )
       bridge_options.on_exit()
-      check_eq(vim.api.nvim_get_option_value('winbar', { win = input }), '--/--')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = input }), '--')
+      check_eq(float_title(input), meta_bar('--', '--'))
+      check_eq(
+        vim.api.nvim_get_option_value('statusline', { win = zone }),
+        status_line({ { 'DshNvimStatusUnknown', '--' } })
+      )
     end)
   end)
 end)

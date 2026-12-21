@@ -30,6 +30,7 @@
 :DshActivity                  右の一覧を開く・閉じる・フォーカスする
 :DshParent                    親セッションに戻る
 :DshQueue                     メッセージキューを開いて操作する
+:DshMenu                      DSH コマンドの一覧から選んで実行する
 :DshKeys [word]               コマンドとキーの一覧を表示する（wordで絞り込み）
 :DshCancel                    実行中を取り消す
 :DshOlder                     古い履歴を読み込む
@@ -51,14 +52,16 @@
     bridge_entry = nil,    -- 既定は DSH_NVIM_BRIDGE、なければ
                            -- <plugin>/src/runtime/startup.ts
     token_url = nil,       -- :DshConnect の引数で渡す場合不要
+    ui = nil,              -- UI の差し替え。*dsh-nvim-ui-hooks* を参照
   })
 <
 明示の引数は環境変数より優先される。setup を呼ばない接続では
 環境変数が揃っていれば自動で補って繋ぎ、揃わなければ断る。
 未接続のコマンドはエラーを出して何もしない。
 
-承認・質問が来ると、チャットで開いているセッションの画面に出る。
-j/k で選択し Enter で決定する。h/l で前後の質問に移動でき、l は回答済みの質問でのみ次へ進む。Esc で後回しにできる。
+承認・質問が来ると、チャットで開いているセッションの入力欄の上に
+フロートで出る。j/k で選択し Enter で決定する。h/l で前後の質問に
+移動でき、l は回答済みの質問でのみ次へ進む。Esc で後回しにできる。
 開いていないセッションへの質問はダイアログを出さず、ツリーの印 (! / ?) だけを出す。
 
 状態表示用に `require('dsh_nvim').status()` が `dsh:idle` 等の
@@ -78,36 +81,52 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 一覧をツリーで見る構成は `nix run .#full` で起動する。
 `nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
+`nix run .#full` には snacks.nvim が同梱され、選択画面と入力プロンプトに
+snacks の UI を使う。これは wrapper の設定で、プラグイン本体は
+vim.ui.select / vim.ui.input を上書きしない。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
-`nix run .#full` では `<leader>e`（space+e）で開閉します。
+`nix run .#full` では `<leader>e`（space+e）でツリーを開閉し、
+`<leader>D`（space+D）で DSH コマンドの一覧を開きます。
 行頭の印はフォルダ（開閉）とセッションの状態（● 実行中・○ 待機中）を表す。
+`vim.g.have_nerd_font` が true なら、状態の印と承認・質問パネルの見出しに
+Nerd Font のグリフを使う。
 ツリーは作業場所ごとにまとまり、作業場所の無い行は (作業場所なし) に入る。
-会話の行は Enter で開き、まとまりの行は Enter か space で畳む。
+会話の行は Enter で開き、まとまりの行は Enter で畳む（space は使わない）。
 作業場所のあるまとまり・セッション・「… 他 N 件」の行で a を押すと、
 その作業場所の空のセッション画面へ移動する。(作業場所なし) のまとまりの
 中の行では作れない。
 まとまりの中は 5 件ずつ表示し、末尾の「… 他 N 件」の行で 5 件増える。
 増えた上限は作業場所ごとに nvim の中だけで覚え、再起動すると 5 件に戻る。
-まとまりを畳む（Enter・space・C・z）とその上限も 5 件に戻り、開き直すと 5 件から表示する。
+まとまりを畳む（Enter・C・z）とその上限も 5 件に戻り、
+開き直すと 5 件から表示する。
 開きっぱなしの窓へ入り直すと取り直す。ツリーの窓が開いていれば接続した時も取り直す。
 
-チャット画面は新しいタブで開き、上=履歴・下=入力欄の二窓構成です。
+チャット画面は新しいタブで開きます。上は履歴の窓で、下は入力ゾーンの
+分割です。入力欄は入力ゾーンの中に浮かぶ丸枠のフロートで、履歴の文字が
+入力欄の裏に回り込むことはありません。入力欄の上には承認・質問パネルや
+キューのパネルが重なります。
 セッションを開くと自動で切り替わります。入力欄で `:w` すると送信します。
 `:x` や `ZZ` は `modified` を見て書き込むため送信しません。
 下書きはバッファに残りますが、Neovim を終了すると消えます。
-入力欄か履歴欄を閉じると、チャットの窓をまとめて閉じます。
+入力欄のフロートか入力ゾーンを閉じると、チャットの窓をまとめて閉じます。
+履歴の窓を閉じたときも同じです。ただし履歴と入力ゾーンはタブの実窓なので、
+そのタブが最後のタブなら、他の実窓がある間は閉じられません。
+その場合は入力欄を閉じるか、タブを閉じます。
+画面のサイズを変えると、入力欄と各パネルの位置・幅も追随します。
 
 チャット画面を見ているとき、このセッション直下の subagent か
 job が実行中なら、チャットの右にアクティビティ一覧が
 自動で出ます。フォーカスは奪いません。
+子セッションを開いている間は、実行中が 0 件でも出したままにします。
 `:DshActivity` はチャットを開いてから一覧の開閉とフォーカスを切り替えます。
 チャットの窓を閉じると一覧も閉じます。
 一覧にフォーカスがあるとき、j/k/g/G で選び、Enter で開きます
 （subagent はそのセッション、job は出力）。
 実行中が無くても開けます。表示する行が無いときは
 「実行中の処理はありません」と出ます。
-q か Esc で閉じます。一度閉じると、新しい行が現れるまで
-自動では再表示しません。`:DshActivity` で開き直せます。
+q か Esc で閉じます。閉じたあとは、そのセッションの間は
+自動では再表示しません。別のセッションへ移ると再び表示します。
+`:DshActivity` で開き直せます。
 
 親があるときは先頭に「← 親に戻る」行が出て、Enter で親に戻ります。
 一覧で u か Backspace でも親に戻れます。
@@ -134,10 +153,10 @@ job の出力は履歴の下に開き、出力窓で q を押すと閉じます
 実行中の行が無くなると、自動で出した一覧は閉じます。
 手動で開いた一覧は閉じません。
 
-履歴の winbar はセッション名（空ならセッションid）、入力の winbar は
-`<provider>/<model>[:<effort>]/<permission>` を表示します。provider/model や
-権限が無い部分は `--`、セッションを開いていないときは空です。
-入力欄の下の statusline にはターンの状態を表示します。実行中は
+履歴の winbar はセッション名（空ならセッションid）、入力フロートの
+タイトルは `<provider>/<model>[:<effort>] · <permission>` を表示します。
+provider/model や権限が無い部分は `--`、セッションを開いていないときは空です。
+入力ゾーンの statusline にはターンの状態を表示します。実行中は
 `実行中 3分`（1分未満は `実行中 42秒`）、待機中は `待機中`、失敗した
 ターンがあれば `エラー`、セッションを開いていない・未接続なら `--` です。
 開始時刻が取れない実行中は `実行中` だけになります。
@@ -157,8 +176,11 @@ request/context が context window を広告しなくなったら捨てます。
 値が無ければ `-- tok/s` です。トークン数は 1000 以上を `k`、100 万以上を
 `M` で表し、速度は小数1桁まで（末尾の .0 は省略）で表します。
 セッションを切り替えるとそのセッションの値に変わり、切断すると `--` に戻ります。
-この statusline は入力欄の窓のものなので、`laststatus=0` では表示されず、
+この statusline は入力ゾーンの窓のものなので、
+`laststatus=0` では表示されず、
 `laststatus=3` では他のウインドウを見ている間は表示されません。
+winbar・フロートのタイトルと statusline は
+DshNvim のハイライトで区間ごとに色分けします。
 入力欄の1行が `/` で始まるとスラッシュコマンドとして扱います
 （`/` の後に補完が出ます。先頭に空白を置くと普通のメッセージになります）。
 `/model` と `/permission` は nvim 側で処理し、それ以外は DSH の
@@ -167,15 +189,18 @@ request/context が context window を広告しなくなったら捨てます。
 選択画面で、モデル一覧を取得できない場合は直接入力になります。
 `/permission <preset>` はその preset を直接適用し、引数なしは選択画面を開きます。
 エージェント実行中に積まれたメッセージがある間は、キューのパネルが
-自動で開きます（チャットのタブを見ているとき。フォーカスは移しません）。
+入力欄の上のフロートとして自動で開きます
+（チャットのタブを見ているとき。フォーカスは移しません）。
+承認・質問パネルが出ている間は自動では開きません。承認・質問パネルは
+キューのパネルが開いていればその上に重なります。
 `:DshQueue` を実行するとパネルにフォーカスします。
 パネルでは j/k で選択、Enter で即時送信（steer）、e で入力欄に読み込んで
 編集、d で削除、q か Esc で閉じます。q か Esc で閉じても、次のキュー更新で
 項目が残っていれば再び開くことがあります。
 即時送信は実行中のみ有効です。編集できるのはテキストだけの項目で、
 :w で保存すると入力欄は空になり、ノーマルモードの Esc で中止します
-（中止した本文は下書きとして残ります。ただしセッションを切り替えた
-ときは、編集を中止して入力欄も消します）。
+（中止すると入力欄は編集開始前の内容に戻ります。ただしセッションを
+切り替えたときは、編集を中止して入力欄も消します）。
 編集中は入力欄の statusline に「編集中 #N（:w 保存 / Esc 中止）」を表示します。
 挿入モードの Esc は挿入を抜けるだけで、中止するにはもう一度 Esc を押します。
 保存に失敗したときは編集モードのままなので、直して再び :w できます。
@@ -189,8 +214,96 @@ search・write・edit・code で、それ以外のツールはツール名を出
 出力時は最下部へ追従します。末尾から離れるように上へスクロールすると止まり、末尾が見える位置へ戻ると再開します。
 `nix run .#full` では `<leader>c`（space+c）でも開閉します。
 `nix run .#full` では Ctrl+h/j/k/l で窓を移動します。
+チャットの窓は `<C-j>` / `<C-k>` で上下に移動できます。並びは上から
+履歴・承認/質問パネル・キューパネル・入力欄です（開いているものだけ）。
 チャット画面では Ctrl+C で生成を止めます。
 ダブルEsc（500ms以内）でも生成を取り消します（パネル表示中を除く）。
+
+==============================================================================
+画面 UI                                                     *dsh-nvim-ui*
+
+セッション一覧・モデル選択・権限選択などの選択画面と、検索語やタイトル
+などの入力プロンプトは、既定で vim.ui.select / vim.ui.input を使います。
+snacks.nvim などがこれらを置き換えていれば、その UI で開きます。
+`:DshKeys` の一覧は丸枠のフロートで開きます。
+
+選択画面・入力プロンプトの操作は、使っている UI のものに従います。
+`nix run .#full` では snacks.nvim が入っており、選択画面は j/k で移動、
+/ で絞り込み、Enter で決定します。
+
+ui 設定で自前の実装に差し替えられます（*dsh-nvim-ui-hooks*）。
+vim.ui.select / vim.ui.input 自体は上書きしません。
+
+承認・質問パネル:
+  入力欄の上に丸枠のフロートで表示します。タイトルは種別（承認・質問）、
+  フッターにキーの案内を出します。
+  j / k                   選択を移動する
+  <CR>                    決定する
+  <Esc>                   後回しにする
+
+パネルの質問文・選択肢・詳細・エラーは extmark で色分けし、選択行は
+cursorline で示します。
+
+履歴は行の種別に応じて色を付けます。対象は thinking の見出し、tool の
+見出しと状態（done / running / error）、notice のレベル、生成中の「…」です。
+行の文字と折りたたみの種別は変えません。
+
+==============================================================================
+UI の差し替え                                             *dsh-nvim-ui-hooks*
+
+setup の ui に関数を渡すと、各 UI の実装を差し替えられる。
+指定しなかった項目は既定のまま。ui.reset() で全部を既定に戻せる
+（テスト用）。
+
+>lua
+  require('dsh_nvim').setup({
+    ui = {
+      select = function(items, opts, on_choice) ... end,
+      input = function(opts, on_confirm) ... end,
+      notify = function(message, level, opts) ... end,
+      winbar = function(kind, context) ... end,
+      statusline = function(context) ... end,
+      renderers = { tool = function(lines, kinds, marks, item) ... end },
+      show_keys = function(filter) ... end,
+      menu = function() ... end,
+    },
+  })
+<
+
+select(items, opts, on_choice)
+  選択画面。既定は vim.ui.select。opts は vim.ui.select と同じ
+  （prompt・format_item・kind など）。
+
+input(opts, on_confirm)
+  入力プロンプト。既定は vim.ui.input。
+
+notify(message, level, opts)
+  通知。既定は vim.notify。level は vim.log.levels。
+
+winbar(kind, context)
+  履歴と入力欄の見出し。kind は 'history' か 'input'。
+  context は { session_id, meta, title }。文字列を返すとそれを、
+  nil を返すと既定の見出しを使う。返す文字列は winbar の式として
+  扱われるので、% は自分でエスケープする。
+
+statusline(context)
+  入力ゾーンの statusline。context は { session_state, now_ms }。
+  文字列を返すとそれを、nil を返すと既定を使う。
+  %#グループ# で色を付けられる。
+
+renderers
+  履歴の行の描画を kind ごとに差し替える。既定の kind は user・agent・
+  assistant・thinking・tool・notice。関数は
+  function(lines, kinds, marks, item) の形で、lines に行、kinds に
+  行の種別（折りたたみ用）、marks に extmark の装飾を追記する。
+
+show_keys(filter)
+  :DshKeys の表示。既定は丸枠のフロート。
+
+menu()
+  :DshMenu の表示。既定はコマンド一覧の選択画面。
+
+不正なキーや関数以外の値は setup 時にエラーになる。
 
 ==============================================================================
 ハイライト                                               *dsh-nvim-highlights*
@@ -262,5 +375,47 @@ DshActivityTime       経過時間。既定は Comment。
 
 アクティビティのハイライトも ColorScheme のたびに定義し直すため、
 色を変えるときは DshNvimUser* と同じく autocmd で設定し直す。
+
+フロート UI の色は次のグループで決まる。既定はすべて標準グループへの
+リンクで、ColorScheme のたびに default 付きで定義し直す。
+
+DshNvimFloatNormal    フロートの背景。既定は NormalFloat。
+DshNvimFloatBorder    フロートの枠。既定は FloatBorder。
+DshNvimFloatTitle     フロートのタイトル。既定は Title。
+DshNvimFloatFooter    フロートのフッター。既定は Comment。
+DshNvimInputTitle     入力プロンプトのタイトル。既定は Title。
+DshNvimInputBorder    入力プロンプトの枠。既定は FloatBorder。
+DshNvimInputNormal    入力プロンプトの背景。既定は NormalFloat。
+DshNvimPanelTitle     承認・質問パネルのタイトル。既定は Title。
+DshNvimPanelQuestion  パネルの質問文。既定は Title。
+DshNvimPanelOption    パネルの選択肢。既定は Identifier。
+DshNvimPanelSelected  パネルの選択行の背景。既定は PmenuSel。
+DshNvimPanelDetail    パネルの詳細。既定は Comment。
+DshNvimPanelError     パネルの送信エラー。既定は DiagnosticError。
+DshNvimPanelFooter    パネルのフッター。既定は Comment。
+DshNvimToolHeader     tool の見出し。既定は Title。
+DshNvimToolRunning    実行中の tool。既定は DiagnosticWarn。
+DshNvimToolDone       完了した tool。既定は DiagnosticOk。
+DshNvimToolError      エラーした tool。既定は DiagnosticError。
+DshNvimNoticeInfo     info の notice。既定は DiagnosticInfo。
+DshNvimNoticeWarn     warn の notice。既定は DiagnosticWarn。
+DshNvimNoticeError    error の notice。既定は DiagnosticError。
+DshNvimThinking       thinking の見出し。既定は Comment の色で italic。
+DshNvimStreaming      生成中の「…」。既定は Comment の色で italic。
+DshNvimWinbarNormal   winbar の地。既定は WinBar。
+DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
+DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
+DshNvimHistoryCursor  履歴のカーソル。既定は Normal（カーソルを見せない）。
+DshNvimHistoryStatusLine
+                      履歴と入力ゾーンの statusline。既定は Normal（帯を見せない）。
+DshNvimStatusBusy     実行中の状態。既定は DiagnosticWarn。
+DshNvimStatusIdle     待機中の状態。既定は DiagnosticOk。
+DshNvimStatusError    エラーの状態。既定は DiagnosticError。
+DshNvimStatusUnknown  状態が無いとき。既定は Comment。
+DshNvimStatusContext  コンテキスト使用量。既定は Comment。
+DshNvimStatusSpeed    生成速度。既定は Comment。
+DshNvimSessionPending 承認待ち・質問待ちのセッション。既定は DiagnosticWarn。
+DshNvimSessionBusy    実行中のセッション。既定は DiagnosticOk。
+DshNvimSessionIdle    待機中のセッション。既定は Comment。
 
  vim:tw=78:ts=8:ft=help:norl:

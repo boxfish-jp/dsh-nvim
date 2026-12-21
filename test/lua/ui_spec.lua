@@ -73,17 +73,38 @@ local function virt_names(marks)
   return names
 end
 
+local function transcript_marks(bufnr)
+  local ns = vim.api.nvim_get_namespaces()['dsh_nvim_transcript_marks']
+  local marks = vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
+  local seen = {}
+  for _, mark in ipairs(marks) do
+    seen[#seen + 1] = {
+      line = mark[2] + 1,
+      start = mark[3],
+      finish = mark[4].end_col,
+      group = mark[4].hl_group,
+    }
+  end
+  table.sort(seen, function(left, right)
+    if left.line ~= right.line then
+      return left.line < right.line
+    end
+    return left.start < right.start
+  end)
+  return seen
+end
+
+local function marked_text(bufnr, mark)
+  local line = vim.api.nvim_buf_get_lines(bufnr, mark.line - 1, mark.line, false)[1]
+  return line:sub(mark.start + 1, mark.finish)
+end
+
 local function mark_names(marks)
   local names = {}
   for _, mark in ipairs(marks) do
     names[#names + 1] = mark.line .. ':' .. mark.hl_group
   end
   return names
-end
-
-local function restore_hl(name, saved)
-  saved.default = nil
-  vim.api.nvim_set_hl(0, name, saved)
 end
 
 describe('ui.render', function()
@@ -811,6 +832,119 @@ describe('ui.render', function()
   end)
 end)
 
+describe('ui.render transcript marks', function()
+  it('thinking見出しとstreamingの…に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'thinking', id = 't1', seq = 1, text = 'why', streaming = true },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 3)
+    check_eq(marks[1].group, 'DshNvimThinking')
+    check_eq(marked_text(bufnr, marks[1]), 'thinking …')
+    check_eq(marks[2].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[2]), '…')
+    check_eq(marks[3].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[3]), '…')
+  end)
+
+  it('tool見出しと状態に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:1', seq = 1, name = 'bash', status = 'done', text = 'out' },
+      { kind = 'tool', id = 'tool:2', seq = 2, name = 'bash', status = 'running', text = 'out' },
+      { kind = 'tool', id = 'tool:3', seq = 3, name = 'bash', status = 'error', text = 'out' },
+    })
+    local marks = transcript_marks(bufnr)
+    local groups = {}
+    local statuses = {}
+    for _, mark in ipairs(marks) do
+      groups[#groups + 1] = mark.group
+      if mark.group:find('Tool', 1, true) ~= nil and mark.group ~= 'DshNvimToolHeader' then
+        statuses[#statuses + 1] = marked_text(bufnr, mark)
+      end
+    end
+    check_eq(groups, {
+      'DshNvimToolHeader',
+      'DshNvimToolDone',
+      'DshNvimToolHeader',
+      'DshNvimToolRunning',
+      'DshNvimToolHeader',
+      'DshNvimToolError',
+    })
+    check_eq(statuses, { '(done)', '(running)', '(error)' })
+  end)
+
+  it('noticeのレベルに色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'notice', id = 'n1', seq = 1, level = 'info', text = 'info text' },
+      { kind = 'notice', id = 'n2', seq = 2, level = 'warn', text = 'warn text' },
+      { kind = 'notice', id = 'n3', seq = 3, level = 'error', text = 'error text' },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 3)
+    check_eq(marks[1].group, 'DshNvimNoticeInfo')
+    check_eq(marks[2].group, 'DshNvimNoticeWarn')
+    check_eq(marks[3].group, 'DshNvimNoticeError')
+    check_eq(marked_text(bufnr, marks[1]), '! [info]')
+    check_eq(marked_text(bufnr, marks[2]), '! [warn]')
+    check_eq(marked_text(bufnr, marks[3]), '! [error]')
+  end)
+
+  it('assistantのstreamingの…に色を付ける', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'half', streaming = true },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 1)
+    check_eq(marks[1].group, 'DshNvimStreaming')
+    check_eq(marked_text(bufnr, marks[1]), '…')
+  end)
+
+  it('日本語の行でもバイト位置でextmarkを置く', function()
+    local bufnr = rendered({
+      {
+        kind = 'tool',
+        id = 'tool:1',
+        seq = 1,
+        name = 'bash',
+        status = 'done',
+        args = '{"command":"日本語のコマンド"}',
+        text = '',
+      },
+      { kind = 'notice', id = 'n1', seq = 2, level = 'warn', text = '注意' },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(marks[1].group, 'DshNvimToolHeader')
+    check_eq(marks[1].start, 1)
+    check_eq(marked_text(bufnr, marks[1]), '- bash: 日本語のコマンド (done)')
+    check_eq(marks[2].group, 'DshNvimToolDone')
+    check_eq(marked_text(bufnr, marks[2]), '(done)')
+    check_eq(marks[3].group, 'DshNvimNoticeWarn')
+    check_eq(marked_text(bufnr, marks[3]), '! [warn]')
+  end)
+
+  it('ユーザー行のextmarkとは別のnamespaceに置く', function()
+    local bufnr = rendered({
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'tool', id = 'tool:1', seq = 2, name = 'bash', status = 'done', text = 'out' },
+    })
+    check_eq(mark_names(user_marks(bufnr)), { '1:DshNvimUserText' })
+    for _, mark in ipairs(transcript_marks(bufnr)) do
+      check_true(mark.group ~= 'DshNvimUserText')
+    end
+  end)
+
+  it('再描画で前の装飾を残さない', function()
+    local bufnr = rendered({
+      { kind = 'tool', id = 'tool:1', seq = 1, name = 'bash', status = 'done', text = 'out' },
+    })
+    check_true(#transcript_marks(bufnr) > 0)
+    ui.render(bufnr, {
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'plain', streaming = false },
+    })
+    check_eq(transcript_marks(bufnr), {})
+  end)
+end)
+
 describe('ui.render alignment', function()
   local function rendered_in_window(items, width)
     local bufnr = ui.ensure_buffer({}, 's1')
@@ -831,13 +965,62 @@ describe('ui.render alignment', function()
     return #line:match('^ *')
   end
 
+  local function trailing_padding(bufnr, lnum)
+    local line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1]
+    return #line:match(' *$')
+  end
+
+  local function text_offset(winid)
+    return vim.fn.getwininfo(winid)[1].textoff
+  end
+
+  it('通常行は左右に同じ幅の余白を持つ', function()
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'hello', streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(trailing_padding(bufnr, 1), text_offset(winid) + 1)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('右寄せのユーザー行も右端に同じ幅の余白を残す', function()
+    local bufnr, winid, available = rendered_in_window({
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+    }, 40)
+    local line = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
+    check_eq(trailing_padding(bufnr, 1), text_offset(winid) + 1)
+    check_eq(vim.fn.strdisplaywidth(line), available)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('日本語の行も左右に同じ幅の余白を取る', function()
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'こんにちは', streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(trailing_padding(bufnr, 1), text_offset(winid) + 1)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('窓幅いっぱいの行には右余白を足さない', function()
+    local _, width_win, available = rendered_in_window({}, 40)
+    vim.api.nvim_win_close(width_win, true)
+    local bufnr, winid = rendered_in_window({
+      { kind = 'assistant', id = 'a1', seq = 1, text = string.rep('x', available - 1), streaming = false },
+    }, 40)
+    check_eq(line_padding(bufnr, 1), 1)
+    check_eq(vim.fn.strdisplaywidth(vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]), available)
+    check_eq(trailing_padding(bufnr, 1), 0)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
   it('窓幅に合わせてユーザー行だけを右寄せする', function()
     local bufnr, winid, available = rendered_in_window({
       { kind = 'assistant', id = 'a1', seq = 1, text = 'a', streaming = false },
       { kind = 'user', id = 'u1', seq = 2, text = 'hello' },
     }, 40)
     check_eq(line_padding(bufnr, 1), 1)
-    check_eq(line_padding(bufnr, 2), available - 1 - vim.fn.strdisplaywidth('> hello'))
+    check_eq(line_padding(bufnr, 2), available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> hello'))
     vim.api.nvim_win_close(winid, true)
   end)
 
@@ -845,7 +1028,7 @@ describe('ui.render alignment', function()
     local bufnr, winid, available = rendered_in_window({
       { kind = 'user', id = 'u1', seq = 1, text = 'hi\nlonger line' },
     }, 40)
-    local expected = available - 1 - vim.fn.strdisplaywidth('> longer line')
+    local expected = available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> longer line')
     check_eq(line_padding(bufnr, 1), expected)
     check_eq(line_padding(bufnr, 2), expected)
     vim.api.nvim_win_close(winid, true)
@@ -877,7 +1060,7 @@ describe('ui.render alignment', function()
     local available = vim.api.nvim_win_get_width(winid) - vim.fn.getwininfo(winid)[1].textoff
     ui.rerender(bufnr)
     check_true(line_padding(bufnr, 2) ~= before)
-    check_eq(line_padding(bufnr, 2), available - 1 - vim.fn.strdisplaywidth('> hello'))
+    check_eq(line_padding(bufnr, 2), available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> hello'))
     check_eq(vim.api.nvim_win_get_cursor(winid), { 2, 3 })
     vim.api.nvim_win_close(winid, true)
   end)
@@ -888,9 +1071,12 @@ describe('ui.render alignment', function()
       { kind = 'assistant', id = 'a1', seq = 2, text = 'a', streaming = false },
       { kind = 'user', id = 'u2', seq = 3, text = 'a much longer message' },
     }, 40)
-    check_eq(line_padding(bufnr, 1), available - 1 - vim.fn.strdisplaywidth('> short'))
+    check_eq(line_padding(bufnr, 1), available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> short'))
     check_eq(line_padding(bufnr, 2), 1)
-    check_eq(line_padding(bufnr, 3), available - 1 - vim.fn.strdisplaywidth('> a much longer message'))
+    check_eq(
+      line_padding(bufnr, 3),
+      available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> a much longer message')
+    )
     vim.api.nvim_win_close(winid, true)
   end)
 
@@ -922,7 +1108,7 @@ describe('ui.render alignment', function()
     ui.rerender(bufnr)
     local available = vim.api.nvim_win_get_width(winid) - vim.fn.getwininfo(winid)[1].textoff
     check_true(line_padding(bufnr, 1) < before)
-    check_eq(line_padding(bufnr, 1), available - 1 - vim.fn.strdisplaywidth('> hello'))
+    check_eq(line_padding(bufnr, 1), available - text_offset(winid) - 1 - vim.fn.strdisplaywidth('> hello'))
     vim.api.nvim_win_close(winid, true)
   end)
 
@@ -1255,7 +1441,7 @@ describe('ui.key_lines', function()
       check_true(line:find('パネル', 1, true) ~= nil)
     end
     local commands = ui.key_lines(':Dsh')
-    check_eq(#commands, 20)
+    check_eq(#commands, 21)
     for _, line in ipairs(commands) do
       check_true(line:find(':Dsh', 1, true) ~= nil)
     end
@@ -1279,9 +1465,14 @@ describe('ui.show_keys', function()
     check_eq(vim.api.nvim_get_option_value('modifiable', { buf = bufnr }), false)
     check_true(vim.api.nvim_buf_get_name(bufnr):sub(-#'dsh-nvim-keys') == 'dsh-nvim-keys')
     local winid = vim.fn.bufwinid(bufnr)
-    if winid ~= -1 then
-      vim.api.nvim_win_close(winid, true)
-    end
+    check_true(winid ~= -1)
+    local config = vim.api.nvim_win_get_config(winid)
+    check_eq(config.relative, 'editor')
+    check_eq(config.border[1], '╭')
+    check_eq(config.title, { { ' DSH Keys ' } })
+    check_true(config.footer ~= nil)
+    check_true(config.height <= math.floor(vim.o.lines * 0.8))
+    vim.api.nvim_win_close(winid, true)
   end)
 end)
 
@@ -1301,6 +1492,31 @@ describe('ui.show_sessions', function()
     check_eq(#notified, 1)
     check_true(notified[1]:find('セッションがありません', 1, true) ~= nil)
   end)
+
+  it('状態アイコンと作業場所をformat_itemで渡す', function()
+    local saved = ui.select
+    local seen = nil
+    ui.select = function(items, opts)
+      seen = { items = items, opts = opts }
+    end
+    local ok, err = pcall(function()
+      ui.show_sessions({
+        { id = 's1', title = 'T', status = 'busy', cwd = '/p' },
+        { id = 's2', title = 'U', status = 'idle' },
+        { id = 's3', title = 'V', status = 'idle', pending_icon = '?' },
+        { id = 's4', title = 'W', status = 'idle', pending_icon = '!' },
+      }, function() end)
+    end)
+    ui.select = saved
+    if not ok then
+      error(err, 2)
+    end
+    check_true(seen ~= nil)
+    check_eq(seen.opts.format_item(seen.items[1]), '● T /p')
+    check_eq(seen.opts.format_item(seen.items[2]), '○ U')
+    check_eq(seen.opts.format_item(seen.items[3]), '? V')
+    check_eq(seen.opts.format_item(seen.items[4]), '! W')
+  end)
 end)
 describe('ui.status_string', function()
   it('別セッションがbusyのとき件数をbusy:Nで出す', function()
@@ -1309,50 +1525,5 @@ describe('ui.status_string', function()
   it('busyの別セッションが無ければbusy:Nを出さない', function()
     check_eq(ui.status_string(true, { status = 'idle' }, 0, 0), 'dsh:idle')
     check_eq(ui.status_string(true, { status = 'idle' }, 0), 'dsh:idle')
-  end)
-end)
-
-describe('ui highlight defaults', function()
-  it('既にあるユーザー定義をdefaultで上書きしない', function()
-    local marker = 0x123456
-    local saved_text_hl = vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' })
-    local saved_module = package.loaded['dsh_nvim.ui']
-    local saved_fold_expr = _G.dsh_nvim_fold_expr
-    local saved_fold_text = _G.dsh_nvim_fold_text
-    vim.api.nvim_set_hl(0, 'DshNvimUserText', { fg = marker })
-    package.loaded['dsh_nvim.ui'] = nil
-    require('dsh_nvim.ui')
-    package.loaded['dsh_nvim.ui'] = saved_module
-    _G.dsh_nvim_fold_expr = saved_fold_expr
-    _G.dsh_nvim_fold_text = saved_fold_text
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg, marker)
-    restore_hl('DshNvimUserText', saved_text_hl)
-  end)
-
-  it('ColorSchemeでサインと文字の色を揃え直す', function()
-    local saved_info = vim.api.nvim_get_hl(0, { name = 'DiagnosticInfo' })
-    vim.api.nvim_set_hl(0, 'DiagnosticInfo', { fg = 0x123456 })
-    vim.cmd('doautocmd ColorScheme')
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg, 0x123456)
-    check_eq(vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg, 0x123456)
-    restore_hl('DiagnosticInfo', saved_info)
-    vim.cmd('doautocmd ColorScheme')
-    check_eq(
-      vim.api.nvim_get_hl(0, { name = 'DshNvimUserText' }).fg,
-      vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg
-    )
-  end)
-
-  it('色の無い候補をアクセントに選ばない', function()
-    local saved_info = vim.api.nvim_get_hl(0, { name = 'DiagnosticInfo' })
-    vim.api.nvim_set_hl(0, 'DiagnosticInfo', {})
-    vim.cmd('doautocmd ColorScheme')
-    local sign_fg = vim.api.nvim_get_hl(0, { name = 'DshNvimUserSign', link = false }).fg
-    local warn_fg = vim.api.nvim_get_hl(0, { name = 'DiagnosticWarn', link = false }).fg
-    restore_hl('DiagnosticInfo', saved_info)
-    vim.cmd('doautocmd ColorScheme')
-    vim.api.nvim_del_augroup_by_name('dsh_nvim_user_highlights')
-    check_true(sign_fg ~= nil)
-    check_eq(sign_fg, warn_fg)
   end)
 end)

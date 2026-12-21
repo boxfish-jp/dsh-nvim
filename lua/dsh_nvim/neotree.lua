@@ -1,4 +1,5 @@
 local ui = require('dsh_nvim.ui')
+local icons = require('dsh_nvim.icons')
 
 local neotree = {
   name = 'dsh_sessions',
@@ -16,7 +17,7 @@ neotree.default_config = {
   window = {
     mappings = {
       ['<cr>'] = 'open_session',
-      ['<space>'] = 'toggle_dir',
+      ['<space>'] = 'none',
       ['C'] = 'close_dir',
       ['z'] = 'close_all_dirs',
       ['<C-s>'] = 'none',
@@ -90,16 +91,8 @@ local function dsh_icon(_config, node, _state)
   end
   if node.type == 'dsh_session' then
     local extra = type(node.extra) == 'table' and node.extra or {}
-    if extra.pending_icon == '!' then
-      return { text = '! ', highlight = 'DiagnosticWarn' }
-    end
-    if extra.pending_icon == '?' then
-      return { text = '? ', highlight = 'DiagnosticWarn' }
-    end
-    if extra.status == 'busy' then
-      return { text = '● ', highlight = 'DiagnosticOk' }
-    end
-    return { text = '○ ', highlight = 'NeoTreeFileIcon' }
+    local icon = icons.session_status(extra)
+    return { text = icon.text .. ' ', highlight = icon.highlight }
   end
   return { text = '', highlight = 'NeoTreeFileIcon' }
 end

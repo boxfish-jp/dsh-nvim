@@ -1,6 +1,13 @@
 local codec = require('dsh_nvim.codec')
+local float = require('dsh_nvim.float')
+local highlights = require('dsh_nvim.highlights')
+local icons = require('dsh_nvim.icons')
 
 local ui = {}
+
+local HOOK_NAMES = { 'select', 'input', 'notify', 'winbar', 'statusline', 'renderers', 'show_keys', 'menu' }
+
+local hooks = {}
 
 local kinds_cache = {}
 local items_cache = {}
@@ -9,72 +16,59 @@ ui.tool_text_lines = 30
 
 local USER_SIGN_GROUP = 'dsh_nvim_user'
 local USER_SIGN_NAME = 'DshNvimUser'
-local USER_SIGN_HIGHLIGHT = 'DshNvimUserSign'
-local USER_TEXT_HIGHLIGHT = 'DshNvimUserText'
-local USER_LINE_HIGHLIGHT = 'DshNvimUserLine'
-local USER_ACCENT_CANDIDATES = { 'DiagnosticInfo', 'DiagnosticWarn', 'DiagnosticError' }
 local USER_SIGN_TEXT = '|'
 local user_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_user_marks')
+local transcript_marks_ns = vim.api.nvim_create_namespace('dsh_nvim_transcript_marks')
 local USER_TEXT_PRIORITY = (vim.highlight and vim.highlight.priorities and vim.highlight.priorities.user) or 200
 
-local function resolved_hl(name)
-  if vim.fn.hlexists(name) == 0 then
-    return {}
-  end
-  return vim.api.nvim_get_hl(0, { name = name, link = false })
-end
+vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = highlights.user_sign_group })
 
-local function resolved_fg(name)
-  local hl = resolved_hl(name)
-  return hl.fg or hl.ctermfg
-end
-
-local function choose_user_accent()
-  local inline_code_fg = resolved_fg('@markup.raw')
-  local first_with_color = nil
-  for _, candidate in ipairs(USER_ACCENT_CANDIDATES) do
-    local candidate_fg = resolved_fg(candidate)
-    if candidate_fg ~= nil then
-      first_with_color = first_with_color or candidate
-      if candidate_fg ~= inline_code_fg then
-        return candidate
+local function validate_hook(name, value)
+  if name == 'renderers' then
+    if type(value) ~= 'table' then
+      error('dsh_nvim: ui.renderers はテーブルで指定してください', 3)
+    end
+    for kind, renderer in pairs(value) do
+      if type(renderer) ~= 'function' then
+        error('dsh_nvim: ui.renderers.' .. tostring(kind) .. ' は関数で指定してください', 3)
       end
     end
+    return
   end
-  return first_with_color or USER_ACCENT_CANDIDATES[1]
+  if type(value) ~= 'function' then
+    error('dsh_nvim: ui.' .. name .. ' は関数で指定してください', 3)
+  end
 end
 
-local function apply_user_highlights(force)
-  vim.api.nvim_set_hl(0, USER_LINE_HIGHLIGHT, { link = 'CursorLine', default = true })
-  local accent = choose_user_accent()
-  local accent_hl = resolved_hl(accent)
-  local line_hl = resolved_hl(USER_LINE_HIGHLIGHT)
-  local sign_options = { link = accent }
-  local text_options = {
-    fg = accent_hl.fg,
-    ctermfg = accent_hl.ctermfg,
-    bg = line_hl.bg or 'NONE',
-    ctermbg = line_hl.ctermbg,
-    nocombine = true,
-  }
-  if not force then
-    sign_options.default = true
-    text_options.default = true
+function ui.configure(options)
+  if options == nil then
+    return
   end
-  vim.api.nvim_set_hl(0, USER_SIGN_HIGHLIGHT, sign_options)
-  vim.api.nvim_set_hl(0, USER_TEXT_HIGHLIGHT, text_options)
+  if type(options) ~= 'table' then
+    error('dsh_nvim: ui 設定はテーブルで指定してください', 2)
+  end
+  for name, value in pairs(options) do
+    if not vim.tbl_contains(HOOK_NAMES, name) then
+      error('dsh_nvim: 不明な ui 設定です: ' .. tostring(name), 2)
+    end
+    validate_hook(name, value)
+  end
+  for name, value in pairs(options) do
+    if name == 'renderers' then
+      hooks.renderers = vim.tbl_extend('force', hooks.renderers or {}, value)
+    else
+      hooks[name] = value
+    end
+  end
 end
 
-apply_user_highlights()
+function ui.reset()
+  hooks = {}
+end
 
-vim.api.nvim_create_autocmd('ColorScheme', {
-  group = vim.api.nvim_create_augroup('dsh_nvim_user_highlights', { clear = true }),
-  callback = function()
-    apply_user_highlights(true)
-  end,
-})
-
-vim.fn.sign_define(USER_SIGN_NAME, { text = USER_SIGN_TEXT, texthl = USER_SIGN_HIGHLIGHT })
+function ui.hook(name)
+  return hooks[name]
+end
 
 local function split_text(text)
   local lines = {}
@@ -84,24 +78,35 @@ local function split_text(text)
   return lines
 end
 
-local function push_line(lines, kinds, text, kind)
+local function push_line(lines, kinds, marks, text, kind, line_marks)
   lines[#lines + 1] = text
   kinds[#kinds + 1] = kind
+  if line_marks ~= nil then
+    marks[#lines] = line_marks
+  end
 end
 
-local function push_user(lines, kinds, item)
+local function ellipsis_marks(line, group)
+  local start = line:find('…', 1, true)
+  if start == nil then
+    return nil
+  end
+  return { { group = group, start = start - 1, finish = start - 1 + #'…' } }
+end
+
+local function push_user(lines, kinds, marks, item)
   local start = #lines + 1
   if item.text == '' then
-    push_line(lines, kinds, '>', 'other')
+    push_line(lines, kinds, marks, '>', 'other')
   else
     for _, line in ipairs(split_text(item.text)) do
-      push_line(lines, kinds, '> ' .. line, 'other')
+      push_line(lines, kinds, marks, '> ' .. line, 'other')
     end
   end
   return start, #lines
 end
 
-local function push_assistant(lines, kinds, item)
+local function push_assistant(lines, kinds, marks, item)
   local body = split_text(item.text)
   if #body == 0 then
     body = { '' }
@@ -109,19 +114,34 @@ local function push_assistant(lines, kinds, item)
   if item.streaming then
     body[#body] = body[#body] .. ' …'
   end
-  for _, line in ipairs(body) do
-    push_line(lines, kinds, line, 'other')
+  for index, line in ipairs(body) do
+    local line_marks = nil
+    if item.streaming and index == #body then
+      line_marks = ellipsis_marks(line, highlights.groups.streaming)
+    end
+    push_line(lines, kinds, marks, line, 'other', line_marks)
   end
 end
 
-local function push_thinking(lines, kinds, item)
-  push_line(lines, kinds, item.streaming and 'thinking …' or 'thinking', 'fold_head')
+local function push_thinking(lines, kinds, marks, item)
+  local header = item.streaming and 'thinking …' or 'thinking'
+  local header_marks = { { group = highlights.groups.thinking } }
+  if item.streaming then
+    for _, mark in ipairs(ellipsis_marks(header, highlights.groups.streaming) or {}) do
+      header_marks[#header_marks + 1] = mark
+    end
+  end
+  push_line(lines, kinds, marks, header, 'fold_head', header_marks)
   local body = split_text(item.text)
   if item.streaming then
     body[#body] = body[#body] .. ' …'
   end
-  for _, line in ipairs(body) do
-    push_line(lines, kinds, line, 'fold_body')
+  for index, line in ipairs(body) do
+    local line_marks = nil
+    if item.streaming and index == #body then
+      line_marks = ellipsis_marks(line, highlights.groups.streaming)
+    end
+    push_line(lines, kinds, marks, line, 'fold_body', line_marks)
   end
 end
 
@@ -306,14 +326,27 @@ local function tool_summary(item, variant)
   return nil
 end
 
-local function push_tool(lines, kinds, item)
+local TOOL_STATUS_GROUPS = {
+  running = highlights.groups.tool_running,
+  done = highlights.groups.tool_done,
+  error = highlights.groups.tool_error,
+}
+
+local function push_tool(lines, kinds, marks, item)
   local variant = tool_variant(item.name)
   local header = '- ' .. tool_label(item.name, variant)
   local summary = tool_summary(item, variant)
   if summary ~= nil and summary ~= '' then
     header = header .. ': ' .. summary
   end
-  push_line(lines, kinds, header .. ' (' .. item.status .. ')', 'fold_head')
+  local line_marks = { { group = highlights.groups.tool_header } }
+  local status_group = TOOL_STATUS_GROUPS[item.status]
+  header = header .. ' (' .. item.status .. ')'
+  if status_group ~= nil then
+    line_marks[#line_marks + 1] =
+      { group = status_group, start = #header - #('(' .. item.status .. ')'), finish = #header }
+  end
+  push_line(lines, kinds, marks, header, 'fold_head', line_marks)
   local body = split_text(item.text)
   local shown = body
   if #body > ui.tool_text_lines then
@@ -324,24 +357,35 @@ local function push_tool(lines, kinds, item)
     shown[#shown + 1] = '… (+' .. (#body - ui.tool_text_lines) .. ' lines)'
   end
   for _, line in ipairs(shown) do
-    push_line(lines, kinds, '  ' .. line, 'fold_body')
+    push_line(lines, kinds, marks, '  ' .. line, 'fold_body')
   end
 end
 
-local function push_notice(lines, kinds, item)
+local NOTICE_GROUPS = {
+  info = highlights.groups.notice_info,
+  warn = highlights.groups.notice_warn,
+  error = highlights.groups.notice_error,
+}
+
+local function push_notice(lines, kinds, marks, item)
+  local level = tostring(item.level)
+  local prefix = '! [' .. level .. ']'
+  local group = NOTICE_GROUPS[level] or highlights.groups.notice_info
   for _, line in ipairs(split_text(item.text)) do
-    push_line(lines, kinds, '! [' .. item.level .. '] ' .. line, 'other')
+    push_line(lines, kinds, marks, prefix .. ' ' .. line, 'other', {
+      { group = group, start = 0, finish = #prefix },
+    })
   end
 end
 
-local function push_agent(lines, kinds, item)
+local function push_agent(lines, kinds, marks, item)
   local summary = summary_line(item.text)
   if summary == '' then
     summary = '(空のメッセージ)'
   end
-  push_line(lines, kinds, '- agent: ' .. summary, 'fold_head')
+  push_line(lines, kinds, marks, '- agent: ' .. summary, 'fold_head')
   for _, line in ipairs(split_text(item.text)) do
-    push_line(lines, kinds, line, 'fold_body')
+    push_line(lines, kinds, marks, line, 'fold_body')
   end
 end
 
@@ -353,6 +397,14 @@ local pushers = {
   tool = push_tool,
   notice = push_notice,
 }
+
+local function renderer_for(kind)
+  local custom = hooks.renderers
+  if custom ~= nil and custom[kind] ~= nil then
+    return custom[kind]
+  end
+  return pushers[kind]
+end
 
 local function place_user_signs(bufnr, lnums)
   vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
@@ -394,7 +446,7 @@ local function buffer_window(bufnr)
   return nil
 end
 
-local function buffer_text_width(bufnr)
+local function buffer_text_metrics(bufnr)
   local winid = buffer_window(bufnr)
   if winid == nil then
     return nil
@@ -403,10 +455,10 @@ local function buffer_text_width(bufnr)
   if info == nil then
     return nil
   end
-  return vim.api.nvim_win_get_width(winid) - info.textoff
+  return { width = vim.api.nvim_win_get_width(winid) - info.textoff, textoff = info.textoff }
 end
 
-local function line_paddings(lines, lnums, width)
+local function line_paddings(lines, lnums, width, right_margin)
   local paddings = {}
   for index = 1, #lines do
     paddings[index] = 1
@@ -419,7 +471,7 @@ local function line_paddings(lines, lnums, width)
     for lnum = block.first, block.last do
       block_width = math.max(block_width, vim.fn.strdisplaywidth(lines[lnum]))
     end
-    local pad = math.max(0, width - 1 - block_width)
+    local pad = math.max(0, width - right_margin - block_width)
     for lnum = block.first, block.last do
       paddings[lnum] = pad
     end
@@ -434,7 +486,7 @@ local function decorate_user_lines(bufnr, lnums)
     vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, lnum - 1, 0, {
       end_row = lnum,
       end_col = 0,
-      hl_group = USER_TEXT_HIGHLIGHT,
+      hl_group = highlights.user_text_group,
       hl_eol = true,
       priority = USER_TEXT_PRIORITY,
     })
@@ -454,17 +506,37 @@ local function decorate_user_lines(bufnr, lnums)
   end
 end
 
+local function decorate_transcript_marks(bufnr, lines, marks, paddings)
+  vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
+  for lnum, line_marks in pairs(marks) do
+    local line = lines[lnum] or ''
+    local padding = paddings[lnum] or 0
+    for _, mark in ipairs(line_marks) do
+      local start = math.min((mark.start or 0) + padding, #line)
+      local finish = math.min((mark.finish or #line) + padding, #line)
+      if finish > start then
+        vim.api.nvim_buf_set_extmark(bufnr, transcript_marks_ns, lnum - 1, start, {
+          end_col = finish,
+          hl_group = mark.group,
+          priority = (vim.highlight.priorities and vim.highlight.priorities.treesitter or 100) + 1,
+        })
+      end
+    end
+  end
+end
+
 function ui.render(bufnr, items)
   local lines = {}
   local kinds = {}
+  local marks = {}
   local idmap = {}
   local user_lines = {}
   for _, item in ipairs(items) do
-    local push = pushers[item.kind]
+    local push = renderer_for(item.kind)
     if push ~= nil then
       local first = #lines + 1
       idmap[item.id] = first
-      local start, last = push(lines, kinds, item)
+      local start, last = push(lines, kinds, marks, item)
       if start ~= nil then
         for lnum = start, last do
           user_lines[#user_lines + 1] = lnum
@@ -472,9 +544,19 @@ function ui.render(bufnr, items)
       end
     end
   end
-  local paddings = line_paddings(lines, user_lines, buffer_text_width(bufnr))
+  local text_metrics = buffer_text_metrics(bufnr)
+  local width = text_metrics ~= nil and text_metrics.width or nil
+  local right_margin = (text_metrics ~= nil and text_metrics.textoff or 0) + 1
+  local paddings = line_paddings(lines, user_lines, width, right_margin)
   for index = 1, #lines do
-    lines[index] = string.rep(' ', paddings[index]) .. lines[index]
+    local line = string.rep(' ', paddings[index]) .. lines[index]
+    if width ~= nil then
+      local room = width - vim.fn.strdisplaywidth(line)
+      if room > 0 then
+        line = line .. string.rep(' ', math.min(right_margin, room))
+      end
+    end
+    lines[index] = line
   end
   vim.api.nvim_set_option_value('modifiable', true, { buf = bufnr })
   local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, lines)
@@ -491,6 +573,7 @@ function ui.render(bufnr, items)
   items_cache[bufnr] = cached
   place_user_signs(bufnr, user_lines)
   decorate_user_lines(bufnr, user_lines)
+  decorate_transcript_marks(bufnr, lines, marks, paddings)
   return idmap
 end
 
@@ -588,6 +671,7 @@ function ui.forget_buffer(buffers, session_id)
     if vim.api.nvim_buf_is_valid(bufnr) then
       vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
       vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
+      vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
       vim.b[bufnr].dsh_line_kinds = nil
     end
     kinds_cache[bufnr] = nil
@@ -618,6 +702,7 @@ local KEY_LINES = {
   ':DshActivity — 右の一覧を開閉・フォーカスする',
   ':DshParent — 親セッションに戻る',
   ':DshQueue — メッセージキューを操作する',
+  ':DshMenu — DSH コマンドの一覧から実行する',
   ':DshCancel — 生成を取り消す',
   ':DshOlder — 古い履歴を読み込む',
   ':DshRename [title] — 名前を付ける',
@@ -628,6 +713,7 @@ local KEY_LINES = {
   ':DshPermission [preset] — 権限を選ぶ',
   '入力欄 :w — 送信する',
   '入力欄 / — スラッシュコマンド（補完あり）',
+  '<C-j> / <C-k> — チャット内の窓を上下に移動する',
   '<C-c> — 生成を取り消す（履歴・入力）',
   'ダブルEsc — 生成を取り消す（500ms以内、履歴・入力、パネル表示中を除く）',
   '履歴 <CR> — 折りたたみを開閉する',
@@ -635,6 +721,13 @@ local KEY_LINES = {
   'パネル h/l — 前後の質問に移動する（質問のみ、l は回答済みで次へ）',
   'パネル <CR> — 決定する',
   'パネル <Esc> — 後回しにする',
+  '選択画面 j/k / <Down>/<Up> — 選択を移動する',
+  '選択画面 gg / G — 先頭・末尾へ移動する',
+  '選択画面 / — 部分一致で絞り込む（<C-l> で解除）',
+  '選択画面 <CR> — 決定する',
+  '選択画面 <Esc> / q — 閉じる',
+  '入力プロンプト <CR> — 確定する',
+  '入力プロンプト <Esc> / <C-c> — キャンセルする',
   'アクティビティ j/k/g/G — 選択を移動する',
   'アクティビティ <CR> — セッションまたは job の出力を開く',
   'アクティビティ x — 実行中の job を停止する（2回押し）',
@@ -646,7 +739,7 @@ local KEY_LINES = {
   'キューパネル d — 削除する',
   'キューパネル q/<Esc> — 閉じる',
   'neo-tree a — 選んだ作業場所で空のセッションを作って開く',
-  '※ <leader>e / <leader>c 等は nix run .#full の設定です',
+  '※ <leader>e / <leader>c / <leader>D 等は nix run .#full の設定です',
 }
 
 function ui.key_lines(filter)
@@ -660,16 +753,45 @@ function ui.key_lines(filter)
 end
 
 function ui.show_keys(filter)
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
-  vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = bufnr })
-  vim.api.nvim_set_option_value('swapfile', false, { buf = bufnr })
-  pcall(vim.api.nvim_buf_set_name, bufnr, 'dsh-nvim-keys')
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, ui.key_lines(filter))
-  vim.api.nvim_set_option_value('modifiable', false, { buf = bufnr })
-  vim.cmd('split')
-  vim.api.nvim_win_set_buf(vim.api.nvim_get_current_win(), bufnr)
-  return bufnr
+  if hooks.show_keys ~= nil then
+    return hooks.show_keys(filter)
+  end
+  local lines = ui.key_lines(filter)
+  local handle = float.open({
+    lines = lines,
+    name = 'dsh-nvim-keys',
+    title = ' DSH Keys ',
+    footer = ' q / <Esc> 閉じる ',
+    height = math.max(1, math.min(#lines, math.floor(vim.o.lines * 0.8))),
+    win_options = { wrap = false },
+    keys = {
+      {
+        lhs = 'j',
+        callback = function()
+          vim.cmd('normal! j')
+        end,
+      },
+      {
+        lhs = 'k',
+        callback = function()
+          vim.cmd('normal! k')
+        end,
+      },
+      {
+        lhs = 'G',
+        callback = function()
+          vim.cmd('normal! G')
+        end,
+      },
+      {
+        lhs = 'gg',
+        callback = function()
+          vim.cmd('normal! gg')
+        end,
+      },
+    },
+  })
+  return handle.buf
 end
 
 function ui.show_sessions(sessions, callback)
@@ -678,30 +800,48 @@ function ui.show_sessions(sessions, callback)
     callback(nil)
     return
   end
-  vim.ui.select(sessions, {
+  ui.select(sessions, {
     prompt = 'dsh session:',
-    format_item = ui.session_label,
+    format_item = function(session)
+      local icon = icons.session_status(session)
+      return icon.text .. ' ' .. ui.session_label(session)
+    end,
   }, function(choice)
     callback(choice)
   end)
 end
 
 function ui.prompt_input(callback)
-  vim.ui.input({ prompt = 'dsh> ' }, function(text)
+  ui.input({ prompt = 'dsh> ' }, function(text)
     callback(text)
   end)
 end
 
 function ui.search_input(callback)
-  vim.ui.input({ prompt = 'dsh search> ' }, function(text)
+  ui.input({ prompt = 'dsh search> ' }, function(text)
     callback(text)
   end)
 end
 
 function ui.title_input(callback)
-  vim.ui.input({ prompt = 'dsh title> ' }, function(text)
+  ui.input({ prompt = 'dsh title> ' }, function(text)
     callback(text)
   end)
+end
+
+function ui.select(items, opts, on_choice)
+  local handler = hooks.select or vim.ui.select
+  return handler(items, opts, on_choice)
+end
+
+function ui.input(opts, on_confirm)
+  local handler = hooks.input or vim.ui.input
+  return handler(opts, on_confirm)
+end
+
+function ui.notify(message, level, opts)
+  local handler = hooks.notify or vim.notify
+  return handler(message, level, opts)
 end
 
 function ui.status_string(connected, open_state, pending_count, busy_count)
@@ -740,15 +880,15 @@ local function notification_text(text, fallback)
 end
 
 function ui.show_error(text)
-  vim.notify(notification_text(text, 'エラーが発生しました'), vim.log.levels.ERROR)
+  ui.notify(notification_text(text, 'エラーが発生しました'), vim.log.levels.ERROR)
 end
 
 function ui.show_warn(text)
-  vim.notify('dsh-nvim: ' .. text, vim.log.levels.WARN)
+  ui.notify('dsh-nvim: ' .. text, vim.log.levels.WARN)
 end
 
 function ui.show_info(text)
-  vim.notify(notification_text(text, '処理が完了しました'), vim.log.levels.INFO)
+  ui.notify(notification_text(text, '処理が完了しました'), vim.log.levels.INFO)
 end
 
 return ui

@@ -75,6 +75,19 @@ local function running_count()
   return count
 end
 
+local function belongs_to_open_session()
+  local app = require('dsh_nvim')
+  if type(app.open_session_id) ~= 'function' then
+    return false
+  end
+  local ok, open_id = pcall(app.open_session_id)
+  return ok and snapshot.sessionId ~= nil and snapshot.sessionId == open_id
+end
+
+local function should_auto_show()
+  return running_count() > 0 or (snapshot.parent ~= nil and belongs_to_open_session())
+end
+
 local function apply_highlights(force)
   local default = not force
   for _, entry in pairs(HIGHLIGHT_GROUPS) do
@@ -288,7 +301,7 @@ end
 
 local function reconcile()
   if mode == 'auto' then
-    if running_count() > 0 then
+    if should_auto_show() then
       if show() then
         activity.render()
       end
@@ -459,6 +472,9 @@ function activity.apply(params)
     output.close()
     selected_key = nil
     last_ids = nil
+    if mode == 'suppressed' then
+      mode = 'auto'
+    end
   end
   local rows = {}
   if type(params.rows) == 'table' then
@@ -475,9 +491,6 @@ function activity.apply(params)
       known_order[#known_order + 1] = row.id
       if #known_order > KNOWN_LIMIT then
         known_ids[table.remove(known_order, 1)] = nil
-      end
-      if mode == 'suppressed' then
-        mode = 'auto'
       end
     end
   end
@@ -593,7 +606,7 @@ vim.api.nvim_create_autocmd('WinEnter', {
   group = group,
   callback = function()
     vim.schedule(function()
-      if mode == 'auto' and chat().is_open() and running_count() > 0 and not window_valid() then
+      if mode == 'auto' and chat().is_open() and should_auto_show() and not window_valid() then
         reconcile()
       end
     end)
@@ -628,6 +641,9 @@ vim.api.nvim_create_autocmd('BufWipeout', {
   callback = function(event)
     if tonumber(event.buf) == buffer then
       buffer = nil
+      if mode == 'suppressed' then
+        mode = 'auto'
+      end
     end
   end,
 })
