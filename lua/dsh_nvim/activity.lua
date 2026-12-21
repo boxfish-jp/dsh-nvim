@@ -186,11 +186,12 @@ local function sync_selection()
 end
 
 local function ids_signature(entries)
-  local ids = {}
-  for index, entry in ipairs(entries) do
-    ids[index] = tostring(entry.key)
-  end
-  return table.concat(ids, '\0')
+  return table.concat(
+    vim.tbl_map(function(entry)
+      return tostring(entry.key)
+    end, entries),
+    '\0'
+  )
 end
 
 function activity.render()

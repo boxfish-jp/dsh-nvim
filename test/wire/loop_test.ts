@@ -67,12 +67,12 @@ const emit = (listeners: Map<string, ((value?: unknown) => void)[]>, event: stri
 describe('create_loop', () => {
   it('hello往復ができる', () => {
     const h = harness()
-    h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"dsh-nvim","version":1}}\n')
+    h.loop.on_data('{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"dsh-nvim","version":2}}\n')
     assert.equal(h.out.length, 1)
     assert.deepEqual(JSON.parse(h.out[0] ?? ''), {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 },
     })
   })
 
@@ -80,20 +80,20 @@ describe('create_loop', () => {
     const h = harness()
     h.loop.on_data('{"jsonrpc":"2.0","id":2,')
     assert.equal(h.out.length, 0)
-    h.loop.on_data('"method":"hello","params":{"client":"c","version":1}}\n')
+    h.loop.on_data('"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 1)
   })
 
   it('空行を捨てて次を処理する', () => {
     const h = harness()
-    h.loop.on_data('\n{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n')
+    h.loop.on_data('\n{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 1)
     assert.equal(h.logs.length, 0)
   })
 
   it('不正行を捨てて次を処理する', () => {
     const h = harness()
-    h.loop.on_data('not json\n{"jsonrpc":"2.0","id":3,"method":"hello","params":{"client":"c","version":1}}\n')
+    h.loop.on_data('not json\n{"jsonrpc":"2.0","id":3,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 1)
     assert.equal(h.logs.length, 1)
   })
@@ -106,7 +106,7 @@ describe('create_loop', () => {
 
   it('封筒不正を捨てて次を処理する', () => {
     const h = harness()
-    h.loop.on_data('{"id":4}\n{"jsonrpc":"2.0","id":5,"method":"hello","params":{"client":"c","version":1}}\n')
+    h.loop.on_data('{"id":4}\n{"jsonrpc":"2.0","id":5,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 1)
     assert.equal(h.logs.length, 1)
   })
@@ -161,7 +161,7 @@ describe('create_loop', () => {
       (line) => h.logs.push(line),
       (cause) => h.state.fatal.push(cause),
     )
-    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":1}}\n')
+    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 0)
     assert.equal(h.state.fatal.length, 1)
     assert.equal(h.logs.length, 1)
@@ -179,7 +179,7 @@ describe('create_loop', () => {
       (line) => h.logs.push(line),
       (cause) => h.state.fatal.push(cause),
     )
-    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":1}}\n')
+    failing.on_data('{"jsonrpc":"2.0","id":8,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.state.fatal.length, 1)
     assert.equal(h.logs.length, 1)
     assert.equal((h.logs[0] ?? '').includes('leaked'), false)
@@ -188,7 +188,7 @@ describe('create_loop', () => {
 
   it('on_endで残余を流す', () => {
     const h = harness()
-    h.loop.on_data('{"jsonrpc":"2.0","id":7,"method":"hello","params":{"client":"c","version":1}}')
+    h.loop.on_data('{"jsonrpc":"2.0","id":7,"method":"hello","params":{"client":"c","version":2}}')
     h.loop.on_end()
     assert.equal(h.out.length, 1)
   })
@@ -234,7 +234,7 @@ describe('start', () => {
       () => undefined,
       versions,
     )
-    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}\n')
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(out.length, 1)
   })
 
@@ -249,7 +249,7 @@ describe('start', () => {
       (code) => codes.push(code),
       versions,
     )
-    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}')
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":2}}')
     emit(double.listeners, 'end')
     assert.equal(out.length, 1)
     assert.deepEqual(codes, [0])
@@ -267,7 +267,7 @@ describe('start', () => {
       (code) => codes.push(code),
       versions,
     )
-    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}')
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":2}}')
     emit(double.listeners, 'close')
     assert.equal(out.length, 1)
     assert.deepEqual(codes, [0])
@@ -339,7 +339,7 @@ describe('start', () => {
       (code) => codes.push(code),
       versions,
     )
-    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":1}}\n')
+    emit(double.listeners, 'data', '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.deepEqual(codes, [1])
     assert.equal(double.state.destroyed, 1)
   })
@@ -395,7 +395,7 @@ describe('create_loop with handlers', () => {
     assert.ok(typeof failure.message === 'string' && failure.message.startsWith('session handler failed: '))
     assert.ok(typeof failure.message === 'string' && failure.message.includes('broken'))
     assert.deepEqual(h.state.fatal, [])
-    h.loop.on_data('{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":1}}\n')
+    h.loop.on_data('{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"c","version":2}}\n')
     assert.equal(h.out.length, 2)
   })
 

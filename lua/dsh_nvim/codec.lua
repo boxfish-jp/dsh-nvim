@@ -1,83 +1,9 @@
 local codec = {}
 
-codec.null = {}
-
-local function encode_string(text)
-  return '"'
-    .. text:gsub('[%z\1-\31\\"]', function(char)
-      if char == '"' then
-        return '\\"'
-      elseif char == '\\' then
-        return '\\\\'
-      elseif char == '\n' then
-        return '\\n'
-      elseif char == '\r' then
-        return '\\r'
-      elseif char == '\t' then
-        return '\\t'
-      elseif char == '\b' then
-        return '\\b'
-      elseif char == '\f' then
-        return '\\f'
-      end
-      return string.format('\\u%04x', string.byte(char))
-    end)
-    .. '"'
-end
-
-local function is_array(value)
-  if type(value) ~= 'table' then
-    return false
-  end
-  local count = 0
-  for key in pairs(value) do
-    if type(key) ~= 'number' or key < 1 or key % 1 ~= 0 then
-      return false
-    end
-    count = count + 1
-  end
-  return count == #value
-end
-
-local function encode_value(value)
-  local kind = type(value)
-  if kind == 'string' then
-    return encode_string(value)
-  elseif kind == 'number' then
-    if value ~= value or value == math.huge or value == -math.huge then
-      error('cannot encode non-finite number')
-    end
-    return tostring(value)
-  elseif kind == 'boolean' then
-    return value and 'true' or 'false'
-  elseif kind == 'table' then
-    if value == codec.null or (next(value) == nil) then
-      if value == codec.null then
-        return 'null'
-      end
-      return '[]'
-    end
-    if is_array(value) then
-      local parts = {}
-      for index = 1, #value do
-        parts[index] = encode_value(value[index])
-      end
-      return '[' .. table.concat(parts, ',') .. ']'
-    end
-    local parts = {}
-    for key, member in pairs(value) do
-      if type(key) ~= 'string' then
-        error('cannot encode non-string object key')
-      end
-      parts[#parts + 1] = encode_string(key) .. ':' .. encode_value(member)
-    end
-    return '{' .. table.concat(parts, ',') .. '}'
-  end
-  error('cannot encode value of type ' .. kind)
-end
+codec.null = vim.NIL
 
 function codec.encode_line(value)
-  return encode_value(value) .. '\n'
+  return vim.json.encode(value) .. '\n'
 end
 
 function codec.decode_line(line)

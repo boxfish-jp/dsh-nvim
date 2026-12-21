@@ -100,9 +100,7 @@ end
 local common_ok, common_components = pcall(require, 'neo-tree.sources.common.components')
 local components = {}
 if common_ok and type(common_components) == 'table' then
-  for name, component in pairs(common_components) do
-    components[name] = component
-  end
+  components = vim.tbl_extend('force', components, common_components)
 end
 components.dsh_icon = dsh_icon
 neotree.components = components
@@ -158,10 +156,7 @@ local function to_nodes(entries, empty_name, limit_overrides)
     local limit = dir_limit(limit_overrides, dir.cwd)
     local total = #dir.children
     if total > limit then
-      local kept = {}
-      for i = 1, limit do
-        kept[i] = dir.children[i]
-      end
+      local kept = vim.list_slice(dir.children, 1, limit)
       kept[#kept + 1] = more_node(dir.cwd, total - limit)
       dir.children = kept
     end

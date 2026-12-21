@@ -12,11 +12,11 @@ const context = (overrides?: Partial<ServerContext>): ServerContext => ({
 
 describe('handle_message', () => {
   it('helloに版と橋名を返す', async () => {
-    const reply = await handle_message(make_request(1, 'hello', { client: 'dsh-nvim', version: 1 }), context())
+    const reply = await handle_message(make_request(1, 'hello', { client: 'dsh-nvim', version: 2 }), context())
     assert.deepEqual(reply, {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 },
     })
   })
 
@@ -39,7 +39,7 @@ describe('handle_message', () => {
   })
 
   it('helloのparams型違いにinvalid_paramsを返す', async () => {
-    const reply = await handle_message(make_request(3, 'hello', { client: 42, version: 1 }), context())
+    const reply = await handle_message(make_request(3, 'hello', { client: 42, version: 2 }), context())
     assert.equal(reply?.kind, 'response')
     assert.equal(
       reply?.kind === 'response' && 'error' in reply ? reply.error.code : undefined,

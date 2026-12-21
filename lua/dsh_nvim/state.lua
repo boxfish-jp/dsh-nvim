@@ -24,18 +24,10 @@ function state.get_session(mirror, session_id)
 end
 
 function state.open_session(mirror, session_id, items, revision, session_state, queue)
-  local copied = {}
-  for index, item in ipairs(items) do
-    copied[index] = item
-  end
-  local queued = {}
-  for index, item in ipairs(queue or {}) do
-    queued[index] = item
-  end
   mirror.open = {
     id = session_id,
-    items = copied,
-    queue = queued,
+    items = vim.list_slice(items),
+    queue = vim.list_slice(queue or {}),
     revision = revision,
     status = session_state.status,
     has_more = session_state.has_more,
@@ -51,11 +43,7 @@ function state.apply_queue(mirror, params)
   if mirror.open == nil or mirror.open.id ~= params.sessionId then
     return false
   end
-  local copied = {}
-  for index, item in ipairs(params.items) do
-    copied[index] = item
-  end
-  mirror.open.queue = copied
+  mirror.open.queue = vim.list_slice(params.items)
   return true
 end
 
@@ -65,20 +53,34 @@ end
 
 function state.apply_items(mirror, session_id, revision, change)
   if mirror.open == nil or mirror.open.id ~= session_id then
-    local total = 0
-    if change ~= nil and change.items ~= nil then
-      total = #change.items
-    end
-    return false, total
+    return false
   end
+  local items = mirror.open.items
+  local first
   if change.kind == 'replace' then
-    mirror.open.items = {}
+    items = {}
+    mirror.open.items = items
+    first = 1
+  elseif change.kind == 'patch' then
+    local from = change.from
+    if type(from) ~= 'number' or from < 0 or from % 1 ~= 0 then
+      return false
+    end
+    for index = #items, from + 1, -1 do
+      items[index] = nil
+    end
+    first = from + 1
+  else
+    first = #items + 1
   end
   for _, item in ipairs(change.items) do
-    mirror.open.items[#mirror.open.items + 1] = item
+    items[#items + 1] = item
   end
   mirror.open.revision = revision
-  return true, #change.items
+  if change.kind == 'append' and #change.items == 0 then
+    return false
+  end
+  return true, first
 end
 
 function state.apply_state(mirror, session_id, session_state)
@@ -134,21 +136,16 @@ function state.close_interaction(mirror, interaction_id)
     return nil
   end
   mirror.pending[interaction_id] = nil
-  for index, kept in ipairs(mirror.pending_order) do
-    if kept == interaction_id then
-      table.remove(mirror.pending_order, index)
-      break
-    end
-  end
+  mirror.pending_order = vim.tbl_filter(function(kept)
+    return kept ~= interaction_id
+  end, mirror.pending_order)
   return request
 end
 
 function state.pending_list(mirror)
-  local out = {}
-  for _, interaction_id in ipairs(mirror.pending_order) do
-    out[#out + 1] = mirror.pending[interaction_id]
-  end
-  return out
+  return vim.tbl_map(function(interaction_id)
+    return mirror.pending[interaction_id]
+  end, mirror.pending_order)
 end
 
 function state.pending_count(mirror)

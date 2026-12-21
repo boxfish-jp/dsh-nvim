@@ -181,9 +181,9 @@ describe('is_wire_id', () => {
 
 describe('negotiate_hello', () => {
   it('version一致でHelloResultを返す', () => {
-    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
+    const outcome = negotiate_hello({ client: 'dsh-nvim', version: 2 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
     assert.equal(outcome.ok, true)
-    assert.deepEqual(outcome.ok ? outcome.result : undefined, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 })
+    assert.deepEqual(outcome.ok ? outcome.result : undefined, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 })
   })
 
   it('version不一致でversion_mismatchを返す', () => {
@@ -193,7 +193,7 @@ describe('negotiate_hello', () => {
   })
 
   it('client空文字でinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello({ client: '', version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
+    const outcome = negotiate_hello({ client: '', version: 2 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
     assert.equal(outcome.ok, false)
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params)
   })
@@ -205,7 +205,7 @@ describe('negotiate_hello', () => {
   })
 
   it('配列のparamsでinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello([{ client: 'dsh-nvim', version: 1 }], { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
+    const outcome = negotiate_hello([{ client: 'dsh-nvim', version: 2 }], { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
     assert.equal(outcome.ok, false)
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params)
   })
@@ -217,7 +217,7 @@ describe('negotiate_hello', () => {
   })
 
   it('client欠如でinvalid_paramsを返す', () => {
-    const outcome = negotiate_hello({ version: 1 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
+    const outcome = negotiate_hello({ version: 2 }, { bridge: '0.1.0', dsh: '0.3.0-rc.1' })
     assert.equal(outcome.ok, false)
     assert.equal(outcome.ok ? undefined : outcome.error.code, ERROR_CODES.invalid_params)
   })
@@ -271,13 +271,13 @@ describe('make_notification', () => {
 
 describe('make_response', () => {
   it('resultのresponseを作れる', () => {
-    const response = make_response(1, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 })
+    const response = make_response(1, { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 })
     const outcome = parse_message({ jsonrpc: '2.0', id: response.id, result: response.result })
     assert.equal(outcome.ok, true)
     assert.deepEqual(outcome.ok ? outcome.message : undefined, {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 },
     })
   })
 
@@ -398,6 +398,20 @@ describe('is_items_change', () => {
     assert.equal(is_items_change({ kind: 'replace', items: [] }), true)
   })
 
+  it('fromを持つpatchを通す', () => {
+    assert.equal(is_items_change({ kind: 'patch', from: 0, items: [] }), true)
+    assert.equal(
+      is_items_change({ kind: 'patch', from: 3, items: [{ kind: 'user', id: 'u1', seq: 1, text: 'hi' }] }),
+      true,
+    )
+  })
+
+  it('patchのfromが不正なら落とす', () => {
+    assert.equal(is_items_change({ kind: 'patch', from: -1, items: [] }), false)
+    assert.equal(is_items_change({ kind: 'patch', from: 1.5, items: [] }), false)
+    assert.equal(is_items_change({ kind: 'patch', from: '1', items: [] }), false)
+  })
+
   it('kind不正とitem不正を落とす', () => {
     assert.equal(is_items_change({ kind: 'patch', items: [] }), false)
     assert.equal(is_items_change({ kind: 'append', items: [{ kind: 'user', id: 'u1' }] }), false)
@@ -407,7 +421,7 @@ describe('is_items_change', () => {
 
 describe('hello往復', () => {
   it('helloのrequestからHelloResultのresponseを作れる', () => {
-    const hello = make_request(1, 'hello', { client: 'dsh-nvim', version: 1 })
+    const hello = make_request(1, 'hello', { client: 'dsh-nvim', version: 2 })
     const parsed = parse_message({ jsonrpc: '2.0', id: hello.id, method: hello.method, params: hello.params })
     assert.equal(parsed.ok, true)
     const hello_params: unknown = parsed.ok && parsed.message.kind === 'request' ? parsed.message.params : undefined
@@ -417,7 +431,7 @@ describe('hello往復', () => {
     assert.deepEqual(hello_response, {
       kind: 'response',
       id: 1,
-      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 1 },
+      result: { bridge: '0.1.0', dsh: '0.3.0-rc.1', version: 2 },
     })
   })
 

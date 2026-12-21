@@ -37,13 +37,13 @@ function bridge.open(options, on_ready)
     on_ready(start_error or 'bridge を起動できませんでした')
     return
   end
-  handle.request('hello', { client = 'dsh-nvim', version = 1 }, function(err, result)
+  handle.request('hello', { client = 'dsh-nvim', version = 2 }, function(err, result)
     if err ~= nil then
       handle.close()
       on_ready('hello に失敗しました: ' .. err.message)
       return
     end
-    if type(result) ~= 'table' or result.version ~= 1 then
+    if type(result) ~= 'table' or result.version ~= 2 then
       handle.close()
       on_ready('wire version が合いません')
       return

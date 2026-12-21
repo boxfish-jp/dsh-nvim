@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionEventChange, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { describe, it } from 'vitest'
 import {
   create_session_feed,
@@ -8,6 +9,7 @@ import {
   window_turn_state,
 } from '../../src/runtime/session_feed.ts'
 import type { SessionItemsParams, SessionStateView } from '../../src/wire/protocol.ts'
+import { project_entries } from '../../src/view/transcript.ts'
 import {
   assistant_event,
   assistant_usage_event,
@@ -24,14 +26,48 @@ import {
   user_event,
 } from '../support/events.ts'
 
+const change_between = (
+  previous: readonly SessionEventLikeEntry[],
+  next: readonly SessionEventLikeEntry[],
+): SessionEventChange => {
+  if (next.length >= previous.length && previous.every((entry, at) => next[at] === entry)) {
+    return { kind: 'append', entries: next.slice(previous.length) }
+  }
+  if (
+    next.length >= previous.length &&
+    previous.every((entry, at) => next[next.length - previous.length + at] === entry)
+  ) {
+    return { kind: 'prepend', entries: next.slice(0, next.length - previous.length) }
+  }
+  return { kind: 'replace', entries: next }
+}
+
 const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1, has_more = false) => {
   let entries_value = entries
   let revision_value = revision
   let has_more_value = has_more
+  let change_value: SessionEventChange = { kind: 'replace', entries: entries_value }
   const listeners = new Set<() => void>()
+  const publish_with = (
+    change: SessionEventChange,
+    next: readonly SessionEventLikeEntry[],
+    next_revision: number,
+    next_has_more: boolean,
+  ) => {
+    change_value = change
+    entries_value = next
+    revision_value = next_revision
+    has_more_value = next_has_more
+    for (const listener of [...listeners]) listener()
+  }
   return {
     source: {
-      getSnapshot: () => ({ entries: entries_value, hasMore: has_more_value, revision: revision_value }),
+      getSnapshot: () => ({
+        entries: entries_value,
+        hasMore: has_more_value,
+        revision: revision_value,
+        change: change_value,
+      }),
       subscribe: (listener: () => void) => {
         listeners.add(listener)
         return () => {
@@ -40,10 +76,15 @@ const source_with = (entries: readonly SessionEventLikeEntry[], revision = 1, ha
       },
     },
     publish: (next: readonly SessionEventLikeEntry[], next_revision: number, next_has_more = has_more_value) => {
-      entries_value = next
-      revision_value = next_revision
-      has_more_value = next_has_more
-      for (const listener of [...listeners]) listener()
+      publish_with(change_between(entries_value, next), next, next_revision, next_has_more)
+    },
+    publish_settle: (next: readonly SessionEventLikeEntry[], next_revision: number, attempt_id: string) => {
+      publish_with(
+        { kind: 'settle-assistant', attemptId: LlmAttemptId(attempt_id) },
+        next,
+        next_revision,
+        has_more_value,
+      )
     },
     count: () => listeners.size,
   }
@@ -98,15 +139,31 @@ describe('create_session_feedの追従', () => {
     feed.dispose()
   })
 
-  it('行の無い先頭追加は空のappendで送る', () => {
+  it('live行の伸びをpatchで送る', () => {
+    const base = [durable(turn_start(1, 0)), durable(user_event(2, 'hi'))]
+    const feeder = source_with(base, 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    feed.read()
+    feeder.publish([...base, live_chunk(3.5, 'a1', { type: 'text-delta', index: 0, text: 'he' })], 2)
+    feeder.publish([...base, live_chunk(3.5, 'a1', { type: 'text-delta', index: 0, text: 'llo' })], 3)
+    assert.equal(seen.items.length, 2)
+    const change = seen.items[1]?.change
+    assert.equal(change?.kind, 'patch')
+    assert.equal(change?.kind === 'patch' && change.from, 1)
+    assert.equal(change?.kind === 'patch' && change.items.length, 1)
+    assert.equal(change?.kind === 'patch' && change.items[0]?.id, 'live:a1')
+    feed.dispose()
+  })
+
+  it('行の無い先頭追加は送らない', () => {
     const base = [durable(user_event(2, 'hi'))]
     const feeder = source_with(base, 1)
     const seen = sinks_with()
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([durable(turn_start(1, 0)), ...base], 2)
-    assert.equal(seen.items.length, 1)
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    assert.equal(seen.items.length, 0)
     feed.dispose()
   })
 
@@ -134,16 +191,14 @@ describe('create_session_feedの追従', () => {
     feed.dispose()
   })
 
-  it('変化が無くても版を送る', () => {
+  it('変化が無ければ送らない', () => {
     const base = [durable(user_event(2, 'hi'))]
     const feeder = source_with(base, 1)
     const seen = sinks_with()
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
-    assert.equal(seen.items[0]?.revision, 2)
-    assert.deepEqual(seen.items[0]?.change, { kind: 'append', items: [] })
+    assert.equal(seen.items.length, 0)
     feed.dispose()
   })
 
@@ -173,15 +228,34 @@ describe('create_session_feedの追従', () => {
     assert.equal(items?.[0]?.kind, 'tool')
     feed.dispose()
   })
+
+  it('settle-assistantでlive行が確定行に置き換わる', () => {
+    const head = durable(turn_start(1, 0))
+    const asked = durable(user_event(2, 'hi'))
+    const live = live_chunk(2.5, 'a1', { type: 'text-delta', index: 0, text: 'typing' })
+    const feeder = source_with([head, asked, live], 1)
+    const seen = sinks_with()
+    const feed = create_session_feed('s1', feeder.source, seen.sinks)
+    const before = feed.read().items
+    const settled = [head, asked, durable(assistant_event(3, [text_block('typed')]))]
+    feeder.publish_settle(settled, 2, 'a1')
+    assert.equal(seen.items.length, 1)
+    const change = seen.items[0]?.change
+    assert.equal(change?.kind, 'patch')
+    const applied = change?.kind === 'patch' ? [...before.slice(0, change.from), ...change.items] : []
+    assert.deepEqual(applied, project_entries(settled))
+    feed.dispose()
+  })
 })
 
 describe('create_session_feedの遅延読み', () => {
   it('構築時には窓を読まない', () => {
     let calls = 0
+    const change: SessionEventChange = { kind: 'replace', entries: [] }
     const source = {
       getSnapshot: () => {
         calls += 1
-        return { entries: [], hasMore: false, revision: 1 }
+        return { entries: [], hasMore: false, revision: 1, change }
       },
       subscribe: (_listener: () => void) => () => {},
     }
@@ -371,7 +445,7 @@ describe('create_session_feedの状態通知', () => {
     const feed = create_session_feed('s1', feeder.source, seen.sinks)
     feed.read()
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items.length, 0)
     assert.deepEqual(seen.states, [])
     feed.dispose()
   })

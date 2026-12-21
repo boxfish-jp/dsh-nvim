@@ -126,10 +126,10 @@ local function on_notification(method, params)
     if type(params.sessionId) ~= 'string' or type(params.change) ~= 'table' or type(params.change.items) ~= 'table' then
       return
     end
-    local ok = state.apply_items(mirror, params.sessionId, params.revision, params.change)
-    if ok and mirror.open ~= nil and params.sessionId == mirror.open.id then
+    local changed, first = state.apply_items(mirror, params.sessionId, params.revision, params.change)
+    if changed and mirror.open ~= nil and params.sessionId == mirror.open.id then
       local bufnr = ui.ensure_buffer(buffers, mirror.open.id)
-      ui.render(bufnr, mirror.open.items)
+      ui.render_from(bufnr, mirror.open.items, first)
       for _, winid in ipairs(vim.fn.win_findbuf(bufnr)) do
         ui.apply_folds(winid)
       end
@@ -241,11 +241,7 @@ function init.config()
 end
 
 local function notify_connected()
-  local snapshot = {}
-  for i, listener in ipairs(connection_listeners) do
-    snapshot[i] = listener
-  end
-  for _, listener in ipairs(snapshot) do
+  for _, listener in ipairs(vim.list_slice(connection_listeners)) do
     local ok, err = pcall(listener)
     if not ok then
       ui.show_error(tostring(err))
@@ -264,23 +260,23 @@ local log_labels = {
 }
 
 local function trimmed_line(line)
-  local trimmed = line:match('^%s*(.-)%s*$') or ''
+  local trimmed = vim.trim(line)
   for _ = 1, 3 do
     if trimmed:sub(1, 9) ~= 'dsh-nvim:' then
       break
     end
-    trimmed = trimmed:sub(10):match('^%s*(.-)%s*$') or ''
+    trimmed = vim.trim(trimmed:sub(10))
   end
   for _, label in ipairs(log_labels) do
     local prefix = label .. ':'
     if trimmed:sub(1, #prefix) == prefix then
-      trimmed = trimmed:sub(#prefix + 1):match('^%s*(.-)%s*$') or ''
+      trimmed = vim.trim(trimmed:sub(#prefix + 1))
       break
     end
   end
   local class_message = trimmed:match('^[A-Z][A-Za-z]*Error:%s*(.+)$') or trimmed:match('^Error:%s*(.+)$')
   if class_message ~= nil then
-    trimmed = class_message:match('^%s*(.-)%s*$') or ''
+    trimmed = vim.trim(class_message)
   end
   return trimmed
 end
@@ -392,12 +388,14 @@ function init.on_connected(fn)
       return
     end
     active = false
-    for i, listener in ipairs(connection_listeners) do
-      if listener == fn then
-        table.remove(connection_listeners, i)
-        return
+    local removed = false
+    connection_listeners = vim.tbl_filter(function(listener)
+      if removed or listener ~= fn then
+        return true
       end
-    end
+      removed = true
+      return false
+    end, connection_listeners)
   end
 end
 
@@ -548,10 +546,9 @@ function init.sessions(callback)
         session.pending_icon = init.pending_icon(session_id)
       end
     end
-    local entries = {}
-    for _, session_id in ipairs(mirror.order) do
-      entries[#entries + 1] = mirror.sessions[session_id]
-    end
+    local entries = vim.tbl_map(function(session_id)
+      return mirror.sessions[session_id]
+    end, mirror.order)
     callback(entries)
   end)
   return true
@@ -562,12 +559,12 @@ function init.list()
     if err ~= nil then
       return
     end
-    local visible = {}
-    for _, entry in ipairs(entries) do
-      if entry.origin ~= 'subagent' then
-        visible[#visible + 1] = entry
-      end
-    end
+    local visible = vim
+      .iter(entries)
+      :filter(function(entry)
+        return entry.origin ~= 'subagent'
+      end)
+      :totable()
     ui.show_sessions(visible, function(choice)
       if choice ~= nil then
         init.open(choice.id)
@@ -600,12 +597,9 @@ function init.new_session(cwd)
       ui.show_error('パスが文字列ではありません')
       return
     end
-    local trimmed = cwd:match('^%s*(.-)%s*$') or ''
+    local trimmed = vim.trim(cwd)
     if trimmed ~= '' then
-      local abs = vim.fn.fnamemodify(trimmed, ':p')
-      while #abs > 1 and abs:sub(-1) == '/' do
-        abs = abs:sub(1, -2)
-      end
+      local abs = vim.fs.normalize(vim.fn.fnamemodify(trimmed, ':p'))
       if vim.fn.isdirectory(abs) ~= 1 then
         if vim.fn.filereadable(abs) == 1 then
           ui.show_error('ディレクトリではありません: ' .. abs)

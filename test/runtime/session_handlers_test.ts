@@ -6,7 +6,11 @@ import {
   type SessionStateView,
   type WireResponse,
 } from '../../src/wire/protocol.ts'
-import type { ProjectionsFace, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  ProjectionsFace,
+  SessionEventChange,
+  SessionEventLikeEntry,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -27,6 +31,8 @@ import {
   user_event,
 } from '../support/events.ts'
 
+const empty_change: SessionEventChange = { kind: 'append', entries: [] }
+
 const window_of = (window?: {
   readonly hasMore?: boolean
   readonly revision?: number
@@ -35,7 +41,7 @@ const window_of = (window?: {
   entries: window?.entries ?? [],
   hasMore: window?.hasMore ?? false,
   revision: window?.revision ?? 1,
-  change: { kind: 'append', entries: [] },
+  change: empty_change,
 })
 
 const face_with = (overrides?: Partial<SessionView>): SessionView => ({
@@ -80,13 +86,14 @@ const binding_from_source = (face: SessionView, eventSource: SessionLink['eventS
 const growing_window = (pages: readonly (readonly SessionEventLikeEntry[])[]) => {
   let loaded = 0
   let entries: readonly SessionEventLikeEntry[] = pages[0] ?? []
+  let change: SessionEventChange = { kind: 'replace', entries }
   const listeners = new Set<() => void>()
   const notify = (): void => {
     for (const listener of listeners) listener()
   }
   return {
     source: {
-      getSnapshot: () => ({ entries, hasMore: loaded < pages.length - 1, revision: loaded + 1 }),
+      getSnapshot: () => ({ entries, hasMore: loaded < pages.length - 1, revision: loaded + 1, change }),
       subscribe: (listener: () => void) => {
         listeners.add(listener)
         return () => {
@@ -96,11 +103,14 @@ const growing_window = (pages: readonly (readonly SessionEventLikeEntry[])[]) =>
     },
     load_older: async (): Promise<void> => {
       loaded += 1
-      entries = [...(pages[loaded] ?? []), ...entries]
+      const older = pages[loaded] ?? []
+      entries = [...older, ...entries]
+      change = { kind: 'prepend', entries: older }
       notify()
     },
     replace: (next: readonly SessionEventLikeEntry[]): void => {
       entries = next
+      change = { kind: 'replace', entries: next }
       notify()
     },
     loaded: (): number => loaded,
@@ -1983,10 +1993,16 @@ describe('窓購読の通知', () => {
   const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
     let entries_value = entries
     let revision_value = revision
+    let change_value: SessionEventChange = { kind: 'replace', entries }
     const listeners = new Set<() => void>()
     return {
       source: {
-        getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
+        getSnapshot: () => ({
+          entries: entries_value,
+          hasMore: false,
+          revision: revision_value,
+          change: change_value,
+        }),
         subscribe: (listener: () => void) => {
           listeners.add(listener)
           return () => {
@@ -1995,6 +2011,7 @@ describe('窓購読の通知', () => {
         },
       },
       publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
+        change_value = { kind: 'append', entries: next.slice(entries_value.length) }
         entries_value = next
         revision_value = next_revision
         for (const listener of [...listeners]) listener()
@@ -2072,10 +2089,16 @@ describe('窓購読の状態通知', () => {
   const live_source_with = (entries: readonly SessionEventLikeEntry[], revision = 1) => {
     let entries_value = entries
     let revision_value = revision
+    let change_value: SessionEventChange = { kind: 'replace', entries }
     const listeners = new Set<() => void>()
     return {
       source: {
-        getSnapshot: () => ({ entries: entries_value, hasMore: false, revision: revision_value }),
+        getSnapshot: () => ({
+          entries: entries_value,
+          hasMore: false,
+          revision: revision_value,
+          change: change_value,
+        }),
         subscribe: (listener: () => void) => {
           listeners.add(listener)
           return () => {
@@ -2084,6 +2107,7 @@ describe('窓購読の状態通知', () => {
         },
       },
       publish: (next: readonly SessionEventLikeEntry[], next_revision: number) => {
+        change_value = { kind: 'append', entries: next.slice(entries_value.length) }
         entries_value = next
         revision_value = next_revision
         for (const listener of [...listeners]) listener()
@@ -2149,7 +2173,7 @@ describe('窓購読の状態通知', () => {
     const base = [durable(user_event(2, 'hi'))]
     const { feeder, handlers, seen } = await opened_with(base)
     feeder.publish([...base], 2)
-    assert.equal(seen.items.length, 1)
+    assert.equal(seen.items.length, 0)
     assert.deepEqual(seen.states, [])
     await handlers['session.release']!('2', { sessionId: 's1' })
   })
