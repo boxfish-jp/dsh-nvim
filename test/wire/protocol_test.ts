@@ -350,6 +350,38 @@ describe('is_transcript_item', () => {
     assert.equal(is_transcript_item({ kind: 'thinking', id: 'k1', seq: 6, text: 'hmm', streaming: 'yes' }), false)
   })
 
+  it('assistantのturnEndedAtに安全な整数を通す', () => {
+    assert.equal(
+      is_transcript_item({
+        kind: 'assistant',
+        id: 'a1',
+        seq: 3,
+        text: 'yo',
+        streaming: false,
+        turnEndedAt: 1700000000000,
+      }),
+      true,
+    )
+  })
+
+  it('assistantのturnEndedAtに文字列や安全な整数でない数を落とす', () => {
+    for (const turnEndedAt of [
+      '1700000000000',
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      1e300,
+      1.5,
+      null,
+      {},
+    ]) {
+      assert.equal(
+        is_transcript_item({ kind: 'assistant', id: 'a1', seq: 3, text: 'yo', streaming: false, turnEndedAt }),
+        false,
+      )
+    }
+  })
+
   it('toolのtitleは文字列なら通し非文字列を落とす', () => {
     assert.equal(
       is_transcript_item({

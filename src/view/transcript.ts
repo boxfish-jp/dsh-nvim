@@ -168,6 +168,19 @@ const notice_item = (seq: number, level: 'info' | 'warn' | 'error', text: string
   text,
 })
 
+const last_turn_start_before = (
+  entries: readonly SessionEventLikeEntry[],
+  before: number,
+): { turn: number; seq: number } | undefined => {
+  for (let index = before - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry === undefined || entry.type !== 'event') continue
+    const event = entry.event
+    if (event.type === 'turn/start') return { turn: event.data.turn, seq: event.seq }
+  }
+  return undefined
+}
+
 type ProjectionState = {
   items: TranscriptItem[]
   tools: ToolIndex
@@ -344,6 +357,13 @@ const fold_entries = (state: ProjectionState, entries: readonly SessionEventLike
         break
       }
       case 'turn/end': {
+        const last = items[items.length - 1]
+        if (last !== undefined && last.kind === 'assistant') {
+          const started = last_turn_start_before(entries, index)
+          if (started === undefined || (started.turn === event.data.turn && last.seq > started.seq)) {
+            items[items.length - 1] = { ...last, turnEndedAt: event.time }
+          }
+        }
         const reason = event.data.reason
         if (reason.kind === 'aborted') {
           items.push(notice_item(event.seq, 'warn', 'turn interrupted'))

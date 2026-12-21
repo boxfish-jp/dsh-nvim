@@ -37,6 +37,7 @@ describe('highlights', function()
       'DshNvimPanelError',
       'DshNvimThinking',
       'DshNvimStreaming',
+      'DshNvimAssistantTime',
     }) do
       check_eq(vim.fn.hlexists(group), 1)
     end

@@ -901,6 +901,46 @@ describe('ui.render', function()
   end)
 end)
 
+describe('ui.render assistant time', function()
+  local ended_at = os.time({ year = 2026, month = 3, day = 4, hour = 9, min = 5, sec = 0 }) * 1000
+
+  local function is_clock_line(line)
+    return line:match('^ %d%d:%d%d$') ~= nil
+      or line:match('^ %d%d/%d%d %d%d:%d%d$') ~= nil
+      or line:match('^ %d%d%d%d/%d%d/%d%d %d%d:%d%d$') ~= nil
+  end
+
+  it('assistantの後に終了時刻を別の行で描く', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'done', streaming = false, turnEndedAt = ended_at },
+    })
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    check_eq(#lines, 2)
+    check_eq(lines[1]:match('^%s*(.-)%s*$'), 'done')
+    check_true(is_clock_line(lines[2]))
+    check_eq(vim.b[bufnr].dsh_line_kinds, { 'other', 'other' })
+  end)
+
+  it('終了時刻の行をassistant時刻のハイライトでmarkする', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'done', streaming = false, turnEndedAt = ended_at },
+    })
+    local marks = transcript_marks(bufnr)
+    check_eq(#marks, 1)
+    check_eq(marks[1].group, 'DshNvimAssistantTime')
+    local clock_line = vim.api.nvim_buf_get_lines(bufnr, 1, 2, false)[1]
+    check_eq(marked_text(bufnr, marks[1]), clock_line:sub(2))
+  end)
+
+  it('turnEndedAtが無ければ時刻の行を足さない', function()
+    local bufnr = rendered({
+      { kind = 'assistant', id = 'a1', seq = 1, text = 'done', streaming = false },
+    })
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { ' done' })
+    check_eq(transcript_marks(bufnr), {})
+  end)
+end)
+
 describe('ui.render transcript marks', function()
   it('thinking見出しとstreamingの…に色を付ける', function()
     local bufnr = rendered({

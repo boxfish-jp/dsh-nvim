@@ -212,6 +212,8 @@ search・write・edit・code で、それ以外のツールはツール名を出
 長い要約は表示幅200セルで切り詰め、末尾に…を付けます。
 履歴のツール実行と推論は畳まれており、履歴上で Enter すると開閉します。
 出力時は最下部へ追従します。末尾から離れるように上へスクロールすると止まり、末尾が見える位置へ戻ると再開します。
+ターンの最後が応答なら、その応答の下に終了時刻が1行で出ます。
+今日は HH:MM、同じ年なら MM/DD HH:MM、それ以外は YYYY/MM/DD HH:MM です。
 `nix run .#full` では `<leader>c`（space+c）でも開閉します。
 `nix run .#full` では Ctrl+h/j/k/l で窓を移動します。
 チャットの窓は `<C-j>` / `<C-k>` で上下に移動できます。並びは上から
@@ -245,7 +247,8 @@ vim.ui.select / vim.ui.input 自体は上書きしません。
 cursorline で示します。
 
 履歴は行の種別に応じて色を付けます。対象は thinking の見出し、tool の
-見出しと状態（done / running / error）、notice のレベル、生成中の「…」です。
+見出しと状態（done / running / error）、notice のレベル、生成中の「…」、
+ターンの終了時刻です。
 行の文字と折りたたみの種別は変えません。
 
 ==============================================================================
@@ -402,6 +405,7 @@ DshNvimNoticeWarn     warn の notice。既定は DiagnosticWarn。
 DshNvimNoticeError    error の notice。既定は DiagnosticError。
 DshNvimThinking       thinking の見出し。既定は Comment の色で italic。
 DshNvimStreaming      生成中の「…」。既定は Comment の色で italic。
+DshNvimAssistantTime  ターンの終了時刻。既定は Comment。
 DshNvimWinbarNormal   winbar の地。既定は WinBar。
 DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
 DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
