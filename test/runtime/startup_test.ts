@@ -11,6 +11,8 @@ import type {
   WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionReadAction, SessionReadFrame } from '@deepseek-ai/dsh-client-ui-session-status/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
   create_workspace_resolver,
   resolve_startup,
@@ -22,7 +24,8 @@ import {
   type BridgeRuntime,
   type WorkspaceListSnapshot,
 } from '../../src/runtime/startup.ts'
-import type { SessionCatalog } from '../../src/runtime/session_handlers.ts'
+import type { SessionCatalog, SessionRetainer } from '../../src/runtime/session_handlers.ts'
+import type { SessionReadRemote } from '../../src/runtime/session_read.ts'
 import type { StdinLike } from '../../src/main.ts'
 import type { ApprovalListener, QuestionListener } from '../../src/interactions/broker.ts'
 import { is_record } from '../../src/wire/protocol.ts'
@@ -143,6 +146,7 @@ const io_with = (argv: readonly string[]) => {
 const runtime_with = (overrides?: {
   sessions?: SessionCatalog
   workspaces?: IWorkspaces
+  sessionStatus?: SessionReadRemote
   closed?: () => void
   readied?: () => void
 }) => {
@@ -153,6 +157,7 @@ const runtime_with = (overrides?: {
   const runtime: BridgeRuntime = {
     sessions: overrides?.sessions ?? sessions_with(),
     workspaces: overrides?.workspaces ?? workspaces_with(),
+    ...(overrides?.sessionStatus === undefined ? {} : { sessionStatus: overrides.sessionStatus }),
     remote: {
       $on: (
         event: 'approval/request' | 'user-questions/request',
@@ -191,6 +196,71 @@ const runtime_with = (overrides?: {
     closed: () => closed,
     readied: () => readied,
   }
+}
+
+const read_remote_with = () => {
+  const marks: Array<{ readonly sessionId: string; readonly action: SessionReadAction }> = []
+  let signal: AbortSignal | undefined
+  let disposed = false
+  let pushed: ((frame: SessionReadFrame) => void) | undefined
+  const remote: SessionReadRemote = {
+    follow: (given) => {
+      signal = given
+      return {
+        dispose: () => {
+          disposed = true
+        },
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise<IteratorResult<SessionReadFrame>>((resolve) => {
+              pushed = (frame) => {
+                resolve({ done: false, value: frame })
+              }
+            }),
+        }),
+      }
+    },
+    mark: async (sessionId, action) => {
+      marks.push({ sessionId, action })
+    },
+  }
+  return {
+    remote,
+    push: (frame: SessionReadFrame): void => pushed?.(frame),
+    signal: (): AbortSignal | undefined => signal,
+    disposed: (): boolean => disposed,
+    marks,
+  }
+}
+
+const read_state = (values: {
+  readonly sessionId: string
+  readonly completedTurn: number
+  readonly readTurn?: number
+  readonly manualUnread?: boolean
+}) => ({
+  sessionId: values.sessionId as SessionId,
+  completedTurn: values.completedTurn,
+  failed: false,
+  readTurn: values.readTurn ?? 0,
+  manualUnread: values.manualUnread ?? false,
+})
+
+const reference_with = (): SessionRetainer => {
+  const binding = {
+    sessionId: 's1',
+    session: {
+      projections: {
+        faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
+      },
+    },
+    eventSource: {
+      getSnapshot: () => ({ entries: [], hasMore: false, revision: 1, change: { kind: 'replace', entries: [] } }),
+      subscribe: () => () => {},
+    },
+  }
+  const link = binding as unknown as SessionRetainer['binding']
+  return { sessionId: 's1', binding: link, ready: Promise.resolve(link), release: () => {} }
 }
 
 const hooks_with = (parts: ReturnType<typeof runtime_with>, exchanged?: { endpoint?: unknown; cookie?: unknown }) => {
@@ -457,6 +527,57 @@ describe('start_bridge', () => {
     send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' })
     await flush()
     assert.equal(listeners, 0)
+  })
+
+  it('未読の変化をsession.unreadへ流し終了で止める', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc'])
+    const read = read_remote_with()
+    await start_bridge(parts.io, hooks_with(runtime_with({ sessionStatus: read.remote })))
+    read.push({ type: 'baseline', items: [] })
+    await flush()
+    assert.deepEqual(replies_of(parts.lines), [
+      { kind: 'notification', method: 'session.unread', params: { type: 'baseline', unread: [] } },
+    ])
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' })
+    await flush()
+    assert.equal(read.disposed(), true)
+    assert.equal(read.signal()?.aborted, true)
+  })
+
+  it('session.openで開いたセッションをreadにする', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc'])
+    const read = read_remote_with()
+    const sessions = sessions_with({ retain: () => reference_with() })
+    await start_bridge(parts.io, hooks_with(runtime_with({ sessions, sessionStatus: read.remote })))
+    read.push({ type: 'baseline', items: [read_state({ sessionId: 's1', completedTurn: 2 })] })
+    await flush()
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 1, method: 'session.open', params: { sessionId: 's1' } })
+    await flush()
+    assert.deepEqual(read.marks, [{ sessionId: 's1', action: { type: 'read', throughTurn: 2 } }])
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' })
+    await flush()
+  })
+
+  it('activityの失敗でもsession.openのreadを届ける', async () => {
+    const parts = io_with(['node', 'dsh-nvim', 'http://127.0.0.1:1/connect?token=abc'])
+    const read = read_remote_with()
+    const sessions: SessionCatalog = {
+      ...sessions_with({ retain: () => reference_with() }),
+      list: {
+        getSnapshot: () => {
+          throw new Error('list exploded')
+        },
+        subscribe: () => () => {},
+      },
+    }
+    await start_bridge(parts.io, hooks_with(runtime_with({ sessions, sessionStatus: read.remote })))
+    read.push({ type: 'baseline', items: [read_state({ sessionId: 's1', completedTurn: 2 })] })
+    await flush()
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 1, method: 'session.open', params: { sessionId: 's1' } })
+    await flush()
+    assert.deepEqual(read.marks, [{ sessionId: 's1', action: { type: 'read', throughTurn: 2 } }])
+    send(parts.io, parts.listeners, { jsonrpc: '2.0', id: 9, method: 'shutdown' })
+    await flush()
   })
 
   it('作業場所に一致するWorkspaceでセッションを作る', { timeout: 5000 }, async () => {

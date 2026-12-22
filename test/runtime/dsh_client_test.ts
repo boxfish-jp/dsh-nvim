@@ -141,6 +141,7 @@ describe('boot_runtime', () => {
       assert.equal(namespaces.has('commands'), true)
       assert.equal(namespaces.has('subagents'), true)
       assert.equal(namespaces.has('workspace'), true)
+      assert.equal(namespaces.has('sessionStatus'), true)
       await runtime.sessions.refresh()
       assert.equal(runtime.sessions.list.getSnapshot().phase, 'pending')
     } finally {

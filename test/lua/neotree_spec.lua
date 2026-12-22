@@ -286,10 +286,10 @@ describe('neotree to_nodes', function()
 end)
 
 describe('neotree icon', function()
-  local function fake_node(node_type, expanded, status)
+  local function fake_node(node_type, expanded, status, unread)
     return {
       type = node_type,
-      extra = status ~= nil and { status = status } or nil,
+      extra = (status ~= nil or unread ~= nil) and { status = status, unread = unread } or nil,
       is_expanded = function(_self)
         return expanded == true
       end,
@@ -305,9 +305,19 @@ describe('neotree icon', function()
     check_eq(icon.text, '\239\129\188 ')
     check_eq(icon.highlight, 'NeoTreeDirectoryIcon')
   end)
-  it('実行中のセッションは黒丸の印を出す', function()
+  it('実行中のセッションはスピナーの印を出す', function()
     local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'busy'), {})
+    check_eq(icon.text, '⠋ ')
+    check_eq(icon.highlight, 'DshNvimSessionBusy')
+  end)
+  it('未読のセッションは塗りつぶし丸の印を出す', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'idle', true), {})
     check_eq(icon.text, '● ')
+    check_eq(icon.highlight, 'DshNvimSessionUnread')
+  end)
+  it('実行中は未読より優先する', function()
+    local icon = neotree.components.dsh_icon({}, fake_node('dsh_session', false, 'busy', true), {})
+    check_eq(icon.text, '⠋ ')
     check_eq(icon.highlight, 'DshNvimSessionBusy')
   end)
   it('待機中のセッションは白丸の印を出す', function()
@@ -342,11 +352,12 @@ describe('neotree icon', function()
   end)
   it('セッション行の状態を運ぶ', function()
     local nodes = neotree.to_nodes({
-      { id = 's1', title = '一つ目', status = 'busy', cwd = '/home/u/a' },
+      { id = 's1', title = '一つ目', status = 'busy', unread = true, cwd = '/home/u/a' },
     })
     local row = nodes[1].children[1].children[1]
     check_true(type(row.extra) == 'table')
     check_eq(row.extra.status, 'busy')
+    check_eq(row.extra.unread, true)
     check_eq(row.type, 'dsh_session')
   end)
   it('行のrendererに印の部品が入る', function()

@@ -110,7 +110,7 @@ local function session_node(entry, cwd)
     id = entry.id or entry.sessionId or '?',
     name = ui.session_label(entry, false),
     type = 'dsh_session',
-    extra = { status = entry.status, pending_icon = entry.pending_icon, cwd = cwd },
+    extra = { status = entry.status, pending_icon = entry.pending_icon, unread = entry.unread, cwd = cwd },
   }
 end
 

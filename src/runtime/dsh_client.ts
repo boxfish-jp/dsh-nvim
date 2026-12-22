@@ -15,6 +15,7 @@ import {
   installConnection,
   type RpcFetch,
 } from '@deepseek-ai/dsh-client-connection/client'
+import session_status_remote from '@deepseek-ai/dsh-client-ui-session-status/remote'
 import commands_remote from '@deepseek-ai/dsh-commands/remote'
 import permission_remote from '@deepseek-ai/dsh-permission-presets/remote'
 import subagents_remote from '@deepseek-ai/dsh-subagent/remote'
@@ -152,6 +153,7 @@ export const boot_runtime = async (options: BootOptions): Promise<DshRuntime> =>
     await remote.$mount(permission_remote)
     await remote.$mount(subagents_remote)
     await remote.$mount(job_remote)
+    await remote.$mount(session_status_remote).catch(() => undefined)
     await ctx.plugin({ inject: inject_file_upload, apply: apply_file_upload })
     await ctx.plugin({ inject: inject_session_controller, apply: apply_session_controller })
     const sessions = await wait_for(

@@ -1884,10 +1884,92 @@ describe('init sessions', function()
       end)
       check_eq(requests, { { method = 'sessions.list', params = nil } })
       check_eq(got, {
-        { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj' },
-        { id = 's2', title = 'U', status = 'busy' },
+        { id = 's1', title = 'T', status = 'idle', cwd = '/home/u/proj', unread = false },
+        { id = 's2', title = 'U', status = 'busy', unread = false },
       })
       check_eq(selected, 0)
+    end)
+  end)
+  it('unread通知をentriesのunreadに反映する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, {
+                  sessions = {
+                    { id = 's1', title = 'T', status = 'idle' },
+                    { id = 's2', title = 'U', status = 'idle' },
+                  },
+                })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('session.unread', { type = 'baseline', unread = { 's1' } })
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(got[1].unread, true)
+      check_eq(got[2].unread, false)
+      bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = false })
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(got[1].unread, false)
+    end)
+  end)
+  it('不正なunread通知はunreadに反映しない', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'sessions.list' then
+                callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = 'yes' })
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(got[1].unread, false)
+    end)
+  end)
+  it('hello前のunread baselineも保持する', function()
+    with_stubs({}, nil, function()
+      local fresh = fresh_init()
+      bridge_responses = { { defer = true } }
+      fresh.connect('http://x/?token=t')
+      bridge_options.on_notification('session.unread', { type = 'baseline', unread = { 's1' } })
+      pending_ready[1](nil, {
+        request = function(method, params, callback)
+          if method == 'sessions.list' then
+            callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
+          end
+        end,
+        close = function() end,
+      })
+      local got = nil
+      fresh.sessions(function(entries)
+        got = entries
+      end)
+      check_eq(got[1].unread, true)
     end)
   end)
   it('応答失敗では理由を渡す', function()
@@ -3192,6 +3274,61 @@ describe('init pending と neo-tree 読み直し', function()
           })
           check_eq(refresh_calls(), 1)
         end)
+      end)
+    end)
+  end)
+
+  it('unread通知でneotreeを1回だけ読み直す', function()
+    with_stubs({}, nil, function()
+      with_neotree_refresh_counter(function(refresh_calls)
+        local fresh = fresh_init()
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
+        fresh.connect('http://x/?token=t')
+        bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = true })
+        check_eq(refresh_calls(), 1)
+        bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = true })
+        check_eq(refresh_calls(), 1)
+        bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's2', unread = false })
+        check_eq(refresh_calls(), 1)
+        bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1' })
+        check_eq(refresh_calls(), 1)
+        bridge_options.on_notification('session.unread', nil)
+        check_eq(refresh_calls(), 1)
+      end)
+    end)
+  end)
+
+  it('切断後のunread通知は状態を戻さない', function()
+    with_stubs({}, nil, function()
+      with_neotree_refresh_counter(function(refresh_calls)
+        local fresh = fresh_init()
+        bridge_responses = { { err = nil, handle = { request = function() end, close = function() end } } }
+        fresh.connect('http://x/?token=t')
+        bridge_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = true })
+        check_eq(refresh_calls(), 1)
+        local old_options = bridge_options
+        old_options.on_exit()
+        old_options.on_notification('session.unread', { type = 'changed', sessionId = 's1', unread = true })
+        check_eq(refresh_calls(), 1)
+        bridge_responses = {
+          {
+            err = nil,
+            handle = {
+              request = function(method, params, callback)
+                if method == 'sessions.list' then
+                  callback(nil, { sessions = { { id = 's1', title = 'T', status = 'idle' } } })
+                end
+              end,
+              close = function() end,
+            },
+          },
+        }
+        fresh.connect('http://x/?token=t')
+        local got = nil
+        fresh.sessions(function(entries)
+          got = entries
+        end)
+        check_eq(got[1].unread, false)
       end)
     end)
   end)

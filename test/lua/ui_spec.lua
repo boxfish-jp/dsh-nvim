@@ -1838,6 +1838,7 @@ describe('ui.show_sessions', function()
         { id = 's2', title = 'U', status = 'idle' },
         { id = 's3', title = 'V', status = 'idle', pending_icon = '?' },
         { id = 's4', title = 'W', status = 'idle', pending_icon = '!' },
+        { id = 's5', title = 'X', status = 'idle', unread = true },
       }, function() end)
     end)
     ui.select = saved
@@ -1845,10 +1846,11 @@ describe('ui.show_sessions', function()
       error(err, 2)
     end
     check_true(seen ~= nil)
-    check_eq(seen.opts.format_item(seen.items[1]), '● T /p')
+    check_eq(seen.opts.format_item(seen.items[1]), '⠋ T /p')
     check_eq(seen.opts.format_item(seen.items[2]), '○ U')
     check_eq(seen.opts.format_item(seen.items[3]), '? V')
     check_eq(seen.opts.format_item(seen.items[4]), '! W')
+    check_eq(seen.opts.format_item(seen.items[5]), '● X')
   end)
 end)
 describe('ui.status_string', function()

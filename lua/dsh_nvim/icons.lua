@@ -5,7 +5,8 @@ local icons = {}
 local GLYPHS = {
   session_pending = { nerd = 0xf12a, plain = '!' },
   session_question = { nerd = 0xf128, plain = '?' },
-  session_busy = { nerd = 0xf111, plain = '●' },
+  session_busy = { nerd = 0xf110, plain = '⠋' },
+  session_unread = { nerd = 0xf111, plain = '●' },
   session_idle = { nerd = 0xf10c, plain = '○' },
   approval = { nerd = 0xf132, plain = '' },
   question = { nerd = 0xf128, plain = '' },
@@ -38,6 +39,9 @@ function icons.session_status(session)
   end
   if session.status == 'busy' then
     return { text = icons.get('session_busy'), highlight = highlights.groups.session_busy }
+  end
+  if session.unread == true then
+    return { text = icons.get('session_unread'), highlight = highlights.groups.session_unread }
   end
   return { text = icons.get('session_idle'), highlight = highlights.groups.session_idle }
 end

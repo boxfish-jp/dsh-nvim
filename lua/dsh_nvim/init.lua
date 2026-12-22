@@ -191,6 +191,13 @@ local function on_notification(method, params)
     if activity ~= nil then
       pcall(activity.apply, params)
     end
+  elseif method == 'session.unread' then
+    if not connected() and not connecting then
+      return
+    end
+    if state.apply_unread(mirror, params) and connected() then
+      refresh_neotree()
+    end
   elseif method == 'job.output' then
     local activity = activity_module()
     if activity ~= nil then
@@ -486,6 +493,7 @@ function init.connect(url)
       if activity ~= nil then
         pcall(activity.clear)
       end
+      state.clear_unread(mirror)
       if handle ~= nil then
         handle = nil
         drop_open_session()
@@ -544,6 +552,7 @@ function init.sessions(callback)
       local session = mirror.sessions[session_id]
       if session ~= nil then
         session.pending_icon = init.pending_icon(session_id)
+        session.unread = state.is_unread(mirror, session_id)
       end
     end
     local entries = vim.tbl_map(function(session_id)
@@ -1543,6 +1552,7 @@ function init.shutdown()
     if activity ~= nil then
       pcall(activity.clear)
     end
+    state.clear_unread(mirror)
     ui.show_info('切断しました')
   end)
 end
