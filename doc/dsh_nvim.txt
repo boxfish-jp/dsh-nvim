@@ -78,17 +78,16 @@ pending_icon は承認待ちが `!`、質問待ちが `?` で、
 subagent を表示から外す絞り込みは消費側で行う。
 失敗時は表示したうえで entries に nil、第二引数に理由を渡す。
 
-nix で使う場合は `nix run` で起動する。node と橋の場所は
+nix で使う場合は `nix run .` で起動する。node と橋の場所は
 環境変数でも組み込むため、VIMINIT を上書きしても
 `:DshConnect <url>` で繋がる。`--clean` ではラッパーの setup が
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
-一覧をツリーで見る構成は `nix run .#full` で起動する。
-`nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
-`nix run .#full` には snacks.nvim が同梱され、選択画面と入力プロンプトに
+`nix run . <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
+`nix run .` には snacks.nvim が同梱され、選択画面と入力プロンプトに
 snacks の UI を使う。これは wrapper の設定で、プラグイン本体は
 vim.ui.select / vim.ui.input を上書きしない。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
-`nix run .#full` では `<leader>e`（space+e）でツリーを開閉し、
+`nix run .` では `<leader>e`（space+e）でツリーを開閉し、
 `<leader>D`（space+D）で DSH コマンドの一覧を開きます。
 行頭の印はフォルダ（開閉）とセッションの状態
 （⠋ 実行中・● 未読・○ 待機中）を表す。
@@ -221,8 +220,8 @@ search・write・edit・code で、それ以外のツールはツール名を出
 出力時は最下部へ追従します。末尾から離れるように上へスクロールすると止まり、末尾が見える位置へ戻ると再開します。
 ターンの最後が応答なら、その応答の下に終了時刻が1行で出ます。
 今日は HH:MM、同じ年なら MM/DD HH:MM、それ以外は YYYY/MM/DD HH:MM です。
-`nix run .#full` では `<leader>c`（space+c）でも開閉します。
-`nix run .#full` では Ctrl+h/j/k/l で窓を移動します。
+`nix run .` では `<leader>c`（space+c）でも開閉します。
+`nix run .` では Ctrl+h/j/k/l で窓を移動します。
 チャットの窓は `<C-j>` / `<C-k>` で上下に移動できます。並びは上から
 履歴・承認/質問パネル・キューパネル・入力欄です（開いているものだけ）。
 チャット画面では Ctrl+C で生成を止めます。
@@ -237,7 +236,7 @@ snacks.nvim などがこれらを置き換えていれば、その UI で開き�
 `:DshKeys` の一覧は丸枠のフロートで開きます。
 
 選択画面・入力プロンプトの操作は、使っている UI のものに従います。
-`nix run .#full` では snacks.nvim が入っており、選択画面は j/k で移動、
+`nix run .` では snacks.nvim が入っており、選択画面は j/k で移動、
 / で絞り込み、Enter で決定します。
 
 ui 設定で自前の実装に差し替えられます（*dsh-nvim-ui-hooks*）。

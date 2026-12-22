@@ -46,7 +46,7 @@ DSH の Neovim フロントエンドです。セッションを選んで、Neovi
 ### bridge_entry の前提
 
 - 手元 clone では、`src/runtime/startup.ts` と同じ clone の `node_modules`（`npm ci` 済み）が必要です。
-- nix wrapper（`nix run .#default` / `nix run .#full`）では、Node.js と bridge の場所が自動で渡ります。
+- nix wrapper（`nix run .`）では、Node.js と bridge の場所が自動で渡ります。
 - vimPlugin パッケージだけ（`lua` / `plugin` / `doc` のみ）を入れた場合は `src/runtime/startup.ts` が含まれません。既定の `bridge_entry` では起動できないため、存在する bridge の入口を明示してください。
 
 ## 最小の使い方
@@ -68,6 +68,6 @@ URL と token は `dsh web` の表示に置き換えます。
 
 選択画面と入力プロンプトは `vim.ui.select` / `vim.ui.input` を使います。
 `snacks.nvim` などがこれらを置き換えていれば、その UI で開きます。
-`nix run .#full` には `snacks.nvim` が同梱されています。
+`nix run .` には `snacks.nvim` が同梱されています。
 チャット画面は上が履歴、下が入力ゾーンで、入力欄はその中の丸枠フロートです。
 承認・質問やキューのパネルは入力欄の上に重なります。
