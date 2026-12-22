@@ -44,6 +44,7 @@ export const KNOWN_METHODS = [
   'session.queue',
   'session.stream',
   'activity',
+  'session.unread',
   'job.output',
   'jobs.kill',
   'jobs.follow',

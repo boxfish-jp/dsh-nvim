@@ -27,7 +27,8 @@ describe('icons', function()
     with_nerd_font(nil, function()
       check_eq(icons.get('session_pending'), '!')
       check_eq(icons.get('session_question'), '?')
-      check_eq(icons.get('session_busy'), '●')
+      check_eq(icons.get('session_busy'), '⠋')
+      check_eq(icons.get('session_unread'), '●')
       check_eq(icons.get('session_idle'), '○')
       check_eq(icons.get('approval'), '')
     end)
@@ -36,7 +37,8 @@ describe('icons', function()
   it('有効時はNerd Fontのグリフを返す', function()
     with_nerd_font(true, function()
       check_eq(icons.get('session_pending'), vim.fn.nr2char(0xf12a))
-      check_eq(icons.get('session_busy'), vim.fn.nr2char(0xf111))
+      check_eq(icons.get('session_busy'), vim.fn.nr2char(0xf110))
+      check_eq(icons.get('session_unread'), vim.fn.nr2char(0xf111))
       check_eq(icons.get('session_idle'), vim.fn.nr2char(0xf10c))
       check_true(icons.get('approval') ~= '')
     end)
@@ -59,8 +61,12 @@ describe('icons', function()
         highlight = 'DshNvimSessionPending',
       })
       check_eq(icons.session_status({ status = 'busy' }), {
-        text = '●',
+        text = '⠋',
         highlight = 'DshNvimSessionBusy',
+      })
+      check_eq(icons.session_status({ status = 'idle', unread = true }), {
+        text = '●',
+        highlight = 'DshNvimSessionUnread',
       })
       check_eq(icons.session_status({ status = 'idle' }), {
         text = '○',
@@ -69,9 +75,18 @@ describe('icons', function()
     end)
     with_nerd_font(true, function()
       check_eq(icons.session_status({ status = 'busy' }), {
-        text = vim.fn.nr2char(0xf111),
+        text = vim.fn.nr2char(0xf110),
         highlight = 'DshNvimSessionBusy',
       })
+    end)
+  end)
+  it('印の優先順位を承認・質問・実行中・未読・待機の順にする', function()
+    with_nerd_font(nil, function()
+      check_eq(icons.session_status({ pending_icon = '!', status = 'busy', unread = true }).text, '!')
+      check_eq(icons.session_status({ pending_icon = '?', status = 'busy', unread = true }).text, '?')
+      check_eq(icons.session_status({ status = 'busy', unread = true }).text, '⠋')
+      check_eq(icons.session_status({ status = 'idle', unread = true }).text, '●')
+      check_eq(icons.session_status({ status = 'idle' }).text, '○')
     end)
   end)
 end)

@@ -7,6 +7,7 @@ function state.new()
     open = nil,
     pending = {},
     pending_order = {},
+    unread = {},
   }
 end
 
@@ -116,6 +117,70 @@ function state.apply_meta(mirror, params)
     permission = meta_string(params.permission),
   }
   return true
+end
+
+local function same_unread(left, right)
+  for session_id in pairs(left) do
+    if right[session_id] ~= true then
+      return false
+    end
+  end
+  for session_id in pairs(right) do
+    if left[session_id] ~= true then
+      return false
+    end
+  end
+  return true
+end
+
+function state.apply_unread(mirror, params)
+  if type(params) ~= 'table' then
+    return false
+  end
+  if params.type == 'baseline' then
+    if type(params.unread) ~= 'table' or not vim.islist(params.unread) then
+      return false
+    end
+    local unread = {}
+    for _, session_id in ipairs(params.unread) do
+      if type(session_id) == 'string' and session_id ~= '' then
+        unread[session_id] = true
+      end
+    end
+    if same_unread(mirror.unread, unread) then
+      return false
+    end
+    mirror.unread = unread
+    return true
+  end
+  if
+    params.type ~= 'changed'
+    or type(params.sessionId) ~= 'string'
+    or params.sessionId == ''
+    or type(params.unread) ~= 'boolean'
+  then
+    return false
+  end
+  if params.unread then
+    if mirror.unread[params.sessionId] == true then
+      return false
+    end
+    mirror.unread[params.sessionId] = true
+  else
+    if mirror.unread[params.sessionId] == nil then
+      return false
+    end
+    mirror.unread[params.sessionId] = nil
+  end
+  return true
+end
+
+function state.is_unread(mirror, session_id)
+  return mirror.unread[session_id] == true
+end
+
+function state.clear_unread(mirror)
+  mirror.unread = {}
 end
 
 function state.add_interaction(mirror, request)

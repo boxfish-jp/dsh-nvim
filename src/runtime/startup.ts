@@ -28,8 +28,10 @@ import {
   create_session_handlers,
   type SessionCatalog,
   type SessionHandlerSet,
+  type SessionLifecycleObserver,
   type WorkspaceIdResolver,
 } from './session_handlers.ts'
+import { create_session_read, type SessionReadRemote, type SessionReadStream } from './session_read.ts'
 
 export type StartupArgs =
   | { readonly ok: true; readonly endpoint: TokenEndpoint }
@@ -62,6 +64,7 @@ export type BridgeRuntime = {
   readonly sessions: SessionCatalog
   readonly workspaces?: IWorkspaces
   readonly jobs?: JobRemote
+  readonly sessionStatus?: SessionReadRemote
   readonly remote: BridgeRemote
   readonly close: () => Promise<void>
   readonly ready: () => Promise<void>
@@ -165,10 +168,21 @@ const to_bridge = (runtime: DshRuntime): BridgeRuntime => {
             unwrap_remote<{ readonly outcome: string }>(await call_remote(job_namespace, 'kill', [request])),
         }
       : undefined
+  const session_status_namespace: unknown =
+    typeof remote_value === 'object' && remote_value !== null ? Reflect.get(remote_value, 'sessionStatus') : undefined
+  const sessionStatus: SessionReadRemote | undefined =
+    typeof session_status_namespace === 'object' && session_status_namespace !== null
+      ? {
+          follow: (signal) => open_remote_stream(session_status_namespace, 'follow', [signal]) as SessionReadStream,
+          mark: async (sessionId, action) =>
+            unwrap_remote<void>(await call_remote(session_status_namespace, 'mark', [sessionId, action])),
+        }
+      : undefined
   return {
     sessions: catalog,
     ...(runtime.workspaces === undefined ? {} : { workspaces: runtime.workspaces }),
     ...(jobs === undefined ? {} : { jobs }),
+    ...(sessionStatus === undefined ? {} : { sessionStatus }),
     remote,
     close: () => runtime.close(),
     ready: () => wait_ready(runtime),
@@ -245,6 +259,28 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
       output: (params) => emit('job.output', params),
     })
     stops.push(activity.dispose)
+    const read =
+      live.sessionStatus === undefined
+        ? undefined
+        : create_session_read(live.sessionStatus, (params) => emit('session.unread', params), io.write_log)
+    if (read !== undefined) stops.push(read.dispose)
+    const run_isolated = (label: string, run: () => void): void => {
+      try {
+        run()
+      } catch (cause) {
+        log_failure(io.write_log, label, cause)
+      }
+    }
+    const lifecycle: SessionLifecycleObserver = {
+      opened: (open) => {
+        run_isolated('activity open failed', () => activity.opened(open))
+        run_isolated('session read open failed', () => read?.opened(open))
+      },
+      closed: (sessionId) => {
+        run_isolated('activity close failed', () => activity.closed(sessionId))
+        run_isolated('session read close failed', () => read?.closed(sessionId))
+      },
+    }
     const session = create_session_handlers(
       live.sessions,
       {
@@ -254,7 +290,7 @@ export const start_bridge = async (io: BridgeIO, hooks: BridgeHooks): Promise<Br
         queue: (params) => emit('session.queue', params),
       },
       resolve_workspace_id,
-      { lifecycle: activity },
+      { lifecycle },
     )
     session_set = session
     attached = attach_interaction_broker(

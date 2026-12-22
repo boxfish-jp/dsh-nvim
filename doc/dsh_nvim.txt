@@ -70,9 +70,12 @@
 配下の subagent 実行中は祖先マークでルートが busy になる。件数は一覧取得時点の状態に基づく。
 一覧の材料だけ要る表示（neo-tree 等）は
 `require('dsh_nvim').sessions(function(entries) ... end)` を叩く。
-entries は `{id,title,status,cwd,parentId,origin}` の行の配列で、
-subagent の行も含む全行が返る。status は subagent が実行中の祖先セッションが
-busy になった状態で返る。subagent を表示から外す絞り込みは消費側で行う。
+entries は `{id,title,status,cwd,parentId,origin,pending_icon,unread}` の
+行の配列で、subagent の行も含む全行が返る。status は
+subagent が実行中の祖先セッションが busy になった状態で返る。
+pending_icon は承認待ちが `!`、質問待ちが `?` で、
+どちらでもなければ nil。unread は常に boolean で、未読なら true。
+subagent を表示から外す絞り込みは消費側で行う。
 失敗時は表示したうえで entries に nil、第二引数に理由を渡す。
 
 nix で使う場合は `nix run` で起動する。node と橋の場所は
@@ -87,7 +90,11 @@ vim.ui.select / vim.ui.input を上書きしない。
 `:Neotree show source=dsh_sessions` で開き、Enter で開く。
 `nix run .#full` では `<leader>e`（space+e）でツリーを開閉し、
 `<leader>D`（space+D）で DSH コマンドの一覧を開きます。
-行頭の印はフォルダ（開閉）とセッションの状態（● 実行中・○ 待機中）を表す。
+行頭の印はフォルダ（開閉）とセッションの状態
+（⠋ 実行中・● 未読・○ 待機中）を表す。
+承認待ち・質問待ちは ! / ? を優先する。未読は DSH Host が覚えていて、
+セッションを開くと既読になる。同じ Host の他のクライアントと共有される。
+未読の状態を提供しない Host では、未読の印は出ない。
 `vim.g.have_nerd_font` が true なら、状態の印と承認・質問パネルの見出しに
 Nerd Font のグリフを使う。
 ツリーは作業場所ごとにまとまり、作業場所の無い行は (作業場所なし) に入る。
@@ -416,6 +423,7 @@ DshNvimStatusContext  コンテキスト使用量。既定は Comment。
 DshNvimStatusSpeed    生成速度。既定は Comment。
 DshNvimSessionPending 承認待ち・質問待ちのセッション。既定は DiagnosticWarn。
 DshNvimSessionBusy    実行中のセッション。既定は DiagnosticOk。
+DshNvimSessionUnread  未読のセッション。既定は DiagnosticInfo。
 DshNvimSessionIdle    待機中のセッション。既定は Comment。
 
  vim:tw=78:ts=8:ft=help:norl:

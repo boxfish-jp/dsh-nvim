@@ -21,6 +21,7 @@ local SPECS = {
   status_speed = { name = 'DshNvimStatusSpeed', link = 'Comment' },
   session_pending = { name = 'DshNvimSessionPending', link = 'DiagnosticWarn' },
   session_busy = { name = 'DshNvimSessionBusy', link = 'DiagnosticOk' },
+  session_unread = { name = 'DshNvimSessionUnread', link = 'DiagnosticInfo' },
   session_idle = { name = 'DshNvimSessionIdle', link = 'Comment' },
   tool_header = { name = 'DshNvimToolHeader', link = 'Title' },
   tool_running = { name = 'DshNvimToolRunning', link = 'DiagnosticWarn' },
