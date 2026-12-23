@@ -21,7 +21,9 @@ vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
   group = vim.api.nvim_create_augroup('dsh_nvim_input_zone', { clear = true }),
   pattern = 'dsh-nvim-input-zone',
   callback = function(ev)
-    vim.api.nvim_set_option_value('filetype', 'dsh_nvim_input_zone', { buf = ev.buf })
+    if vim.bo[ev.buf].buftype == 'nofile' and not vim.bo[ev.buf].buflisted then
+      vim.api.nvim_set_option_value('filetype', 'dsh_nvim_input_zone', { buf = ev.buf })
+    end
   end,
 })
 
