@@ -11,7 +11,11 @@ vim.keymap.set('n', '<leader>bo', function()
   snacks.bufdelete.other()
 end, { desc = 'Delete Other Buffers' })
 vim.keymap.set('n', '<leader>bi', function()
-  snacks.bufdelete.invisible()
+  snacks.bufdelete({
+    filter = function(buf)
+      return vim.bo[buf].buflisted and #vim.fn.win_findbuf(buf) == 0
+    end,
+  })
 end, { desc = 'Delete Invisible Buffers' })
 vim.keymap.set('n', '<leader>bD', '<cmd>:bd<cr>', { desc = 'Delete Buffer and Window' })
 vim.keymap.set('n', '<C-h>', '<C-w><C-h>', { desc = '左のウィンドウにフォーカスを移動' })

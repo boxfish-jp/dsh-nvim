@@ -84,26 +84,27 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 走らないが、環境変数から補うため繋がる。普段の設定は読まず単独で起動する。
 一覧をツリーで見る構成は `nix run .#full` で起動する。
 `nix run .#full <url>` と token付きURLを渡すと接続して起動する。失敗時はエラーを出して起動する。
-`nix run .#full` には config/lua の設定と非編集系プラグインが同梱され、
-選択画面と入力プロンプトには snacks の UI を使う。
-これは wrapper の設定で、プラグイン本体は
-vim.ui.select / vim.ui.input を上書きしない。
-packages.vimPlugin と `nix run .#default` は最小構成のままである。
+
+統合ラッパー                                                 *dsh-nvim-full*
+このラッパーは config/lua の設定を読み込みます。
+補完・LSP・フォーマットは含めず、軽量な UI と編集補助のプラグインを同梱します。
 同梱するのは snacks.nvim、neo-tree.nvim（ファイルツリーと dsh_sessions）、
 which-key.nvim、noice.nvim、lualine.nvim、gitsigns.nvim、
 trouble.nvim、flash.nvim、yanky.nvim、mini.icons / mini.pairs / mini.ai、
-transparent.nvim、base16-nvim、nvim-treesitter（markdown 等）である。
-配色は config/lua/matugen.lua の base16 パレットで、SIGUSR1 で読み直す。
-matugen 本体は不要である。
-`:Neotree show source=dsh_sessions` で開き、Enter で開く。
-`nix run .#full` では `<leader>e`（space+e）でツリーを開閉し、
-`<leader>c`（space+c）でチャットを開閉し、
-`<leader>D`（space+D）で DSH コマンドの一覧を開く。
-ファイルツリーは `<leader>fe`（ルート）と `<leader>E` / `<leader>fE`（cwd）、
-Git ツリーは `<leader>ge`、バッファツリーは `<leader>be` で開く。
-`<leader>fR` でファイルをリネームし、
-`<leader><space>` でファイルを探し、`<leader>/` で検索する。
-`NVIM_TERM=1` で引数なし起動すると、下部に Snacks.terminal を開く。
+transparent.nvim、base16-nvim、nvim-treesitter（markdown 等）です。
+配色は config/lua/matugen.lua の base16 パレットです。
+SIGUSR1 を受けるとパレットを再適用します。matugen 本体は不要です。
+packages.vimPlugin と `nix run .#default` は最小構成のままです。
+`:Neotree show source=dsh_sessions` で開き、Enter で開きます。
+`nix run .#full` では `<leader>e`（space+e）でツリーを開閉します。
+`<leader>c`（space+c）でチャットを開閉します。
+`<leader>D`（space+D）で DSH コマンドの一覧を開きます。
+ファイルツリーは `<leader>fe`（ルート）と `<leader>E` / `<leader>fE`（cwd）で開きます。
+Git ツリーは `<leader>ge`、バッファツリーは `<leader>be` で開きます。
+`<leader>fR` でファイルをリネームします。
+`<leader><space>` でファイルを探し、`<leader>/` で検索します。
+`NVIM_TERM=1` で引数なし起動すると、下部に端末を開きます。
+`NVIM_TERM_CMD` にコマンドを指定すると、その端末で起動します。
 行頭の印はフォルダ（開閉）とセッションの状態
 （⠋ 実行中・● 未読・○ 待機中）を表す。
 承認待ち・質問待ちは ! / ? を優先する。未読は DSH Host が覚えていて、

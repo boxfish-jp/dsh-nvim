@@ -17,11 +17,19 @@ local function get_snacks_color(group)
   return {}
 end
 
+vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
+  group = vim.api.nvim_create_augroup('dsh_nvim_input_zone', { clear = true }),
+  pattern = 'dsh-nvim-input-zone',
+  callback = function(ev)
+    vim.api.nvim_set_option_value('filetype', 'dsh_nvim_input_zone', { buf = ev.buf })
+  end,
+})
+
 require('lualine').setup({
   options = {
     theme = 'auto',
     globalstatus = vim.o.laststatus == 3,
-    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'ministarter', 'snacks_dashboard' } },
+    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'snacks_dashboard', 'dsh_nvim_input_zone' } },
   },
   sections = {
     lualine_a = { 'mode' },

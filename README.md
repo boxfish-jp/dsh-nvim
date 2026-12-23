@@ -74,7 +74,8 @@ URL と token は `dsh web` の表示に置き換えます。
 ## 統合ラッパー
 
 `nix run .#full`（`packages.full`）は、DSH フロントエンドに Neovim 設定（`config/lua`）と
-非編集系プラグインを同梱した単体の Neovim です。`packages.vimPlugin` と
+軽量な UI／編集補助プラグインを同梱した単体の Neovim です。
+補完・LSP・フォーマットは含めません。`packages.vimPlugin` と
 `nix run .#default` は最小構成のままです。
 
 同梱するのは `snacks.nvim`、`neo-tree.nvim`（ファイルツリーと `dsh_sessions`）、
@@ -91,10 +92,12 @@ matugen 本体は不要です。
 | `<leader>e` | DSH セッションツリー |
 | `<leader>c` | DSH チャット |
 | `<leader>D` | DSH コマンド一覧 |
-| `<leader>fe` / `<leader>E` | ファイルツリー（ルート / cwd） |
+| `<leader>fe` | ファイルツリー（ルート） |
+| `<leader>E` / `<leader>fE` | ファイルツリー（cwd） |
 | `<leader>ge` / `<leader>be` | Git / バッファツリー |
 | `<leader><space>` / `<leader>/` | ファイル検索 / grep |
 | `<leader>fR` | ファイルのリネーム |
 | `<C-h/j/k/l>` | ウィンドウ移動 |
 
 `NVIM_TERM=1` で引数なし起動すると下部に端末を開きます（`vt` / `oc` 用）。
+`NVIM_TERM_CMD` で起動するコマンドを指定できます。
