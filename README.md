@@ -68,6 +68,33 @@ URL と token は `dsh web` の表示に置き換えます。
 
 選択画面と入力プロンプトは `vim.ui.select` / `vim.ui.input` を使います。
 `snacks.nvim` などがこれらを置き換えていれば、その UI で開きます。
-`nix run .#full` には `snacks.nvim` が同梱されています。
 チャット画面は上が履歴、下が入力ゾーンで、入力欄はその中の丸枠フロートです。
 承認・質問やキューのパネルは入力欄の上に重なります。
+
+## 統合ラッパー
+
+`nix run .#full`（`packages.full`）は、DSH フロントエンドに Neovim 設定（`config/lua`）と
+非編集系プラグインを同梱した単体の Neovim です。`packages.vimPlugin` と
+`nix run .#default` は最小構成のままです。
+
+同梱するのは `snacks.nvim`、`neo-tree.nvim`（ファイルツリーと `dsh_sessions`）、
+`which-key.nvim`、`noice.nvim`、`lualine.nvim`、`bufferline.nvim`、`gitsigns.nvim`、
+`trouble.nvim`、`flash.nvim`、`yanky.nvim`、`mini.icons` / `mini.pairs` / `mini.ai`、
+`transparent.nvim`、`base16-nvim`、`nvim-treesitter`（markdown など）です。
+配色は `config/lua/matugen.lua` の base16 パレットで、SIGUSR1 で再適用します。
+matugen 本体は不要です。
+
+主なキーは次のとおりです。
+
+| キー | 動作 |
+| --- | --- |
+| `<leader>e` | DSH セッションツリー |
+| `<leader>c` | DSH チャット |
+| `<leader>D` | DSH コマンド一覧 |
+| `<leader>fe` / `<leader>E` | ファイルツリー（ルート / cwd） |
+| `<leader>ge` / `<leader>be` | Git / バッファツリー |
+| `<leader><space>` / `<leader>/` | ファイル検索 / grep |
+| `<leader>fR` | ファイルのリネーム |
+| `<C-h/j/k/l>` | ウィンドウ移動 |
+
+`NVIM_TERM=1` で引数なし起動すると下部に端末を開きます（`vt` / `oc` 用）。

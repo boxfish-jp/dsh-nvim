@@ -2,6 +2,10 @@
 let
   node = lib.getExe nodejs_24;
   entry = "${bridge}/share/dsh-nvim/src/runtime/startup.ts";
+  nvimConfigTree = lib.fileset.toSource {
+    root = ../config;
+    fileset = ../config;
+  };
   wrapped = wrapNeovimUnstable neovim-unwrapped {
     withNodeJs = true;
     plugins = [
@@ -11,6 +15,29 @@ let
       vimPlugins.nui-nvim
       vimPlugins.nvim-web-devicons
       vimPlugins.snacks-nvim
+      vimPlugins.transparent-nvim
+      vimPlugins.base16-nvim
+      vimPlugins.which-key-nvim
+      vimPlugins.flash-nvim
+      vimPlugins.yanky-nvim
+      vimPlugins.noice-nvim
+      vimPlugins.lualine-nvim
+      vimPlugins.trouble-nvim
+      vimPlugins.bufferline-nvim
+      vimPlugins.mini-icons
+      vimPlugins.mini-pairs
+      vimPlugins.mini-ai
+      vimPlugins.gitsigns-nvim
+      (vimPlugins.nvim-treesitter.withPlugins (
+        p: with p; [
+          markdown
+          markdown_inline
+          lua
+          nix
+          json
+          bash
+        ]
+      ))
     ];
     wrapRc = true;
     wrapperArgs = [
@@ -22,27 +49,15 @@ let
       entry
     ];
     luaRcContent = ''
-      vim.g.mapleader = ' '
-      vim.g.have_nerd_font = true
-      require('snacks').setup({
-        input = { enabled = true },
-        picker = { enabled = true, ui_select = true },
-        notifier = { enabled = true },
-      })
+      vim.opt.rtp:prepend('${nvimConfigTree}')
+      dofile('${nvimConfigTree}/lua/init.lua')
       require('dsh_nvim').setup({
         node_cmd = '${node}',
         bridge_entry = '${entry}',
       })
-      require('neo-tree').setup({
-        sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
-      })
       vim.keymap.set('n', '<leader>e', '<cmd>Neotree toggle source=dsh_sessions<cr>', { desc = 'DSH セッション一覧' })
       vim.keymap.set('n', '<leader>c', '<cmd>DshChat<cr>', { desc = 'DSH チャット' })
       vim.keymap.set('n', '<leader>D', '<cmd>DshMenu<cr>', { desc = 'DSH コマンド' })
-      vim.keymap.set("n", "<C-h>", "<C-w><C-h>", { desc = "左のウィンドウにフォーカスを移動" })
-      vim.keymap.set("n", "<C-l>", "<C-w><C-l>", { desc = "右のウィンドウにフォーカスを移動" })
-      vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "下のウィンドウにフォーカスを移動" })
-      vim.keymap.set("n", "<C-k>", "<C-w><C-k>", { desc = "上のウィンドウにフォーカスを移動" })
       if vim.env.DSH_NVIM_TOKEN_URL ~= nil and vim.env.DSH_NVIM_TOKEN_URL ~= "" then
         local token_url = vim.env.DSH_NVIM_TOKEN_URL
         vim.env.DSH_NVIM_TOKEN_URL = nil

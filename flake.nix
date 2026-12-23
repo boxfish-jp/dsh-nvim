@@ -46,7 +46,7 @@
             runtimeInputs = [ pkgsUnstable.biome pkgsUnstable.lua5_1.pkgs.luacheck ];
             text = ''
               biome lint .
-              luacheck lua plugin test/lua
+              luacheck lua plugin test/lua config
             '';
           };
           formatApp = pkgsUnstable.writeShellApplication {
@@ -54,7 +54,7 @@
             runtimeInputs = [ pkgsUnstable.biome pkgsUnstable.stylua ];
             text = ''
               biome format --write .
-              stylua lua plugin test/lua
+              stylua lua plugin test/lua config
             '';
           };
         in
