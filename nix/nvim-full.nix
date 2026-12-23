@@ -23,7 +23,6 @@ let
       vimPlugins.noice-nvim
       vimPlugins.lualine-nvim
       vimPlugins.trouble-nvim
-      vimPlugins.bufferline-nvim
       vimPlugins.mini-icons
       vimPlugins.mini-pairs
       vimPlugins.mini-ai

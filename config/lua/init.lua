@@ -15,7 +15,6 @@ require('plugins.flash')
 require('plugins.yanky')
 require('plugins.noice')
 require('plugins.lualine')
-require('plugins.bufferline')
 require('plugins.gitsigns')
 require('plugins.trouble')
 

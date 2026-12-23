@@ -78,7 +78,7 @@ URL と token は `dsh web` の表示に置き換えます。
 `nix run .#default` は最小構成のままです。
 
 同梱するのは `snacks.nvim`、`neo-tree.nvim`（ファイルツリーと `dsh_sessions`）、
-`which-key.nvim`、`noice.nvim`、`lualine.nvim`、`bufferline.nvim`、`gitsigns.nvim`、
+`which-key.nvim`、`noice.nvim`、`lualine.nvim`、`gitsigns.nvim`、
 `trouble.nvim`、`flash.nvim`、`yanky.nvim`、`mini.icons` / `mini.pairs` / `mini.ai`、
 `transparent.nvim`、`base16-nvim`、`nvim-treesitter`（markdown など）です。
 配色は `config/lua/matugen.lua` の base16 パレットで、SIGUSR1 で再適用します。

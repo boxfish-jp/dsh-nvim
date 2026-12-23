@@ -90,7 +90,7 @@ nix で使う場合は `nix run` で起動する。node と橋の場所は
 vim.ui.select / vim.ui.input を上書きしない。
 packages.vimPlugin と `nix run .#default` は最小構成のままである。
 同梱するのは snacks.nvim、neo-tree.nvim（ファイルツリーと dsh_sessions）、
-which-key.nvim、noice.nvim、lualine.nvim、bufferline.nvim、gitsigns.nvim、
+which-key.nvim、noice.nvim、lualine.nvim、gitsigns.nvim、
 trouble.nvim、flash.nvim、yanky.nvim、mini.icons / mini.pairs / mini.ai、
 transparent.nvim、base16-nvim、nvim-treesitter（markdown 等）である。
 配色は config/lua/matugen.lua の base16 パレットで、SIGUSR1 で読み直す。
