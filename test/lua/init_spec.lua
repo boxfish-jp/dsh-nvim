@@ -162,9 +162,8 @@ local function meta_bar(route, permission)
   return ' ' .. route .. ' · ' .. permission .. ' '
 end
 
-local function float_title(winid)
-  local title = vim.api.nvim_win_get_config(winid).title
-  return title ~= nil and title[1][1] or ''
+local function input_winbar(winid)
+  return vim.api.nvim_get_option_value('winbar', { win = winid })
 end
 
 describe('init connect', function()
@@ -2579,10 +2578,7 @@ describe('init chat open', function()
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(chat_tab)) do
         local buf = vim.api.nvim_win_get_buf(winid)
         local name = vim.api.nvim_buf_get_name(buf)
-        if
-          name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input'
-          and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
-        then
+        if name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input' then
           hist_buf = buf
         end
       end
@@ -2702,8 +2698,8 @@ describe('init open_session_meta', function()
     for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
       if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
-        meta = float_title(winid)
-      elseif name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone' then
+        meta = input_winbar(winid)
+      elseif vim.api.nvim_win_get_config(winid).relative == '' then
         title = vim.api.nvim_get_option_value('winbar', { win = winid })
       end
     end
@@ -3115,20 +3111,17 @@ describe('init open_session_state', function()
       fresh.connect('http://x/?token=t')
       fresh.open('s1')
       local input = nil
-      local zone = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
         local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
         if name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
           input = winid
-        elseif name:sub(-#'dsh-nvim-input-zone') == 'dsh-nvim-input-zone' then
-          zone = winid
         end
       end
       check_true(input ~= nil)
-      check_true(zone ~= nil)
-      check_eq(float_title(input), meta_bar('deepseek/chat', 'workspace-write'))
+      check_eq(vim.api.nvim_win_get_config(input).relative, '')
+      check_eq(input_winbar(input), meta_bar('deepseek/chat', 'workspace-write'))
       check_eq(
-        vim.api.nvim_get_option_value('statusline', { win = zone }),
+        vim.api.nvim_get_option_value('statusline', { win = input }),
         status_line({
           { 'DshNvimStatusBusy', '実行中 2分' },
           { 'DshNvimStatusContext', 'ctx --' },
@@ -3136,9 +3129,9 @@ describe('init open_session_state', function()
         })
       )
       bridge_options.on_exit()
-      check_eq(float_title(input), meta_bar('--', '--'))
+      check_eq(input_winbar(input), meta_bar('--', '--'))
       check_eq(
-        vim.api.nvim_get_option_value('statusline', { win = zone }),
+        vim.api.nvim_get_option_value('statusline', { win = input }),
         status_line({ { 'DshNvimStatusUnknown', '--' } })
       )
     end)
@@ -3946,10 +3939,7 @@ describe('init open', function()
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
         local buf = vim.api.nvim_win_get_buf(winid)
         local name = vim.api.nvim_buf_get_name(buf)
-        if
-          name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input'
-          and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
-        then
+        if name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input' then
           hist_buf = buf
           hist_win = winid
         end
