@@ -12,7 +12,8 @@ local INPUT_ZONE_NAME = 'dsh-nvim-input-zone'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
 local INPUT_MIN_WIDTH = 20
-local INPUT_ZONE_HEIGHT = 8
+local INPUT_ZONE_CONTENT_HEIGHT = 7
+local LOCAL_STATUSLINE_HEIGHT = 1
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
@@ -1838,6 +1839,10 @@ local function is_global_statusline()
   return vim.o.laststatus == 3
 end
 
+local function input_zone_height()
+  return is_global_statusline() and INPUT_ZONE_CONTENT_HEIGHT or INPUT_ZONE_CONTENT_HEIGHT + LOCAL_STATUSLINE_HEIGHT
+end
+
 local function input_float_valid()
   return input_float ~= nil and input_float.is_valid()
 end
@@ -2055,6 +2060,15 @@ local function open_input_float()
   return input_win
 end
 
+function chat.sync_statusline_geometry()
+  if win_valid(zone_win) then
+    pcall(vim.api.nvim_win_set_height, zone_win, input_zone_height())
+    if input_float_valid() then
+      input_float.resize(input_width(), INPUT_HEIGHT)
+    end
+  end
+end
+
 local function zone_valid()
   return win_valid(zone_win)
 end
@@ -2093,7 +2107,7 @@ local function open_zone()
   vim.cmd('belowright split')
   zone_win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(zone_win, zone_buf)
-  vim.api.nvim_win_set_height(zone_win, INPUT_ZONE_HEIGHT)
+  vim.api.nvim_win_set_height(zone_win, input_zone_height())
   vim.api.nvim_set_option_value('winfixheight', true, { win = zone_win })
   vim.api.nvim_set_option_value('winbar', '', { win = zone_win })
   vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = zone_win })
@@ -2216,7 +2230,10 @@ vim.api.nvim_create_autocmd('OptionSet', {
   group = group_id,
   pattern = 'laststatus',
   callback = function()
-    vim.schedule(chat.sync_statusline_mode)
+    vim.schedule(function()
+      chat.sync_statusline_geometry()
+      chat.sync_statusline_mode()
+    end)
   end,
 })
 

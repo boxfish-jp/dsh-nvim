@@ -228,6 +228,11 @@ describe('グローバル statusline', function()
   local saved_chat = package.loaded['dsh_nvim.chat']
   local saved_laststatus = vim.o.laststatus
   local chat
+  local content_height = 7
+  local local_statusline_height = 1
+  local local_height = content_height + local_statusline_height
+  local input_height = 3
+  local input_row = math.floor((content_height - input_height) / 2)
 
   local function chat_wins()
     local wins = vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())
@@ -279,7 +284,7 @@ describe('グローバル statusline', function()
   end
 
   it(
-    'グローバル時にローカルstatuslineとStatusLineハイライトを外しタイマーを止める',
+    'グローバル時にローカルstatuslineとStatusLineハイライトを外しタイマーを止め入力ゾーンを7行・入力フロートrow2にする',
     function()
       with_chat(function()
         vim.o.laststatus = 3
@@ -288,6 +293,8 @@ describe('グローバル statusline', function()
         check_eq(vim.api.nvim_get_option_value('statusline', { win = zone, scope = 'local' }), '')
         check_eq(vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' }), '')
         check_eq(vim.api.nvim_get_option_value('statusline', { win = input, scope = 'local' }), '')
+        check_eq(vim.api.nvim_win_get_height(zone), content_height)
+        check_eq(vim.api.nvim_win_get_config(input).row, input_row)
         check_true(not chat._status_timer_active())
         for _, win in ipairs({ zone, hist }) do
           local hl = vim.api.nvim_get_option_value('winhighlight', { win = win })
@@ -302,38 +309,52 @@ describe('グローバル statusline', function()
     end
   )
 
-  it('laststatusを2から3へ切り替えるとローカル表示を外す', function()
-    with_chat(function()
-      vim.o.laststatus = 2
-      local hist, _, zone = open_global_chat()
-      check_true(chat._status_timer_active())
-      check_true(vim.api.nvim_get_option_value('statusline', { win = zone }):find('実行中', 1, true) ~= nil)
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) ~= nil)
-      vim.o.laststatus = 3
-      vim.wait(50)
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = zone, scope = 'local' }), '')
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' }), '')
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) == nil)
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('StatusLine:', 1, true) == nil)
-      check_true(not chat._status_timer_active())
-    end)
-  end)
+  it(
+    'laststatusを2から3へ切り替えるとローカル表示を外し入力ゾーンを8行から7行へ入力フロートをrow2へ寄せる',
+    function()
+      with_chat(function()
+        vim.o.laststatus = 2
+        local hist, input, zone = open_global_chat()
+        check_eq(vim.api.nvim_win_get_height(zone), local_height)
+        check_eq(vim.api.nvim_win_get_config(input).row, input_row)
+        check_true(chat._status_timer_active())
+        check_true(vim.api.nvim_get_option_value('statusline', { win = zone }):find('実行中', 1, true) ~= nil)
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) ~= nil)
+        vim.o.laststatus = 3
+        vim.wait(50)
+        check_eq(vim.api.nvim_win_get_height(zone), content_height)
+        check_eq(vim.api.nvim_win_get_config(input).row, input_row)
+        check_eq(vim.api.nvim_get_option_value('statusline', { win = zone, scope = 'local' }), '')
+        check_eq(vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' }), '')
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) == nil)
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('StatusLine:', 1, true) == nil)
+        check_true(not chat._status_timer_active())
+      end)
+    end
+  )
 
-  it('laststatusを3から2へ切り替えるとローカル表示を戻す', function()
-    with_chat(function()
-      vim.o.laststatus = 3
-      local hist, _, zone = open_global_chat()
-      check_true(not chat._status_timer_active())
-      vim.o.laststatus = 2
-      vim.wait(50)
-      check_true(vim.api.nvim_get_option_value('statusline', { win = zone }):find('実行中', 1, true) ~= nil)
-      check_eq(vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' }), ' ')
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) ~= nil)
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('StatusLine:', 1, true) ~= nil)
-      check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('WinBar:', 1, true) ~= nil)
-      check_true(chat._status_timer_active())
-    end)
-  end)
+  it(
+    'laststatusを3から2へ切り替えるとローカル表示を戻し入力ゾーンを7行から8行へ入力フロートをrow2へ保つ',
+    function()
+      with_chat(function()
+        vim.o.laststatus = 3
+        local hist, input, zone = open_global_chat()
+        check_eq(vim.api.nvim_win_get_height(zone), content_height)
+        check_eq(vim.api.nvim_win_get_config(input).row, input_row)
+        check_true(not chat._status_timer_active())
+        vim.o.laststatus = 2
+        vim.wait(50)
+        check_eq(vim.api.nvim_win_get_height(zone), local_height)
+        check_eq(vim.api.nvim_win_get_config(input).row, input_row)
+        check_true(vim.api.nvim_get_option_value('statusline', { win = zone }):find('実行中', 1, true) ~= nil)
+        check_eq(vim.api.nvim_get_option_value('statusline', { win = hist, scope = 'local' }), ' ')
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = zone }):find('StatusLine:', 1, true) ~= nil)
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('StatusLine:', 1, true) ~= nil)
+        check_true(vim.api.nvim_get_option_value('winhighlight', { win = hist }):find('WinBar:', 1, true) ~= nil)
+        check_true(chat._status_timer_active())
+      end)
+    end
+  )
 
   vim.o.laststatus = saved_laststatus
   package.loaded['dsh_nvim'] = saved_dsh

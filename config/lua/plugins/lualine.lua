@@ -36,17 +36,6 @@ require('lualine').setup({
         end,
         separator = '',
       },
-      {
-        function()
-          local root = vim.fn.getcwd()
-          local root_name = vim.fn.fnamemodify(root, ':t')
-          return '󰉋 ' .. root_name
-        end,
-        cond = function()
-          return vim.fn.getcwd() ~= vim.env.HOME
-        end,
-        color = { fg = '#FF9E64' },
-      },
       { 'filetype', icon_only = true, separator = '', padding = { left = 1, right = 0 } },
       {
         function()
