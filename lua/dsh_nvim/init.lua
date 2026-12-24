@@ -711,10 +711,21 @@ function init.open(session_id)
     end)
     refresh_current()
     if previous_id ~= nil and previous_id ~= result.sessionId then
+      local released_bufnr = buffers[previous_id]
       rpc_handle.request('session.release', { sessionId = previous_id }, function(release_err)
-        if release_err == nil then
-          ui.forget_buffer(buffers, previous_id)
+        if release_err ~= nil then
+          return
         end
+        if generation ~= open_generation then
+          return
+        end
+        if mirror.open == nil or mirror.open.id == previous_id then
+          return
+        end
+        if buffers[previous_id] ~= released_bufnr then
+          return
+        end
+        ui.forget_buffer(buffers, previous_id)
       end)
     end
     for _, stale_id in ipairs(vim.tbl_keys(buffers)) do

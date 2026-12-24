@@ -3942,6 +3942,7 @@ describe('init open', function()
       require('dsh_nvim.chat').show_placeholder()
       check_eq(fresh.current_transcript_buffer(), nil)
       local hist_buf = nil
+      local hist_win = nil
       for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
         local buf = vim.api.nvim_win_get_buf(winid)
         local name = vim.api.nvim_buf_get_name(buf)
@@ -3950,12 +3951,77 @@ describe('init open', function()
           and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
         then
           hist_buf = buf
+          hist_win = winid
         end
       end
       check_true(hist_buf ~= nil)
       check_eq(vim.api.nvim_get_option_value('modifiable', { buf = hist_buf }), false)
       local lines = vim.api.nvim_buf_get_lines(hist_buf, 0, -1, false)
       check_true(lines[1]:find('セッションがありません', 1, true) ~= nil)
+      check_eq(vim.api.nvim_get_option_value('signcolumn', { win = hist_win }), 'yes:1')
+      check_eq(vim.api.nvim_get_option_value('wrap', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('breakindent', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('cursorline', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('statusline', { win = hist_win }), ' ')
+      local winhighlight = vim.api.nvim_get_option_value('winhighlight', { win = hist_win })
+      check_true(winhighlight:find('StatusLine:DshNvimHistoryStatusLine', 1, true) ~= nil)
+      check_true(winhighlight:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
+    end)
+  end)
+
+  it('遅延したsession.release応答は再open後の現行バッファを破棄しない', function()
+    with_stubs({}, nil, function()
+      local pending_open = {}
+      local pending_release = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                pending_open[#pending_open + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif method == 'session.release' then
+                pending_release[#pending_release + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      pending_open[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      local first_buf = fresh.current_transcript_buffer()
+      fresh.open('s2')
+      pending_open[2].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(#pending_release, 1)
+      check_eq(pending_release[1].sessionId, 's1')
+      fresh.open('s1')
+      pending_open[3].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(fresh.open_session_id(), 's1')
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+      pending_release[1].callback(nil)
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), true)
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+      check_eq(vim.api.nvim_win_get_buf(require('dsh_nvim.chat').history_window()), first_buf)
     end)
   end)
 
