@@ -11,6 +11,7 @@ local buffers = {}
 local handle = nil
 local connecting = false
 local connection_generation = 0
+local open_generation = 0
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
 local command_cache = { sessionId = nil, commands = {} }
@@ -440,6 +441,7 @@ function init.connect(url)
   end
   connecting = true
   connection_generation = connection_generation + 1
+  open_generation = open_generation + 1
   local generation = connection_generation
   local startup_reason = nil
   local awaiting_cause = false
@@ -486,6 +488,7 @@ function init.connect(url)
         return
       end
       connecting = false
+      open_generation = open_generation + 1
       command_cache = { sessionId = nil, commands = {} }
       pending_commands = {}
       command_list_warned = false
@@ -670,11 +673,17 @@ function init.open(session_id)
     ui.show_error('開くセッションがありません')
     return
   end
+  open_generation = open_generation + 1
+  local generation = open_generation
   rpc_handle.request('session.open', { sessionId = session_id }, function(err, result)
+    if generation ~= open_generation then
+      return
+    end
     if err ~= nil then
       ui.show_error(err.message)
       return
     end
+    local previous_id = mirror.open ~= nil and mirror.open.id or nil
     state.open_session(mirror, result.sessionId, result.items or {}, result.revision or 0, {
       status = result.state.status,
       has_more = result.state.hasMore,
@@ -701,6 +710,29 @@ function init.open(session_id)
       end
     end)
     refresh_current()
+    if previous_id ~= nil and previous_id ~= result.sessionId then
+      local released_bufnr = buffers[previous_id]
+      rpc_handle.request('session.release', { sessionId = previous_id }, function(release_err)
+        if release_err ~= nil then
+          return
+        end
+        if generation ~= open_generation then
+          return
+        end
+        if mirror.open == nil or mirror.open.id == previous_id then
+          return
+        end
+        if buffers[previous_id] ~= released_bufnr then
+          return
+        end
+        ui.forget_buffer(buffers, previous_id)
+      end)
+    end
+    for _, stale_id in ipairs(vim.tbl_keys(buffers)) do
+      if stale_id ~= result.sessionId and stale_id ~= previous_id then
+        ui.forget_buffer(buffers, stale_id)
+      end
+    end
   end)
 end
 
@@ -1542,6 +1574,7 @@ function init.shutdown()
   local rpc_handle = handle
   rpc_handle.request('shutdown', nil, function()
     connection_generation = connection_generation + 1
+    open_generation = open_generation + 1
     rpc_handle.close()
     handle = nil
     drop_open_session()

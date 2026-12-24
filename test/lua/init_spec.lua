@@ -3783,3 +3783,263 @@ describe('init rename cancel', function()
     end)
   end)
 end)
+
+describe('init open', function()
+  local function switching_handle(requests)
+    return {
+      request = function(method, params, callback)
+        requests[#requests + 1] = { method = method, params = params }
+        if method == 'session.open' then
+          callback(nil, {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = { { kind = 'user', id = 'e1', seq = 1, text = params.sessionId } },
+            revision = 1,
+          })
+        elseif callback ~= nil then
+          callback(nil, { commands = {} })
+        end
+      end,
+      close = function() end,
+    }
+  end
+
+  local function releases(requests, from)
+    local ids = {}
+    for index = from, #requests do
+      if requests[index].method == 'session.release' then
+        ids[#ids + 1] = requests[index].params.sessionId
+      end
+    end
+    return ids
+  end
+
+  it('別セッションを開くと前のセッションを解放する', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      check_true(vim.api.nvim_buf_is_valid(first_buf))
+      local before = #requests
+      fresh.open('s2')
+      check_eq(releases(requests, before + 1), { 's1' })
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), false)
+      check_eq(fresh.open_session_id(), 's2')
+      check_true(vim.api.nvim_buf_is_valid(fresh.current_transcript_buffer()))
+    end)
+  end)
+
+  it('最初のセッションを開くときは解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+
+  it('同じセッションを開き直しても解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      local before = #requests
+      fresh.open('s1')
+      check_eq(releases(requests, before + 1), {})
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+    end)
+  end)
+
+  it('前のセッションの解放に失敗するとバッファを残す', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      local handle = switching_handle(requests)
+      local original = handle.request
+      handle.request = function(method, params, callback)
+        if method == 'session.release' then
+          requests[#requests + 1] = { method = method, params = params }
+          callback({ message = 'release failed' })
+          return
+        end
+        return original(method, params, callback)
+      end
+      bridge_responses = { { err = nil, handle = handle } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      fresh.open('s2')
+      check_eq(releases(requests, 1), { 's1' })
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), true)
+      check_eq(fresh.session_id_for_buffer(first_buf), 's1')
+      check_eq(fresh.open_session_id(), 's2')
+    end)
+  end)
+
+  it('並行Openの応答が逆順でも最後に開いたセッションを保つ', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s2')
+      check_eq(#pending, 2)
+      pending[2].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      local second_buf = fresh.current_transcript_buffer()
+      check_eq(fresh.open_session_id(), 's2')
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(fresh.open_session_id(), 's2')
+      check_eq(fresh.current_transcript_buffer(), second_buf)
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+
+  it('切断と再接続のあと案内へ切り替えても履歴窓の設定を保つ', function()
+    with_stubs({}, nil, function()
+      local sent = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      bridge_options.on_exit()
+      bridge_responses = { { err = nil, handle = connected_open_handle(sent) } }
+      fresh.connect('http://y/?token=t')
+      require('dsh_nvim.chat').show_placeholder()
+      check_eq(fresh.current_transcript_buffer(), nil)
+      local hist_buf = nil
+      local hist_win = nil
+      for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())) do
+        local buf = vim.api.nvim_win_get_buf(winid)
+        local name = vim.api.nvim_buf_get_name(buf)
+        if
+          name:sub(-#'dsh-nvim-input') ~= 'dsh-nvim-input'
+          and name:sub(-#'dsh-nvim-input-zone') ~= 'dsh-nvim-input-zone'
+        then
+          hist_buf = buf
+          hist_win = winid
+        end
+      end
+      check_true(hist_buf ~= nil)
+      check_eq(vim.api.nvim_get_option_value('modifiable', { buf = hist_buf }), false)
+      local lines = vim.api.nvim_buf_get_lines(hist_buf, 0, -1, false)
+      check_true(lines[1]:find('セッションがありません', 1, true) ~= nil)
+      check_eq(vim.api.nvim_get_option_value('signcolumn', { win = hist_win }), 'yes:1')
+      check_eq(vim.api.nvim_get_option_value('wrap', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('breakindent', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('cursorline', { win = hist_win }), true)
+      check_eq(vim.api.nvim_get_option_value('statusline', { win = hist_win }), ' ')
+      local winhighlight = vim.api.nvim_get_option_value('winhighlight', { win = hist_win })
+      check_true(winhighlight:find('StatusLine:DshNvimHistoryStatusLine', 1, true) ~= nil)
+      check_true(winhighlight:find('WinBar:DshNvimWinbarNormal', 1, true) ~= nil)
+    end)
+  end)
+
+  it('遅延したsession.release応答は再open後の現行バッファを破棄しない', function()
+    with_stubs({}, nil, function()
+      local pending_open = {}
+      local pending_release = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              if method == 'session.open' then
+                pending_open[#pending_open + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif method == 'session.release' then
+                pending_release[#pending_release + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      pending_open[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      local first_buf = fresh.current_transcript_buffer()
+      fresh.open('s2')
+      pending_open[2].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(#pending_release, 1)
+      check_eq(pending_release[1].sessionId, 's1')
+      fresh.open('s1')
+      pending_open[3].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(fresh.open_session_id(), 's1')
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+      pending_release[1].callback(nil)
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), true)
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+      check_eq(vim.api.nvim_win_get_buf(require('dsh_nvim.chat').history_window()), first_buf)
+    end)
+  end)
+
+  it('切断と再接続のあと別セッションを開くと古いバッファを片付ける', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      bridge_options.on_exit()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://y/?token=t')
+      fresh.open('s2')
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), false)
+      check_eq(fresh.open_session_id(), 's2')
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+end)

@@ -411,7 +411,31 @@ local function renderer_for(kind)
   return pushers[kind]
 end
 
-local function place_user_signs(bufnr, lnums)
+local function same_lnums(left, right)
+  if #left ~= #right then
+    return false
+  end
+  for index = 1, #left do
+    if left[index] ~= right[index] then
+      return false
+    end
+  end
+  return true
+end
+
+local function place_user_signs(bufnr, lnums, previous_lnums, changed_from)
+  if previous_lnums ~= nil and same_lnums(previous_lnums, lnums) then
+    local stale = false
+    for _, lnum in ipairs(previous_lnums) do
+      if lnum >= changed_from then
+        stale = true
+        break
+      end
+    end
+    if not stale then
+      return
+    end
+  end
   vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
   local signs = {}
   for _, lnum in ipairs(lnums) do
@@ -641,6 +665,7 @@ function ui.render_from(bufnr, items, first_item)
       return ui.render(bufnr, items)
     end
   end
+  local previous_user_lines = vim.list_slice(cache.user_lines)
   local ranges = cache.ranges
   local line_count = #cache.lines
   local function lines_at(index)
@@ -648,17 +673,37 @@ function ui.render_from(bufnr, items, first_item)
     local following = index < #previous_items and ranges[index + 1] or (line_count + 1)
     return following - start
   end
-  while first_item > 1 do
-    local before = items[first_item - 1]
-    if before == nil then
-      break
+  local function kept_user_count(line)
+    local kept = 0
+    for index, lnum in ipairs(cache.user_lines) do
+      if lnum >= line then
+        break
+      end
+      kept = index
     end
-    if before.kind ~= 'user' and lines_at(first_item - 1) > 0 then
-      break
-    end
-    first_item = first_item - 1
+    return kept
   end
   local first_line = ranges[first_item] or (line_count + 1)
+  local kept_users = kept_user_count(first_line)
+  if
+    items[first_item] ~= nil
+    and items[first_item].kind == 'user'
+    and kept_users > 0
+    and cache.user_lines[kept_users] == first_line - 1
+  then
+    while first_item > 1 do
+      local before = items[first_item - 1]
+      if before == nil then
+        break
+      end
+      if before.kind ~= 'user' and lines_at(first_item - 1) > 0 then
+        break
+      end
+      first_item = first_item - 1
+    end
+    first_line = ranges[first_item] or (line_count + 1)
+    kept_users = kept_user_count(first_line)
+  end
   local lines = cache.lines
   local kinds = kinds_cache[bufnr]
   for index = #lines, first_line, -1 do
@@ -666,13 +711,6 @@ function ui.render_from(bufnr, items, first_item)
   end
   for index = #kinds, first_line, -1 do
     kinds[index] = nil
-  end
-  local kept_users = 0
-  for index, lnum in ipairs(cache.user_lines) do
-    if lnum >= first_line then
-      break
-    end
-    kept_users = index
   end
   for index = #cache.user_lines, kept_users + 1, -1 do
     cache.user_lines[index] = nil
@@ -722,8 +760,49 @@ function ui.render_from(bufnr, items, first_item)
   for index = first_item, #items do
     previous_items[index] = items[index]
   end
-  place_user_signs(bufnr, cache.user_lines)
+  place_user_signs(bufnr, cache.user_lines, previous_user_lines, first_line)
   decorate_user_lines(bufnr, tail_users, first_line - 1)
+  if kept_users > 0 then
+    local boundary_user = cache.user_lines[kept_users]
+    local boundary_row = boundary_user - 1
+    local existing = vim.api.nvim_buf_get_extmarks(
+      bufnr,
+      user_marks_ns,
+      { boundary_row, 0 },
+      { boundary_row, -1 },
+      { details = true }
+    )
+    local has_hl_eol = false
+    local has_below = false
+    local below_ids = {}
+    for _, mark in ipairs(existing) do
+      if mark[4].hl_group ~= nil then
+        has_hl_eol = true
+      elseif mark[4].virt_lines ~= nil and mark[4].virt_lines_above ~= true then
+        has_below = true
+        below_ids[#below_ids + 1] = mark[1]
+      end
+    end
+    if boundary_user >= first_line - 1 and not has_hl_eol then
+      vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, boundary_row, 0, {
+        end_row = boundary_user,
+        end_col = 0,
+        hl_group = highlights.user_text_group,
+        hl_eol = true,
+        priority = USER_TEXT_PRIORITY,
+      })
+    end
+    local wants_below = boundary_user < vim.api.nvim_buf_line_count(bufnr)
+    if wants_below and not has_below then
+      vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, boundary_row, 0, {
+        virt_lines = { USER_BLANK_LINE },
+      })
+    elseif not wants_below then
+      for _, id in ipairs(below_ids) do
+        vim.api.nvim_buf_del_extmark(bufnr, user_marks_ns, id)
+      end
+    end
+  end
   decorate_transcript_marks(bufnr, lines, marks, paddings, first_line - 1)
 end
 
@@ -791,6 +870,8 @@ function ui.ensure_buffer(buffers, session_id)
   vim.api.nvim_set_option_value('swapfile', false, { buf = bufnr })
   vim.api.nvim_set_option_value('buftype', 'nofile', { buf = bufnr })
   vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = bufnr })
+  vim.api.nvim_set_option_value('undolevels', -1, { buf = bufnr })
+  vim.api.nvim_set_option_value('undofile', false, { buf = bufnr })
   vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
   ui.enable_highlight(bufnr)
   buffers[session_id] = bufnr
@@ -801,10 +882,17 @@ function ui.forget_buffer(buffers, session_id)
   local bufnr = buffers[session_id]
   if bufnr ~= nil then
     if vim.api.nvim_buf_is_valid(bufnr) then
-      vim.fn.sign_unplace(USER_SIGN_GROUP, { buffer = bufnr })
-      vim.api.nvim_buf_clear_namespace(bufnr, user_marks_ns, 0, -1)
-      vim.api.nvim_buf_clear_namespace(bufnr, transcript_marks_ns, 0, -1)
-      vim.b[bufnr].dsh_line_kinds = nil
+      local windows = vim.fn.win_findbuf(bufnr)
+      if #windows > 0 then
+        local blank = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_set_option_value('buftype', 'nofile', { buf = blank })
+        vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = blank })
+        vim.api.nvim_set_option_value('swapfile', false, { buf = blank })
+        for _, winid in ipairs(windows) do
+          pcall(vim.api.nvim_win_set_buf, winid, blank)
+        end
+      end
+      vim.api.nvim_buf_delete(bufnr, { force = true })
     end
     kinds_cache[bufnr] = nil
     items_cache[bufnr] = nil
