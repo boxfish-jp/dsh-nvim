@@ -3,7 +3,7 @@ local float = require('dsh_nvim.float')
 local highlights = require('dsh_nvim.highlights')
 local icons = require('dsh_nvim.icons')
 local interaction = require('dsh_nvim.interaction')
-local metrics = require('dsh_nvim.metrics')
+local statusline = require('dsh_nvim.statusline')
 
 local chat = {}
 
@@ -12,7 +12,8 @@ local INPUT_ZONE_NAME = 'dsh-nvim-input-zone'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
 local INPUT_MIN_WIDTH = 20
-local INPUT_ZONE_HEIGHT = 8
+local INPUT_ZONE_CONTENT_HEIGHT = 7
+local LOCAL_STATUSLINE_HEIGHT = 1
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
@@ -1784,10 +1785,6 @@ local function visible_session_id()
   return nil
 end
 
-local function literal_text(text)
-  return text:gsub('[\r\n]+', ' '):gsub('%%', '%%%%')
-end
-
 local function visible_meta()
   local session_id = visible_session_id()
   if session_id == nil then
@@ -1838,134 +1835,65 @@ end
 
 local STATUS_INTERVAL_MS = 1000
 
-local function elapsed_text(elapsed_ms)
-  local seconds = math.max(0, math.floor(elapsed_ms / 1000))
-  if seconds < 60 then
-    return seconds .. '秒'
-  end
-  return math.floor(seconds / 60) .. '分'
+local function is_global_statusline()
+  return vim.o.laststatus == 3
 end
 
-local function turn_segment(session_state, now_ms)
-  local status = nil
-  if type(session_state) == 'table' then
-    status = session_state.status
+local function input_zone_height()
+  return is_global_statusline() and INPUT_ZONE_CONTENT_HEIGHT or INPUT_ZONE_CONTENT_HEIGHT + LOCAL_STATUSLINE_HEIGHT
+end
+
+local function input_float_valid()
+  return input_float ~= nil and input_float.is_valid()
+end
+
+local function hidden_statusline()
+  return 'StatusLine:'
+    .. highlights.groups.history_statusline
+    .. ',StatusLineNC:'
+    .. highlights.groups.history_statusline
+end
+
+local function statusline_option_value()
+  return is_global_statusline() and '' or ' '
+end
+
+local function history_winhighlight()
+  local prefix = is_global_statusline() and '' or hidden_statusline() .. ','
+  return prefix
+    .. 'WinBar:'
+    .. highlights.groups.winbar_normal
+    .. ',Cursor:'
+    .. highlights.groups.history_cursor
+    .. ',CursorLineSign:'
+    .. highlights.groups.history_cursor
+end
+
+local function clear_local_statusline(win)
+  if win_valid(win) then
+    pcall(vim.api.nvim_set_option_value, 'statusline', '', { win = win })
   end
-  if status == 'busy' then
-    local started_at = session_state.turn_started_at
-    if type(started_at) ~= 'number' then
-      return '実行中'
+end
+
+local function clear_chat_local_statuslines()
+  clear_local_statusline(zone_win)
+  clear_local_statusline(hist_win)
+  clear_local_statusline(input_win)
+end
+
+local function strip_statusline_highlight(win)
+  if not win_valid(win) then
+    return
+  end
+  local current = vim.api.nvim_get_option_value('winhighlight', { win = win })
+  local kept = {}
+  for _, item in ipairs(vim.split(current, ',')) do
+    local key = item:match('^([^:]+):')
+    if key ~= 'StatusLine' and key ~= 'StatusLineNC' then
+      kept[#kept + 1] = item
     end
-    return '実行中 ' .. elapsed_text(now_ms - started_at)
   end
-  if status == 'idle' then
-    return '待機中'
-  end
-  if status == 'error' then
-    return 'エラー'
-  end
-  return '--'
-end
-
-local function trimmed_decimal(value)
-  return (string.format('%.1f', value):gsub('%.0$', ''))
-end
-
-local function compact_count(value)
-  local millions = value / 1000000
-  if millions >= 0.99995 then
-    return trimmed_decimal(millions) .. 'M'
-  end
-  local thousands = value / 1000
-  if thousands >= 0.99995 then
-    return trimmed_decimal(thousands) .. 'k'
-  end
-  return trimmed_decimal(value)
-end
-
-local function metrics_of(session_state)
-  if type(session_state) ~= 'table' then
-    return nil
-  end
-  return session_state.metrics
-end
-
-local function context_segment(session_state)
-  local source = metrics_of(session_state)
-  local used = metrics.field(source, 'prompt_tokens')
-  local limit = metrics.field(source, 'context_window')
-  if limit ~= nil and limit <= 0 then
-    limit = nil
-  end
-  if used ~= nil and limit ~= nil then
-    local percent = math.floor(used / limit * 100 + 0.5)
-    return 'ctx ' .. percent .. '% ' .. compact_count(used) .. '/' .. compact_count(limit)
-  end
-  if used ~= nil then
-    return 'ctx ' .. compact_count(used)
-  end
-  if limit ~= nil then
-    return 'ctx --/' .. compact_count(limit)
-  end
-  return 'ctx --'
-end
-
-local function speed_segment(session_state)
-  local speed = metrics.field(metrics_of(session_state), 'tokens_per_second')
-  if speed == nil then
-    return '-- tok/s'
-  end
-  return trimmed_decimal(speed) .. ' tok/s'
-end
-
-local STATUS_GROUPS = {
-  busy = highlights.groups.status_busy,
-  idle = highlights.groups.status_idle,
-  error = highlights.groups.status_error,
-}
-
-local function status_segment(group, text)
-  return '%#' .. group .. '#' .. literal_text(text) .. '%*'
-end
-
-local function turn_group(session_state)
-  if type(session_state) == 'table' then
-    return STATUS_GROUPS[session_state.status] or highlights.groups.status_unknown
-  end
-  return highlights.groups.status_unknown
-end
-
-local function statusline_highlighted_segments(session_state, now_ms)
-  if type(session_state) ~= 'table' then
-    return { { group = turn_group(session_state), text = turn_segment(session_state, now_ms) } }
-  end
-  return {
-    { group = turn_group(session_state), text = turn_segment(session_state, now_ms) },
-    { group = highlights.groups.status_context, text = context_segment(session_state) },
-    { group = highlights.groups.status_speed, text = speed_segment(session_state) },
-  }
-end
-
-local function statusline_segments(session_state, now_ms)
-  return vim.tbl_map(function(segment)
-    return segment.text
-  end, statusline_highlighted_segments(session_state, now_ms))
-end
-
-local function statusline_text(session_state, now_ms)
-  return table.concat(statusline_segments(session_state, now_ms), '  ')
-end
-
-local function statusline_highlighted(session_state, now_ms)
-  local segments = statusline_highlighted_segments(session_state, now_ms)
-  local edit = queue_edit_segment()
-  if edit ~= nil then
-    table.insert(segments, 1, { group = highlights.groups.status_busy, text = edit })
-  end
-  local parts = vim.tbl_map(function(segment)
-    return status_segment(segment.group, segment.text)
-  end, segments)
-  return table.concat(parts, '  ')
+  pcall(vim.api.nvim_set_option_value, 'winhighlight', table.concat(kept, ','), { win = win })
 end
 
 local function resolve_statusline(session_state, now_ms)
@@ -1976,7 +1904,7 @@ local function resolve_statusline(session_state, now_ms)
       return text
     end
   end
-  return statusline_highlighted(session_state, now_ms)
+  return statusline.highlighted(session_state, now_ms, chat.queue_edit_segment())
 end
 
 local function stop_status_timer()
@@ -1991,6 +1919,14 @@ end
 local function apply_statusline()
   if not chat.is_open() then
     stop_status_timer()
+    return
+  end
+  if is_global_statusline() then
+    stop_status_timer()
+    clear_chat_local_statuslines()
+    strip_statusline_highlight(zone_win)
+    strip_statusline_highlight(hist_win)
+    vim.api.nvim__redraw({ statusline = true })
     return
   end
   local session_state = open_session_state()
@@ -2015,6 +1951,24 @@ local function apply_statusline()
   end)
 end
 
+function chat.sync_statusline_mode()
+  if is_global_statusline() then
+    apply_statusline()
+    return
+  end
+  if win_valid(zone_win) then
+    pcall(vim.api.nvim_set_option_value, 'winhighlight', hidden_statusline(), { win = zone_win })
+  end
+  if win_valid(hist_win) then
+    pcall(vim.api.nvim_set_option_value, 'statusline', ' ', { win = hist_win })
+    pcall(vim.api.nvim_set_option_value, 'winhighlight', history_winhighlight(), { win = hist_win })
+  end
+  if input_float_valid() then
+    pcall(vim.api.nvim_set_option_value, 'statusline', ' ', { win = input_float.win })
+  end
+  apply_statusline()
+end
+
 local function title_text(session_id)
   local appmod = app()
   if type(appmod.open_session_id) == 'function' and type(appmod.open_session_title) == 'function' then
@@ -2022,11 +1976,11 @@ local function title_text(session_id)
     if ok_id and open_id == session_id then
       local ok_title, title = pcall(appmod.open_session_title)
       if ok_title and type(title) == 'string' and title ~= '' then
-        return literal_text(title)
+        return statusline.literal_text(title)
       end
     end
   end
-  return literal_text(session_id)
+  return statusline.literal_text(session_id)
 end
 
 local function winbar_text(kind, context, default)
@@ -2072,23 +2026,12 @@ local function apply_decorations()
   apply_statusline()
 end
 
-local function input_float_valid()
-  return input_float ~= nil and input_float.is_valid()
-end
-
 local function input_width()
   local available = vim.o.columns
   if win_valid(zone_win) then
     available = vim.api.nvim_win_get_width(zone_win)
   end
   return math.max(INPUT_MIN_WIDTH, available - 4)
-end
-
-local function hidden_statusline()
-  return 'StatusLine:'
-    .. highlights.groups.history_statusline
-    .. ',StatusLineNC:'
-    .. highlights.groups.history_statusline
 end
 
 local function open_input_float()
@@ -2112,9 +2055,18 @@ local function open_input_float()
       FloatTitle = highlights.groups.input_title,
     },
   })
-  vim.api.nvim_set_option_value('statusline', ' ', { win = input_float.win })
+  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = input_float.win })
   input_win = input_float.win
   return input_win
+end
+
+function chat.sync_statusline_geometry()
+  if win_valid(zone_win) then
+    pcall(vim.api.nvim_win_set_height, zone_win, input_zone_height())
+    if input_float_valid() then
+      input_float.resize(input_width(), INPUT_HEIGHT)
+    end
+  end
 end
 
 local function zone_valid()
@@ -2155,15 +2107,19 @@ local function open_zone()
   vim.cmd('belowright split')
   zone_win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(zone_win, zone_buf)
-  vim.api.nvim_win_set_height(zone_win, INPUT_ZONE_HEIGHT)
+  vim.api.nvim_win_set_height(zone_win, input_zone_height())
   vim.api.nvim_set_option_value('winfixheight', true, { win = zone_win })
   vim.api.nvim_set_option_value('winbar', '', { win = zone_win })
-  vim.api.nvim_set_option_value('statusline', ' ', { win = zone_win })
+  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = zone_win })
   vim.api.nvim_set_option_value('number', false, { win = zone_win })
   vim.api.nvim_set_option_value('signcolumn', 'no', { win = zone_win })
   vim.api.nvim_set_option_value('cursorline', false, { win = zone_win })
   vim.api.nvim_set_option_value('wrap', false, { win = zone_win })
-  vim.api.nvim_set_option_value('winhighlight', hidden_statusline(), { win = zone_win })
+  vim.api.nvim_set_option_value(
+    'winhighlight',
+    is_global_statusline() and '' or hidden_statusline(),
+    { win = zone_win }
+  )
   return zone_win
 end
 
@@ -2267,6 +2223,17 @@ vim.api.nvim_create_autocmd('TabEnter', {
       chat.refresh_queue()
       reposition_panel()
     end
+  end,
+})
+
+vim.api.nvim_create_autocmd('OptionSet', {
+  group = group_id,
+  pattern = 'laststatus',
+  callback = function()
+    vim.schedule(function()
+      chat.sync_statusline_geometry()
+      chat.sync_statusline_mode()
+    end)
   end,
 })
 
@@ -2423,18 +2390,8 @@ function chat.show(bufnr)
   vim.api.nvim_set_option_value('breakindent', true, { win = hist_win })
   vim.api.nvim_set_option_value('cursorline', true, { win = hist_win })
   vim.api.nvim_set_option_value('cursorlineopt', 'line', { win = hist_win })
-  vim.api.nvim_set_option_value('statusline', ' ', { win = hist_win })
-  vim.api.nvim_set_option_value(
-    'winhighlight',
-    hidden_statusline()
-      .. ',WinBar:'
-      .. highlights.groups.winbar_normal
-      .. ',Cursor:'
-      .. highlights.groups.history_cursor
-      .. ',CursorLineSign:'
-      .. highlights.groups.history_cursor,
-    { win = hist_win }
-  )
+  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = hist_win })
+  vim.api.nvim_set_option_value('winhighlight', history_winhighlight(), { win = hist_win })
   vim.keymap.set('n', '<CR>', fold_toggle, { buffer = bufnr, silent = true })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = bufnr, silent = true })
   vim.keymap.set('n', '<Esc>', escape_cancel_key, { buffer = bufnr, silent = true })
@@ -2484,7 +2441,7 @@ function chat.update_winbar()
 end
 
 function chat.update_statusline()
-  apply_statusline()
+  chat.sync_statusline_mode()
 end
 
 function chat.open(target_bufnr)
@@ -2559,12 +2516,16 @@ function chat.focus_input()
   return_to_input_impl()
 end
 
+function chat.queue_edit_segment()
+  return queue_edit_segment()
+end
+
 -- テスト用シーム。時刻を注入してダブルEsc検知を検証するためのもので、本番コードからは呼ばない
 chat._escape_cancel = escape_cancel
 chat._escape_from_insert = escape_from_insert
 chat._command_candidates = command_candidates
-chat._statusline_segments = statusline_segments
-chat._statusline_text = statusline_text
+chat._statusline_segments = statusline.segment_texts
+chat._statusline_text = statusline.text
 chat._stop_status_timer = stop_status_timer
 chat._status_timer_active = function()
   return status_timer ~= nil

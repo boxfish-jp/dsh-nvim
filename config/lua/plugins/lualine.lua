@@ -17,50 +17,24 @@ local function get_snacks_color(group)
   return {}
 end
 
-vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
-  group = vim.api.nvim_create_augroup('dsh_nvim_input_zone', { clear = true }),
-  pattern = 'dsh-nvim-input-zone',
-  callback = function(ev)
-    if vim.bo[ev.buf].buftype == 'nofile' and not vim.bo[ev.buf].buflisted then
-      vim.api.nvim_set_option_value('filetype', 'dsh_nvim_input_zone', { buf = ev.buf })
-    end
-  end,
-})
-
 require('lualine').setup({
   options = {
     theme = 'auto',
     globalstatus = vim.o.laststatus == 3,
-    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'snacks_dashboard', 'dsh_nvim_input_zone' } },
+    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'snacks_dashboard' } },
   },
   sections = {
     lualine_a = { 'mode' },
-    lualine_b = { 'branch' },
+    lualine_b = {},
     lualine_c = {
       {
         function()
-          local root = vim.fn.getcwd()
-          local root_name = vim.fn.fnamemodify(root, ':t')
-          return '󰉋 ' .. root_name
+          return require('dsh_nvim').statusline_highlighted()
         end,
         cond = function()
-          return vim.fn.getcwd() ~= vim.env.HOME
+          return require('dsh_nvim').open_session_state() ~= nil
         end,
-        color = { fg = '#FF9E64' },
-      },
-      { 'filetype', icon_only = true, separator = '', padding = { left = 1, right = 0 } },
-      {
-        function()
-          if vim.bo.buftype == 'terminal' then
-            return ' Terminal'
-          end
-          local filename = vim.fn.expand('%:.')
-          if filename == '' then
-            return '[No Name]'
-          end
-          local modified = vim.bo.modified and ' +' or ''
-          return filename .. modified
-        end,
+        separator = '',
       },
     },
     lualine_x = {

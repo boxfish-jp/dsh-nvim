@@ -2,6 +2,7 @@ local bridge = require('dsh_nvim.bridge')
 local interaction = require('dsh_nvim.interaction')
 local metrics = require('dsh_nvim.metrics')
 local state = require('dsh_nvim.state')
+local statusline = require('dsh_nvim.statusline')
 local ui = require('dsh_nvim.ui')
 
 local init = {}
@@ -871,6 +872,45 @@ function init.open_session_state()
     turn_started_at = mirror.open.turn_started_at,
     metrics = mirror.open.metrics,
   }
+end
+
+local function statusline_edit_text()
+  local chat = chat_module()
+  if chat ~= nil and type(chat.queue_edit_segment) == 'function' then
+    local ok, text = pcall(chat.queue_edit_segment)
+    if ok then
+      return text
+    end
+  end
+  return nil
+end
+
+local function statusline_time_ms(now_ms)
+  if type(now_ms) == 'number' then
+    return now_ms
+  end
+  return os.time() * 1000
+end
+
+function init.statusline_segments(now_ms)
+  return statusline.segments(init.open_session_state(), statusline_time_ms(now_ms), statusline_edit_text())
+end
+
+function init.statusline_text(now_ms)
+  return statusline.text(init.open_session_state(), statusline_time_ms(now_ms), statusline_edit_text())
+end
+
+function init.statusline_highlighted(now_ms)
+  local now = statusline_time_ms(now_ms)
+  local session_state = init.open_session_state()
+  local hook = ui.hook('statusline')
+  if hook ~= nil then
+    local text = hook({ session_state = session_state, now_ms = now })
+    if type(text) == 'string' then
+      return text
+    end
+  end
+  return statusline.highlighted(session_state, now, statusline_edit_text())
 end
 
 function init.open_session_queue()
