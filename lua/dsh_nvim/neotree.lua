@@ -29,6 +29,7 @@ neotree.default_config = {
       ['<C-f>'] = 'none',
       ['<C-b>'] = 'none',
       ['l'] = 'none',
+      ['h'] = 'none',
       ['S'] = 'none',
       ['s'] = 'none',
       ['t'] = 'none',

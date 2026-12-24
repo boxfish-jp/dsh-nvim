@@ -25,7 +25,13 @@ local function open_with_system_app(state)
   vim.ui.open(node.path)
 end
 
-neo_tree.setup({
+local file_tree_mappings = {
+  ['l'] = 'open',
+  ['h'] = 'close_node',
+  ['P'] = { 'toggle_preview', config = { use_float = false } },
+}
+
+local config = {
   sources = { 'filesystem', 'buffers', 'git_status', 'document_symbols', 'dsh_nvim.neotree' },
   open_files_do_not_replace_types = { 'terminal', 'Trouble', 'trouble', 'qf', 'Outline' },
   filesystem = {
@@ -35,12 +41,9 @@ neo_tree.setup({
   },
   window = {
     mappings = {
-      ['l'] = 'open',
-      ['h'] = 'close_node',
       ['<space>'] = 'none',
       ['Y'] = { copy_path, desc = 'Copy Path to Clipboard' },
       ['O'] = { open_with_system_app, desc = 'Open with System Application' },
-      ['P'] = { 'toggle_preview', config = { use_float = false } },
     },
   },
   default_component_configs = {
@@ -61,7 +64,15 @@ neo_tree.setup({
     { event = events.FILE_MOVED, handler = on_move },
     { event = events.FILE_RENAMED, handler = on_move },
   },
-})
+}
+
+for _, source in ipairs({ 'filesystem', 'buffers', 'git_status', 'document_symbols' }) do
+  config[source] = vim.tbl_deep_extend('force', config[source] or {}, {
+    window = { mappings = vim.tbl_deep_extend('force', {}, file_tree_mappings) },
+  })
+end
+
+neo_tree.setup(config)
 
 vim.api.nvim_create_autocmd('TermClose', {
   pattern = '*lazygit',
