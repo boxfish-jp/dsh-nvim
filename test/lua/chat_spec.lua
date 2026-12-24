@@ -1596,6 +1596,118 @@ describe('chat input auto height', function()
     check_eq(input_text_rows(input), 10)
   end)
 
+  it('winbarがあっても本文10行まで表示でき1行消すと縮む', function()
+    local _, _, input = open_chat_with_meta()
+    local lines = {}
+    for i = 1, 10 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    check_eq(input_text_rows(input), 10)
+    lines[11] = 'line 11'
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    lines[11] = nil
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    lines[10] = nil
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 10)
+    check_eq(input_text_rows(input), 9)
+    set_input(input, { '' })
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+  end)
+
+  it('TextChangedが飛ばない変更でもchangedtickで高さが追従する', function()
+    local chat, _, input = open_chat_with_meta()
+    local lines = {}
+    for i = 1, 10 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    local bufnr = vim.api.nvim_win_get_buf(input)
+    vim.cmd('noautocmd normal! gg5dd')
+    check_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
+      'line 6',
+      'line 7',
+      'line 8',
+      'line 9',
+      'line 10',
+    })
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    chat._check_input_height()
+    check_eq(vim.api.nvim_win_get_height(input), 6)
+  end)
+
+  it('フォールバックタイマーがchangedtickの変化を拾う', function()
+    local _, _, input = open_chat_with_meta()
+    local lines = {}
+    for i = 1, 10 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    vim.cmd('noautocmd normal! gg5dd')
+    check_true(vim.wait(500, function()
+      return vim.api.nvim_win_get_height(input) == 6
+    end))
+  end)
+
+  it('入力高さのフォールバックタイマーはチャットを閉じると止まる', function()
+    local chat, _, input = open_chat_with_meta()
+    check_true(chat._height_timer_active())
+    vim.api.nvim_win_close(input, true)
+    check_true(vim.wait(1000, function()
+      return not chat.is_open() and not chat._height_timer_active()
+    end))
+  end)
+
+  it('チャットのタブを閉じるとフォールバックタイマーが止まる', function()
+    local chat = open_chat_with_meta()
+    check_true(chat._height_timer_active())
+    vim.cmd('tabclose')
+    check_eq(chat._height_timer_active(), false)
+  end)
+
+  it('開き直してもフォールバックタイマーは1本のまま増えない', function()
+    local chat = open_chat_with_meta()
+    check_true(chat._height_timer_active())
+    for _ = 1, 3 do
+      local _, input = chat_wins()
+      vim.api.nvim_win_close(input, true)
+      check_true(vim.wait(1000, function()
+        return not chat.is_open() and not chat._height_timer_active()
+      end))
+      chat.open()
+      check_true(chat._height_timer_active())
+    end
+  end)
+
+  it('入力バッファを再利用しても古いchangedtickを残さず追従する', function()
+    local chat, _, input = open_chat_with_meta()
+    local bufnr = vim.api.nvim_win_get_buf(input)
+    local lines = {}
+    for i = 1, 10 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
+    vim.api.nvim_win_close(input, true)
+    check_true(vim.wait(1000, function()
+      return not chat.is_open()
+    end))
+    chat.open()
+    local _, input2 = chat_wins()
+    check_eq(vim.api.nvim_win_get_buf(input2), bufnr)
+    check_eq(vim.api.nvim_win_get_height(input2), 11)
+    vim.cmd('noautocmd normal! gg5dd')
+    check_eq(vim.api.nvim_win_get_height(input2), 11)
+    chat._check_input_height()
+    check_eq(vim.api.nvim_win_get_height(input2), 6)
+  end)
+
   it('送信で入力を消すと3行に戻る', function()
     local _, _, input = open_chat_with_meta()
     set_input(input, { '1', '2', '3', '4', '5', '6' })
@@ -1632,7 +1744,7 @@ describe('chat input auto height', function()
       lines[i] = 'line ' .. i
     end
     set_input(input, lines)
-    check_eq(vim.api.nvim_win_get_height(input), 10)
+    check_eq(vim.api.nvim_win_get_height(input), 11)
     local saved_lines = vim.o.lines
     vim.cmd('tabnew')
     vim.o.lines = 12

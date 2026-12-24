@@ -11,6 +11,7 @@ local INPUT_NAME = 'dsh-nvim-input'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
 local INPUT_MAX_HEIGHT = 10
+local HEIGHT_POLL_INTERVAL_MS = 50
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
@@ -22,6 +23,8 @@ local prev_tab = nil
 local follow = true
 local rerender_timer = nil
 local status_timer = nil
+local height_timer = nil
+local height_tick = nil
 local wired_bufnr = nil
 local sending = false
 local open_queue_if_needed = function() end
@@ -67,7 +70,8 @@ local function sync_input_height(bufnr)
     rows = rows + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
   end
   local winbar = vim.api.nvim_get_option_value('winbar', { win = input_win })
-  local target = math.min(INPUT_MAX_HEIGHT, math.max(INPUT_HEIGHT, rows + (winbar ~= '' and 1 or 0)))
+  local chrome = winbar ~= '' and 1 or 0
+  local target = math.min(INPUT_MAX_HEIGHT + chrome, math.max(INPUT_HEIGHT, rows + chrome))
   local statusline_rows = vim.o.laststatus == 0 and 1 or 2
   local show_tabline = vim.o.showtabline == 2 or (vim.o.showtabline == 1 and #vim.api.nvim_list_tabpages() > 1)
   local hist_winbar = win_valid(hist_win) and vim.api.nvim_get_option_value('winbar', { win = hist_win }) ~= '' and 1
@@ -77,11 +81,51 @@ local function sync_input_height(bufnr)
   if vim.api.nvim_win_get_height(input_win) ~= height then
     vim.api.nvim_win_set_height(input_win, height)
   end
+  if target_buf == input_buf then
+    height_tick = vim.b[input_buf].changedtick
+  end
 end
 
 local function set_input_lines(bufnr, lines)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
   sync_input_height(bufnr)
+end
+
+local function stop_height_timer()
+  if height_timer == nil then
+    return
+  end
+  height_timer:stop()
+  height_timer:close()
+  height_timer = nil
+end
+
+local function check_input_height_tick()
+  if not chat.is_open() or not buf_valid(input_buf) then
+    stop_height_timer()
+    return
+  end
+  local tick = vim.b[input_buf].changedtick
+  if tick ~= height_tick then
+    sync_input_height()
+  end
+end
+
+local function start_height_timer()
+  if height_timer ~= nil then
+    return
+  end
+  height_tick = buf_valid(input_buf) and vim.b[input_buf].changedtick or nil
+  local timer = vim.uv.new_timer()
+  if timer == nil then
+    return
+  end
+  height_timer = timer
+  height_timer:start(HEIGHT_POLL_INTERVAL_MS, HEIGHT_POLL_INTERVAL_MS, function()
+    vim.schedule(function()
+      pcall(check_input_height_tick)
+    end)
+  end)
 end
 
 local function focus_window(winid)
@@ -2077,6 +2121,7 @@ local function open_input_win()
   vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = input_win })
   vim.api.nvim_set_option_value('winhighlight', input_winhighlight(), { win = input_win })
   sync_input_height()
+  start_height_timer()
   return input_win
 end
 
@@ -2219,6 +2264,7 @@ local function schedule_chat_close()
     rerender_timer:close()
     rerender_timer = nil
   end
+  stop_height_timer()
   local winids = { queue_panel_win, panel_win, input_win, hist_win }
   vim.schedule(function()
     local ok, err = pcall(function()
@@ -2452,6 +2498,10 @@ chat._statusline_text = statusline.text
 chat._stop_status_timer = stop_status_timer
 chat._status_timer_active = function()
   return status_timer ~= nil
+end
+chat._check_input_height = check_input_height_tick
+chat._height_timer_active = function()
+  return height_timer ~= nil
 end
 
 return chat
