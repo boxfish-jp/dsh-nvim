@@ -29,6 +29,8 @@ local file_tree_mappings = {
   ['l'] = 'open',
   ['h'] = 'close_node',
   ['P'] = { 'toggle_preview', config = { use_float = false } },
+  ['Y'] = { copy_path, desc = 'Copy Path to Clipboard' },
+  ['O'] = { open_with_system_app, desc = 'Open with System Application' },
 }
 
 local config = {
@@ -42,8 +44,6 @@ local config = {
   window = {
     mappings = {
       ['<space>'] = 'none',
-      ['Y'] = { copy_path, desc = 'Copy Path to Clipboard' },
-      ['O'] = { open_with_system_app, desc = 'Open with System Application' },
     },
   },
   default_component_configs = {
@@ -66,10 +66,12 @@ local config = {
   },
 }
 
-for _, source in ipairs({ 'filesystem', 'buffers', 'git_status', 'document_symbols' }) do
-  config[source] = vim.tbl_deep_extend('force', config[source] or {}, {
-    window = { mappings = vim.tbl_deep_extend('force', {}, file_tree_mappings) },
-  })
+for _, source in ipairs(config.sources) do
+  if source ~= 'dsh_nvim.neotree' then
+    config[source] = vim.tbl_deep_extend('force', config[source] or {}, {
+      window = { mappings = vim.deepcopy(file_tree_mappings) },
+    })
+  end
 end
 
 neo_tree.setup(config)
