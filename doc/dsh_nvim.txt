@@ -178,11 +178,11 @@ job の出力は履歴の下に開き、出力窓で q を押すと閉じます
 履歴の winbar はセッション名（空ならセッションid）、入力フロートの
 タイトルは `<provider>/<model>[:<effort>] · <permission>` を表示します。
 provider/model や権限が無い部分は `--`、セッションを開いていないときは空です。
-入力ゾーンの statusline にはターンの状態を表示します。実行中は
+DSH のステータス表示にはターンの状態を出します。実行中は
 `実行中 3分`（1分未満は `実行中 42秒`）、待機中は `待機中`、失敗した
 ターンがあれば `エラー`、セッションを開いていない・未接続なら `--` です。
 開始時刻が取れない実行中は `実行中` だけになります。
-実行中は1秒ごとに書き換え、待機中は書き換えません。経過時間はターンの
+実行中は1秒ごとに更新し、待機中は更新しません。経過時間はターンの
 開始時刻から数え、開始時刻が履歴に無いときは観測できた時刻から数えます。
 ターンの状態に続けて、コンテキストの使用量と生成速度を表示します。
 `ctx 10% 12.3k/128k` は、usage が取れた直近のリクエストのプロンプトが
@@ -197,10 +197,18 @@ request/context が context window を広告しなくなったら捨てます。
 `12 tok/s` は直近の生成の出力トークン数を生成時間で割った速度で、
 値が無ければ `-- tok/s` です。トークン数は 1000 以上を `k`、100 万以上を
 `M` で表し、速度は小数1桁まで（末尾の .0 は省略）で表します。
-セッションを切り替えるとそのセッションの値に変わり、切断すると `--` に戻ります。
-この statusline は入力ゾーンの窓のものなので、
-`laststatus=0` では表示されず、
-`laststatus=3` では他のウインドウを見ている間は表示されません。
+セッションを切り替えるとそのセッションの値に変わります。API と
+`laststatus~=3` の表示では切断すると `--` に戻り、`nix run .` の
+グローバル bar では表示自体が消えます。
+
+  `laststatus=3`: 履歴窓と入力ゾーンに個別の statusline を出しません。
+    `nix run .` は lualine のグローバル bar にこの表示を出します。
+    セッションを開いていないときは出さず、lualine の1秒更新で
+    実行中の経過時間を進めます。自分の設定でグローバル bar を使う場合は
+    |dsh-nvim-statusline-api| で組み込みます。
+  `laststatus~=3`: 入力ゾーンの窓に表示し、履歴窓と入力フロートは
+    非表示です。`laststatus=0` では出ません。
+
 winbar・フロートのタイトルと statusline は
 DshNvim のハイライトで区間ごとに色分けします。
 入力欄の1行が `/` で始まるとスラッシュコマンドとして扱います
@@ -223,7 +231,8 @@ DshNvim のハイライトで区間ごとに色分けします。
 :w で保存すると入力欄は空になり、ノーマルモードの Esc で中止します
 （中止すると入力欄は編集開始前の内容に戻ります。ただしセッションを
 切り替えたときは、編集を中止して入力欄も消します）。
-編集中は入力欄の statusline に「編集中 #N（:w 保存 / Esc 中止）」を表示します。
+編集中は DSH のステータス表示の先頭に「編集中 #N（:w 保存 / Esc 中止）」を
+出します（`laststatus=3` ではグローバル statusline）。
 挿入モードの Esc は挿入を抜けるだけで、中止するにはもう一度 Esc を押します。
 保存に失敗したときは編集モードのままなので、直して再び :w できます。
 ツール実行の見出しは「- 種別: 要約 (状態)」の形です。種別は bash・read・
@@ -312,9 +321,11 @@ winbar(kind, context)
   扱われるので、% は自分でエスケープする。
 
 statusline(context)
-  入力ゾーンの statusline。context は { session_state, now_ms }。
+  `laststatus~=3` の入力ゾーン statusline。context は { session_state, now_ms }。
   文字列を返すとそれを、nil を返すと既定を使う。
   %#グループ# で色を付けられる。
+  `laststatus=3` では入力ゾーン側からは呼ばれません。グローバル bar への
+  組み込みは |dsh-nvim-statusline-api| を使います。
 
 renderers
   履歴の行の描画を kind ごとに差し替える。既定の kind は user・agent・
@@ -329,6 +340,41 @@ menu()
   :DshMenu の表示。既定はコマンド一覧の選択画面。
 
 不正なキーや関数以外の値は setup 時にエラーになる。
+
+==============================================================================
+ステータスライン API                                      *dsh-nvim-statusline-api*
+
+他のステータスラインプラグインから DSH の表示を読み出せます。
+`now_ms` は Unix epoch のミリ秒（省略時は `os.time() * 1000`）で、
+`vim.uv.now()` のような単調時計は渡せません。
+未接続・セッションなしなら `--` のターンセグメント1つを返します。
+キュー項目の編集中は先頭に `edit` セグメントを付けます。
+
+statusline_segments([now_ms])
+  `{ text, group, kind }` の配列。`kind` は edit・turn・context・speed、
+  `group` は対応する DshNvimStatus* ハイライトグループです。
+  `text` は `%` をエスケープしていません。
+
+statusline_text([now_ms])
+  セグメントの文字列を2スペースでつなげた文字列。`%` は未エスケープです。
+
+statusline_highlighted([now_ms])
+  `%#グループ#...%*` を付けた statusline 文字列。`%` はエスケープ済みです。
+  `ui.statusline` フックが文字列を返すと、その文字列をそのまま返します。
+  `laststatus=3` のグローバル bar でもフックが効きます。
+
+`require('lualine').setup` の `sections.lualine_c` に置くコンポーネント例:
+>lua
+  {
+    function()
+      return require('dsh_nvim').statusline_highlighted()
+    end,
+    cond = function()
+      return require('dsh_nvim').open_session_state() ~= nil
+    end,
+    separator = '',
+  }
+<
 
 ==============================================================================
 ハイライト                                               *dsh-nvim-highlights*
@@ -433,7 +479,10 @@ DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
 DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
 DshNvimHistoryCursor  履歴のカーソル。既定は Normal（カーソルを見せない）。
 DshNvimHistoryStatusLine
-                      履歴と入力ゾーンの statusline。既定は Normal（帯を見せない）。
+                      `laststatus~=3` で履歴と入力ゾーンの statusline を
+                      隠す。既定は Normal（帯を見せない）。
+DshNvimStatus*        状態・コンテキスト・生成速度の表示。ローカル
+                      statusline・グローバル statusline・API で使います。
 DshNvimStatusBusy     実行中の状態。既定は DiagnosticWarn。
 DshNvimStatusIdle     待機中の状態。既定は DiagnosticOk。
 DshNvimStatusError    エラーの状態。既定は DiagnosticError。

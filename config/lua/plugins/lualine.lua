@@ -17,26 +17,25 @@ local function get_snacks_color(group)
   return {}
 end
 
-vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
-  group = vim.api.nvim_create_augroup('dsh_nvim_input_zone', { clear = true }),
-  pattern = 'dsh-nvim-input-zone',
-  callback = function(ev)
-    if vim.bo[ev.buf].buftype == 'nofile' and not vim.bo[ev.buf].buflisted then
-      vim.api.nvim_set_option_value('filetype', 'dsh_nvim_input_zone', { buf = ev.buf })
-    end
-  end,
-})
-
 require('lualine').setup({
   options = {
     theme = 'auto',
     globalstatus = vim.o.laststatus == 3,
-    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'snacks_dashboard', 'dsh_nvim_input_zone' } },
+    disabled_filetypes = { statusline = { 'dashboard', 'alpha', 'snacks_dashboard' } },
   },
   sections = {
     lualine_a = { 'mode' },
     lualine_b = { 'branch' },
     lualine_c = {
+      {
+        function()
+          return require('dsh_nvim').statusline_highlighted()
+        end,
+        cond = function()
+          return require('dsh_nvim').open_session_state() ~= nil
+        end,
+        separator = '',
+      },
       {
         function()
           local root = vim.fn.getcwd()
