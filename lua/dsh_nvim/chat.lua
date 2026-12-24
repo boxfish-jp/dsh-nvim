@@ -10,6 +10,7 @@ local chat = {}
 local INPUT_NAME = 'dsh-nvim-input'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
+local INPUT_MAX_HEIGHT = 10
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
@@ -44,6 +45,43 @@ end
 
 local function win_valid(winid)
   return type(winid) == 'number' and vim.api.nvim_win_is_valid(winid)
+end
+
+local function buf_valid(bufnr)
+  return type(bufnr) == 'number' and vim.api.nvim_buf_is_valid(bufnr)
+end
+
+local function sync_input_height(bufnr)
+  local target_buf = bufnr or input_buf
+  if not win_valid(input_win) or not buf_valid(target_buf) then
+    return
+  end
+  if vim.api.nvim_win_get_buf(input_win) ~= target_buf then
+    return
+  end
+  local wininfo = vim.fn.getwininfo(input_win)[1]
+  local textoff = wininfo ~= nil and wininfo.textoff or 0
+  local width = math.max(1, vim.api.nvim_win_get_width(input_win) - textoff)
+  local rows = 0
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(target_buf, 0, -1, false)) do
+    rows = rows + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
+  end
+  local winbar = vim.api.nvim_get_option_value('winbar', { win = input_win })
+  local target = math.min(INPUT_MAX_HEIGHT, math.max(INPUT_HEIGHT, rows + (winbar ~= '' and 1 or 0)))
+  local statusline_rows = vim.o.laststatus == 0 and 1 or 2
+  local show_tabline = vim.o.showtabline == 2 or (vim.o.showtabline == 1 and #vim.api.nvim_list_tabpages() > 1)
+  local hist_winbar = win_valid(hist_win) and vim.api.nvim_get_option_value('winbar', { win = hist_win }) ~= '' and 1
+    or 0
+  local available = vim.o.lines - vim.o.cmdheight - statusline_rows - (show_tabline and 1 or 0) - hist_winbar - 1
+  local height = math.min(target, math.max(1, available))
+  if vim.api.nvim_win_get_height(input_win) ~= height then
+    vim.api.nvim_win_set_height(input_win, height)
+  end
+end
+
+local function set_input_lines(bufnr, lines)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  sync_input_height(bufnr)
 end
 
 local function focus_window(winid)
@@ -474,12 +512,8 @@ local function respond_and_finish(state, params, sent_id, sent_index, on_complet
 end
 
 local function clear_input(bufnr)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '' })
+  set_input_lines(bufnr, { '' })
   vim.bo[bufnr].modified = false
-end
-
-local function buf_valid(bufnr)
-  return type(bufnr) == 'number' and vim.api.nvim_buf_is_valid(bufnr)
 end
 
 local function buf_text(bufnr)
@@ -1064,7 +1098,7 @@ local function stop_queue_edit()
   clear_queue_edit()
   if buf_valid(input_buf) then
     local lines = vim.split(previous or '', '\n', { plain = true })
-    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+    set_input_lines(input_buf, lines)
     vim.bo[input_buf].modified = false
   end
   refresh_edit_indicator()
@@ -1081,7 +1115,7 @@ local function start_queue_edit(item)
   end
   editing_queue = { id = item.id, session_id = app().open_session_id(), previous = buf_text(input_buf) }
   local lines = vim.split(tostring(item.text or ''), '\n', { plain = true })
-  vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+  set_input_lines(input_buf, lines)
   vim.bo[input_buf].modified = false
   refresh_edit_indicator()
   return_to_input()
@@ -1102,7 +1136,7 @@ local function sync_queue_edit_session()
   if session_id == nil then
     if buf_valid(input_buf) then
       local lines = vim.split(previous or '', '\n', { plain = true })
-      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+      set_input_lines(input_buf, lines)
       vim.bo[input_buf].modified = false
     end
     ui.show_warn('セッションが閉じたため編集を中止しました')
@@ -1602,7 +1636,7 @@ local function send_from_input(bufnr)
         return
       end
       if buf_valid(captured) and buf_text(captured) == '' then
-        vim.api.nvim_buf_set_lines(captured, 0, -1, false, { command_text })
+        set_input_lines(captured, { command_text })
         vim.bo[captured].modified = false
       end
     end
@@ -1731,6 +1765,7 @@ local function ensure_input_buf()
     buffer = input_buf,
     callback = function(event)
       vim.bo[event.buf].modified = false
+      sync_input_height()
     end,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
@@ -1946,6 +1981,7 @@ local function apply_statusline()
 end
 
 function chat.sync_statusline_mode()
+  sync_input_height()
   if is_global_statusline() then
     apply_statusline()
     return
@@ -2010,6 +2046,7 @@ local function apply_winbars()
   if win_valid(input_win) then
     pcall(vim.api.nvim_set_option_value, 'winbar', meta_line, { win = input_win })
   end
+  sync_input_height()
 end
 
 local function apply_decorations()
@@ -2028,15 +2065,18 @@ local function open_input_win()
   vim.cmd('belowright split')
   input_win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(input_win, input_buf)
-  vim.api.nvim_win_set_height(input_win, INPUT_HEIGHT)
   vim.api.nvim_set_option_value('winfixheight', true, { win = input_win })
   vim.api.nvim_set_option_value('number', false, { win = input_win })
   vim.api.nvim_set_option_value('signcolumn', 'no', { win = input_win })
   vim.api.nvim_set_option_value('cursorline', false, { win = input_win })
   vim.api.nvim_set_option_value('wrap', true, { win = input_win })
+  vim.api.nvim_set_option_value('linebreak', false, { win = input_win })
+  vim.api.nvim_set_option_value('showbreak', '', { win = input_win })
+  vim.api.nvim_set_option_value('breakindent', false, { win = input_win })
   vim.api.nvim_set_option_value('winbar', '', { win = input_win })
   vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = input_win })
   vim.api.nvim_set_option_value('winhighlight', input_winhighlight(), { win = input_win })
+  sync_input_height()
   return input_win
 end
 
@@ -2135,6 +2175,7 @@ vim.api.nvim_create_autocmd('TabEnter', {
   group = group_id,
   callback = function()
     if tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage then
+      sync_input_height()
       rerender_history()
       sync_panel_with_pending(true)
       chat.refresh_queue()
@@ -2231,6 +2272,7 @@ vim.api.nvim_create_autocmd('WinResized', {
   group = group_id,
   callback = function()
     if chat_tab_current() then
+      sync_input_height()
       draw_panel()
       draw_queue_panel()
     end
@@ -2252,6 +2294,7 @@ vim.api.nvim_create_autocmd('VimResized', {
   group = group_id,
   callback = function()
     if chat_tab_current() then
+      sync_input_height()
       draw_panel()
       draw_queue_panel()
     end
