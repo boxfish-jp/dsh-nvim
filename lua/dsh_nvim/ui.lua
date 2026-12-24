@@ -872,7 +872,7 @@ local KEY_LINES = {
   'キューパネル d — 削除する',
   'キューパネル q/<Esc> — 閉じる',
   'neo-tree a — 選んだ作業場所で空のセッションを作って開く',
-  '※ <leader>e / <leader>c / <leader>D 等は nix run .#full の設定です',
+  '※ <leader>e / <leader>c / <leader>D 等は nix run . の設定です',
 }
 
 function ui.key_lines(filter)

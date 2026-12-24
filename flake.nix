@@ -57,16 +57,14 @@
               stylua lua plugin test/lua config
             '';
           };
+          nvimFull = pkgs.callPackage ./nix/nvim-full.nix {
+            inherit vimPlugin bridge;
+          };
         in
         {
           packages.bridge = bridge;
           packages.vimPlugin = vimPlugin;
-          packages.default = pkgs.callPackage ./nix/nvim.nix {
-            inherit vimPlugin bridge;
-          };
-          packages.full = pkgs.callPackage ./nix/nvim-full.nix {
-            inherit vimPlugin bridge;
-          };
+          packages.default = nvimFull;
           apps.test = {
             type = "app";
             program = "${testApp}/bin/test";
