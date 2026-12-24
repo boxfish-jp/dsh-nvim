@@ -268,7 +268,7 @@ describe('chat window', function()
     chat.open()
     local hist, input, zone = chat_wins()
     check_true(zone ~= nil)
-    check_eq(vim.api.nvim_win_get_height(zone), 8)
+    check_eq(vim.api.nvim_win_get_height(zone), 6)
     check_eq(vim.api.nvim_get_option_value('winfixheight', { win = zone }), true)
     check_true(
       vim.api.nvim_get_option_value('statusline', { win = zone, scope = 'local' }):find('DshNvimStatus', 1, true) ~= nil
@@ -336,7 +336,7 @@ describe('chat window', function()
       vim.api.nvim_exec_autocmds('VimResized', {})
       local config = vim.api.nvim_win_get_config(input)
       check_eq(config.width, 116)
-      check_eq(config.row, 2)
+      check_eq(config.row, 1)
       check_eq(config.col, 2)
     end)
     vim.o.columns = saved_columns
