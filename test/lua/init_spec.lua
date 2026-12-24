@@ -3783,3 +3783,78 @@ describe('init rename cancel', function()
     end)
   end)
 end)
+
+describe('init open', function()
+  local function switching_handle(requests)
+    return {
+      request = function(method, params, callback)
+        requests[#requests + 1] = { method = method, params = params }
+        if method == 'session.open' then
+          callback(nil, {
+            sessionId = params.sessionId,
+            state = { status = 'idle', hasMore = false },
+            items = { { kind = 'user', id = 'e1', seq = 1, text = params.sessionId } },
+            revision = 1,
+          })
+        elseif callback ~= nil then
+          callback(nil, { commands = {} })
+        end
+      end,
+      close = function() end,
+    }
+  end
+
+  local function releases(requests, from)
+    local ids = {}
+    for index = from, #requests do
+      if requests[index].method == 'session.release' then
+        ids[#ids + 1] = requests[index].params.sessionId
+      end
+    end
+    return ids
+  end
+
+  it('別セッションを開くと前のセッションを解放する', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      check_true(vim.api.nvim_buf_is_valid(first_buf))
+      local before = #requests
+      fresh.open('s2')
+      check_eq(releases(requests, before + 1), { 's1' })
+      check_eq(vim.api.nvim_buf_is_valid(first_buf), false)
+      check_eq(fresh.open_session_id(), 's2')
+      check_true(vim.api.nvim_buf_is_valid(fresh.current_transcript_buffer()))
+    end)
+  end)
+
+  it('最初のセッションを開くときは解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+
+  it('同じセッションを開き直しても解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local fresh = fresh_init()
+      bridge_responses = { { err = nil, handle = switching_handle(requests) } }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      local first_buf = fresh.current_transcript_buffer()
+      local before = #requests
+      fresh.open('s1')
+      check_eq(releases(requests, before + 1), {})
+      check_eq(fresh.current_transcript_buffer(), first_buf)
+    end)
+  end)
+end)

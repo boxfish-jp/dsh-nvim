@@ -1266,18 +1266,17 @@ describe('ui.render alignment', function()
     vim.api.nvim_win_close(winid, true)
   end)
 
-  it('forget_bufferの後はrerenderでサインもextmarkも戻さない', function()
+  it('forget_bufferの後はバッファを破棄してrerenderで戻さない', function()
     local buffers = {}
     local bufnr = ui.ensure_buffer(buffers, 's1')
     ui.render(bufnr, {
       { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
     })
     ui.forget_buffer(buffers, 's1')
+    check_eq(vim.api.nvim_buf_is_valid(bufnr), false)
     local ok = pcall(ui.rerender, bufnr)
     check_true(ok)
-    check_eq(user_sign_lines(bufnr), {})
-    check_eq(user_marks(bufnr), {})
-    check_eq(vim.b[bufnr].dsh_line_kinds, nil)
+    check_eq(buffers.s1, nil)
   end)
 end)
 
@@ -1463,6 +1462,41 @@ describe('ui.render_from', function()
     vim.api.nvim_win_close(winid, true)
   end)
 
+  it('ユーザー行直後のstreaming更新で先頭0から全置換しない', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+    }
+    local bufnr, winid = open(items)
+    local calls = {}
+    local original = vim.api.nvim_buf_set_lines
+    vim.api.nvim_buf_set_lines = function(buf, start, finish, strict, lines)
+      calls[#calls + 1] = { start = start, finish = finish }
+      return original(buf, start, finish, strict, lines)
+    end
+    local text = 'first'
+    local ok, err
+    for _ = 1, 5 do
+      text = text .. ' more'
+      items[2] = { kind = 'assistant', id = 'a1', seq = 2, text = text, streaming = true }
+      ok, err = pcall(ui.render_from, bufnr, items, 2)
+      if not ok then
+        break
+      end
+    end
+    vim.api.nvim_buf_set_lines = original
+    if not ok then
+      error(err)
+    end
+    check_eq(#calls, 5)
+    for _, call in ipairs(calls) do
+      check_true(call.start > 0)
+      check_eq(call.finish, -1)
+    end
+    check_matches_full_render(bufnr, items)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
   it('state.apply_itemsのfirstでrender_fromへ繋ぐ', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', {
@@ -1512,6 +1546,12 @@ describe('ui.ensure_buffer', function()
     check_true(vim.treesitter.highlighter.active[bufnr] ~= nil)
   end)
 
+  it('undo履歴を残さない設定で履歴バッファを作る', function()
+    local bufnr = ui.ensure_buffer({}, 's1')
+    check_eq(vim.api.nvim_get_option_value('undolevels', { buf = bufnr }), -1)
+    check_eq(vim.api.nvim_get_option_value('undofile', { buf = bufnr }), false)
+  end)
+
   it('Treesitterが使えない場合は組み込みシンタックスへ落とす', function()
     local bufnr = vim.api.nvim_create_buf(false, true)
     local saved = vim.treesitter.start
@@ -1534,7 +1574,7 @@ describe('ui.ensure_buffer', function()
 end)
 
 describe('ui.forget_buffer', function()
-  it('バッファのサインとハイライトと行種別を片付ける', function()
+  it('バッファを破棄して登録を片付ける', function()
     local buffers = {}
     local bufnr = ui.ensure_buffer(buffers, 's1')
     ui.render(bufnr, {
@@ -1543,9 +1583,119 @@ describe('ui.forget_buffer', function()
     check_eq(user_sign_lines(bufnr), { 1 })
     check_eq(mark_names(user_marks(bufnr)), { '1:DshNvimUserText' })
     ui.forget_buffer(buffers, 's1')
-    check_eq(user_sign_lines(bufnr), {})
-    check_eq(user_marks(bufnr), {})
-    check_eq(vim.b[bufnr].dsh_line_kinds, nil)
+    check_eq(vim.api.nvim_buf_is_valid(bufnr), false)
+    check_eq(buffers.s1, nil)
+  end)
+
+  it('表示中のバッファを破棄しても窓を保つ', function()
+    local buffers = {}
+    local bufnr = ui.ensure_buffer(buffers, 's1')
+    ui.render(bufnr, {
+      { kind = 'user', id = 'e2', seq = 2, text = 'hello' },
+    })
+    local winid = vim.api.nvim_open_win(bufnr, false, {
+      relative = 'editor',
+      width = 40,
+      height = 10,
+      row = 1,
+      col = 1,
+    })
+    ui.forget_buffer(buffers, 's1')
+    check_eq(vim.api.nvim_buf_is_valid(bufnr), false)
+    check_true(vim.api.nvim_win_is_valid(winid))
+    check_true(vim.api.nvim_win_get_buf(winid) ~= bufnr)
+    vim.api.nvim_win_close(winid, true)
+  end)
+end)
+
+describe('place_user_signs', function()
+  local function open(items)
+    local bufnr = ui.ensure_buffer({}, 's1')
+    local winid = vim.api.nvim_open_win(bufnr, false, {
+      relative = 'editor',
+      width = 40,
+      height = 12,
+      row = 1,
+      col = 1,
+    })
+    vim.api.nvim_set_option_value('signcolumn', 'yes:1', { win = winid })
+    ui.render(bufnr, items)
+    return bufnr, winid
+  end
+
+  local function sign_calls(fn)
+    local unplaced = 0
+    local placed = 0
+    local saved_unplace = vim.fn.sign_unplace
+    local saved_placelist = vim.fn.sign_placelist
+    vim.fn.sign_unplace = function(group, opts)
+      if group == 'dsh_nvim_user' then
+        unplaced = unplaced + 1
+      end
+      return saved_unplace(group, opts)
+    end
+    vim.fn.sign_placelist = function(signs)
+      placed = placed + 1
+      return saved_placelist(signs)
+    end
+    local ok, err = pcall(fn)
+    vim.fn.sign_unplace = saved_unplace
+    vim.fn.sign_placelist = saved_placelist
+    if not ok then
+      error(err)
+    end
+    return unplaced, placed
+  end
+
+  it('ユーザー行が変わらなければサインを再配置しない', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+    }
+    local bufnr, winid = open(items)
+    local text = 'first'
+    local unplaced, placed = sign_calls(function()
+      for _ = 1, 5 do
+        text = text .. ' more'
+        items[2] = { kind = 'assistant', id = 'a1', seq = 2, text = text, streaming = true }
+        ui.render_from(bufnr, items, 2)
+      end
+    end)
+    check_eq(unplaced, 0)
+    check_eq(placed, 0)
+    check_eq(user_sign_lines(bufnr), { 1 })
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('ユーザー行が増えるとサインを置き直す', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    local unplaced, placed = sign_calls(function()
+      items[3] = { kind = 'user', id = 'u2', seq = 3, text = 'next' }
+      ui.render_from(bufnr, items, 3)
+    end)
+    check_eq(unplaced, 1)
+    check_eq(placed, 1)
+    check_eq(user_sign_lines(bufnr), { 1, 3 })
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('全描画で行が置き換わってもサインを置き直す', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    local unplaced, placed = sign_calls(function()
+      ui.render(bufnr, items)
+    end)
+    check_eq(unplaced, 1)
+    check_eq(placed, 1)
+    check_eq(user_sign_lines(bufnr), { 1 })
+    vim.api.nvim_win_close(winid, true)
   end)
 end)
 

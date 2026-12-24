@@ -511,6 +511,9 @@ function init.connect(url)
     end
     connection_ready = true
     handle = opened
+    for session_id in pairs(buffers) do
+      ui.forget_buffer(buffers, session_id)
+    end
     ui.show_info('接続しました')
     notify_connected()
   end)
@@ -675,6 +678,7 @@ function init.open(session_id)
       ui.show_error(err.message)
       return
     end
+    local previous_id = mirror.open ~= nil and mirror.open.id or nil
     state.open_session(mirror, result.sessionId, result.items or {}, result.revision or 0, {
       status = result.state.status,
       has_more = result.state.hasMore,
@@ -701,6 +705,10 @@ function init.open(session_id)
       end
     end)
     refresh_current()
+    if previous_id ~= nil and previous_id ~= result.sessionId then
+      rpc_handle.request('session.release', { sessionId = previous_id }, function() end)
+      ui.forget_buffer(buffers, previous_id)
+    end
   end)
 end
 
