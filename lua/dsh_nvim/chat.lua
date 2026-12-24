@@ -8,21 +8,14 @@ local statusline = require('dsh_nvim.statusline')
 local chat = {}
 
 local INPUT_NAME = 'dsh-nvim-input'
-local INPUT_ZONE_NAME = 'dsh-nvim-input-zone'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
-local INPUT_MIN_WIDTH = 20
-local INPUT_ZONE_CONTENT_HEIGHT = 5
-local LOCAL_STATUSLINE_HEIGHT = 1
+local INPUT_MAX_HEIGHT = 10
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
 local tabpage = nil
 local hist_win = nil
 local input_win = nil
-local input_float = nil
-local zone_win = nil
-local zone_buf = nil
-local zone_guard = false
 local input_buf = nil
 local placeholder_buf = nil
 local prev_tab = nil
@@ -54,6 +47,43 @@ local function win_valid(winid)
   return type(winid) == 'number' and vim.api.nvim_win_is_valid(winid)
 end
 
+local function buf_valid(bufnr)
+  return type(bufnr) == 'number' and vim.api.nvim_buf_is_valid(bufnr)
+end
+
+local function sync_input_height(bufnr)
+  local target_buf = bufnr or input_buf
+  if not win_valid(input_win) or not buf_valid(target_buf) then
+    return
+  end
+  if vim.api.nvim_win_get_buf(input_win) ~= target_buf then
+    return
+  end
+  local wininfo = vim.fn.getwininfo(input_win)[1]
+  local textoff = wininfo ~= nil and wininfo.textoff or 0
+  local width = math.max(1, vim.api.nvim_win_get_width(input_win) - textoff)
+  local rows = 0
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(target_buf, 0, -1, false)) do
+    rows = rows + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
+  end
+  local winbar = vim.api.nvim_get_option_value('winbar', { win = input_win })
+  local target = math.min(INPUT_MAX_HEIGHT, math.max(INPUT_HEIGHT, rows + (winbar ~= '' and 1 or 0)))
+  local statusline_rows = vim.o.laststatus == 0 and 1 or 2
+  local show_tabline = vim.o.showtabline == 2 or (vim.o.showtabline == 1 and #vim.api.nvim_list_tabpages() > 1)
+  local hist_winbar = win_valid(hist_win) and vim.api.nvim_get_option_value('winbar', { win = hist_win }) ~= '' and 1
+    or 0
+  local available = vim.o.lines - vim.o.cmdheight - statusline_rows - (show_tabline and 1 or 0) - hist_winbar - 1
+  local height = math.min(target, math.max(1, available))
+  if vim.api.nvim_win_get_height(input_win) ~= height then
+    vim.api.nvim_win_set_height(input_win, height)
+  end
+end
+
+local function set_input_lines(bufnr, lines)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  sync_input_height(bufnr)
+end
+
 local function focus_window(winid)
   if not win_valid(winid) then
     return false
@@ -68,7 +98,7 @@ local function tab_valid()
 end
 
 function chat.is_open()
-  return tab_valid() and win_valid(hist_win) and win_valid(input_win) and win_valid(zone_win)
+  return tab_valid() and win_valid(hist_win) and win_valid(input_win)
 end
 
 function chat.is_current_tab()
@@ -482,12 +512,8 @@ local function respond_and_finish(state, params, sent_id, sent_index, on_complet
 end
 
 local function clear_input(bufnr)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '' })
+  set_input_lines(bufnr, { '' })
   vim.bo[bufnr].modified = false
-end
-
-local function buf_valid(bufnr)
-  return type(bufnr) == 'number' and vim.api.nvim_buf_is_valid(bufnr)
 end
 
 local function buf_text(bufnr)
@@ -1072,7 +1098,7 @@ local function stop_queue_edit()
   clear_queue_edit()
   if buf_valid(input_buf) then
     local lines = vim.split(previous or '', '\n', { plain = true })
-    vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+    set_input_lines(input_buf, lines)
     vim.bo[input_buf].modified = false
   end
   refresh_edit_indicator()
@@ -1089,7 +1115,7 @@ local function start_queue_edit(item)
   end
   editing_queue = { id = item.id, session_id = app().open_session_id(), previous = buf_text(input_buf) }
   local lines = vim.split(tostring(item.text or ''), '\n', { plain = true })
-  vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+  set_input_lines(input_buf, lines)
   vim.bo[input_buf].modified = false
   refresh_edit_indicator()
   return_to_input()
@@ -1110,7 +1136,7 @@ local function sync_queue_edit_session()
   if session_id == nil then
     if buf_valid(input_buf) then
       local lines = vim.split(previous or '', '\n', { plain = true })
-      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, lines)
+      set_input_lines(input_buf, lines)
       vim.bo[input_buf].modified = false
     end
     ui.show_warn('セッションが閉じたため編集を中止しました')
@@ -1610,7 +1636,7 @@ local function send_from_input(bufnr)
         return
       end
       if buf_valid(captured) and buf_text(captured) == '' then
-        vim.api.nvim_buf_set_lines(captured, 0, -1, false, { command_text })
+        set_input_lines(captured, { command_text })
         vim.bo[captured].modified = false
       end
     end
@@ -1739,6 +1765,7 @@ local function ensure_input_buf()
     buffer = input_buf,
     callback = function(event)
       vim.bo[event.buf].modified = false
+      sync_input_height()
     end,
   })
   vim.keymap.set({ 'n', 'i' }, '<C-c>', cancel, { buffer = input_buf, silent = true })
@@ -1830,21 +1857,13 @@ local function permission_text(meta)
 end
 
 local function meta_label(meta)
-  return (model_route(meta) .. ' · ' .. permission_text(meta)):gsub('[\r\n]+', ' ')
+  return statusline.literal_text(model_route(meta) .. ' · ' .. permission_text(meta))
 end
 
 local STATUS_INTERVAL_MS = 1000
 
 local function is_global_statusline()
   return vim.o.laststatus == 3
-end
-
-local function input_zone_height()
-  return is_global_statusline() and INPUT_ZONE_CONTENT_HEIGHT or INPUT_ZONE_CONTENT_HEIGHT + LOCAL_STATUSLINE_HEIGHT
-end
-
-local function input_float_valid()
-  return input_float ~= nil and input_float.is_valid()
 end
 
 local function hidden_statusline()
@@ -1869,6 +1888,17 @@ local function history_winhighlight()
     .. highlights.groups.history_cursor
 end
 
+local function input_winhighlight()
+  local prefix = is_global_statusline() and '' or hidden_statusline() .. ','
+  return prefix
+    .. 'WinBar:'
+    .. highlights.groups.input_title
+    .. ',WinBarNC:'
+    .. highlights.groups.input_title
+    .. ',Normal:'
+    .. highlights.groups.input_normal
+end
+
 local function clear_local_statusline(win)
   if win_valid(win) then
     pcall(vim.api.nvim_set_option_value, 'statusline', '', { win = win })
@@ -1876,9 +1906,8 @@ local function clear_local_statusline(win)
 end
 
 local function clear_chat_local_statuslines()
-  clear_local_statusline(zone_win)
-  clear_local_statusline(hist_win)
   clear_local_statusline(input_win)
+  clear_local_statusline(hist_win)
 end
 
 local function strip_statusline_highlight(win)
@@ -1924,15 +1953,15 @@ local function apply_statusline()
   if is_global_statusline() then
     stop_status_timer()
     clear_chat_local_statuslines()
-    strip_statusline_highlight(zone_win)
+    strip_statusline_highlight(input_win)
     strip_statusline_highlight(hist_win)
     vim.api.nvim__redraw({ statusline = true })
     return
   end
   local session_state = open_session_state()
-  if win_valid(zone_win) then
+  if win_valid(input_win) then
     local text = resolve_statusline(session_state, os.time() * 1000)
-    pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = zone_win })
+    pcall(vim.api.nvim_set_option_value, 'statusline', text, { win = input_win })
   end
   if session_state == nil or session_state.status ~= 'busy' then
     stop_status_timer()
@@ -1952,19 +1981,17 @@ local function apply_statusline()
 end
 
 function chat.sync_statusline_mode()
+  sync_input_height()
   if is_global_statusline() then
     apply_statusline()
     return
   end
-  if win_valid(zone_win) then
-    pcall(vim.api.nvim_set_option_value, 'winhighlight', hidden_statusline(), { win = zone_win })
+  if win_valid(input_win) then
+    pcall(vim.api.nvim_set_option_value, 'winhighlight', input_winhighlight(), { win = input_win })
   end
   if win_valid(hist_win) then
     pcall(vim.api.nvim_set_option_value, 'statusline', ' ', { win = hist_win })
     pcall(vim.api.nvim_set_option_value, 'winhighlight', history_winhighlight(), { win = hist_win })
-  end
-  if input_float_valid() then
-    pcall(vim.api.nvim_set_option_value, 'statusline', ' ', { win = input_float.win })
   end
   apply_statusline()
 end
@@ -2016,9 +2043,10 @@ local function apply_winbars()
   if win_valid(hist_win) then
     pcall(vim.api.nvim_set_option_value, 'winbar', title, { win = hist_win })
   end
-  if input_float ~= nil and input_float.is_valid() then
-    input_float.set_title(meta_line)
+  if win_valid(input_win) then
+    pcall(vim.api.nvim_set_option_value, 'winbar', meta_line, { win = input_win })
   end
+  sync_input_height()
 end
 
 local function apply_decorations()
@@ -2026,101 +2054,30 @@ local function apply_decorations()
   apply_statusline()
 end
 
-local function input_width()
-  local available = vim.o.columns
-  if win_valid(zone_win) then
-    available = vim.api.nvim_win_get_width(zone_win)
-  end
-  return math.max(INPUT_MIN_WIDTH, available - 4)
-end
-
-local function open_input_float()
-  ensure_input_buf()
-  if input_float_valid() then
-    input_float.resize(input_width(), INPUT_HEIGHT)
+local function open_input_win()
+  if win_valid(input_win) then
     return input_win
   end
-  input_float = float.open({
-    buf = input_buf,
-    relative = 'win',
-    win = zone_win,
-    width = input_width(),
-    height = INPUT_HEIGHT,
-    title = '',
-    close_keys = {},
-    win_options = { wrap = true },
-    highlights = {
-      Normal = highlights.groups.input_normal,
-      FloatBorder = highlights.groups.input_border,
-      FloatTitle = highlights.groups.input_title,
-    },
-  })
-  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = input_float.win })
-  input_win = input_float.win
-  return input_win
-end
-
-function chat.sync_statusline_geometry()
-  if win_valid(zone_win) then
-    pcall(vim.api.nvim_win_set_height, zone_win, input_zone_height())
-    if input_float_valid() then
-      input_float.resize(input_width(), INPUT_HEIGHT)
-    end
-  end
-end
-
-local function zone_valid()
-  return win_valid(zone_win)
-end
-
-local function ensure_zone_buf()
-  if zone_buf ~= nil and vim.api.nvim_buf_is_valid(zone_buf) then
-    return zone_buf
-  end
-  local existing = find_named_buffer(INPUT_ZONE_NAME)
-  if existing ~= nil then
-    zone_buf = existing
-    return zone_buf
-  end
-  zone_buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_option_value('buftype', 'nofile', { buf = zone_buf })
-  vim.api.nvim_set_option_value('bufhidden', 'hide', { buf = zone_buf })
-  vim.api.nvim_set_option_value('swapfile', false, { buf = zone_buf })
-  vim.api.nvim_set_option_value('buflisted', false, { buf = zone_buf })
-  pcall(vim.api.nvim_buf_set_name, zone_buf, INPUT_ZONE_NAME)
-  return zone_buf
-end
-
-local function open_zone()
-  if zone_valid() then
-    return zone_win
-  end
-  if input_float_valid() then
-    input_win = nil
-    input_float.close()
-    input_float = nil
-  end
+  ensure_input_buf()
   if win_valid(hist_win) then
     vim.api.nvim_set_current_win(hist_win)
   end
-  ensure_zone_buf()
   vim.cmd('belowright split')
-  zone_win = vim.api.nvim_get_current_win()
-  vim.api.nvim_win_set_buf(zone_win, zone_buf)
-  vim.api.nvim_win_set_height(zone_win, input_zone_height())
-  vim.api.nvim_set_option_value('winfixheight', true, { win = zone_win })
-  vim.api.nvim_set_option_value('winbar', '', { win = zone_win })
-  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = zone_win })
-  vim.api.nvim_set_option_value('number', false, { win = zone_win })
-  vim.api.nvim_set_option_value('signcolumn', 'no', { win = zone_win })
-  vim.api.nvim_set_option_value('cursorline', false, { win = zone_win })
-  vim.api.nvim_set_option_value('wrap', false, { win = zone_win })
-  vim.api.nvim_set_option_value(
-    'winhighlight',
-    is_global_statusline() and '' or hidden_statusline(),
-    { win = zone_win }
-  )
-  return zone_win
+  input_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_win_set_buf(input_win, input_buf)
+  vim.api.nvim_set_option_value('winfixheight', true, { win = input_win })
+  vim.api.nvim_set_option_value('number', false, { win = input_win })
+  vim.api.nvim_set_option_value('signcolumn', 'no', { win = input_win })
+  vim.api.nvim_set_option_value('cursorline', false, { win = input_win })
+  vim.api.nvim_set_option_value('wrap', true, { win = input_win })
+  vim.api.nvim_set_option_value('linebreak', false, { win = input_win })
+  vim.api.nvim_set_option_value('showbreak', '', { win = input_win })
+  vim.api.nvim_set_option_value('breakindent', false, { win = input_win })
+  vim.api.nvim_set_option_value('winbar', '', { win = input_win })
+  vim.api.nvim_set_option_value('statusline', statusline_option_value(), { win = input_win })
+  vim.api.nvim_set_option_value('winhighlight', input_winhighlight(), { win = input_win })
+  sync_input_height()
+  return input_win
 end
 
 local function discard_empty_buffer(bufnr)
@@ -2218,6 +2175,7 @@ vim.api.nvim_create_autocmd('TabEnter', {
   group = group_id,
   callback = function()
     if tab_valid() and vim.api.nvim_get_current_tabpage() == tabpage then
+      sync_input_height()
       rerender_history()
       sync_panel_with_pending(true)
       chat.refresh_queue()
@@ -2231,7 +2189,6 @@ vim.api.nvim_create_autocmd('OptionSet', {
   pattern = 'laststatus',
   callback = function()
     vim.schedule(function()
-      chat.sync_statusline_geometry()
       chat.sync_statusline_mode()
     end)
   end,
@@ -2262,7 +2219,7 @@ local function schedule_chat_close()
     rerender_timer:close()
     rerender_timer = nil
   end
-  local winids = { queue_panel_win, panel_win, input_win, zone_win, hist_win }
+  local winids = { queue_panel_win, panel_win, input_win, hist_win }
   vim.schedule(function()
     local ok, err = pcall(function()
       if chat.is_open() then
@@ -2295,7 +2252,7 @@ vim.api.nvim_create_autocmd('WinClosed', {
     if winid == nil or closing_chat then
       return
     end
-    if winid == input_win or winid == hist_win or winid == zone_win then
+    if winid == input_win or winid == hist_win then
       schedule_chat_close()
       return
     end
@@ -2314,10 +2271,8 @@ vim.api.nvim_create_autocmd('WinClosed', {
 vim.api.nvim_create_autocmd('WinResized', {
   group = group_id,
   callback = function()
-    if input_float_valid() then
-      input_float.resize(input_width(), INPUT_HEIGHT)
-    end
     if chat_tab_current() then
+      sync_input_height()
       draw_panel()
       draw_queue_panel()
     end
@@ -2338,32 +2293,11 @@ vim.api.nvim_create_autocmd('WinResized', {
 vim.api.nvim_create_autocmd('VimResized', {
   group = group_id,
   callback = function()
-    if input_float_valid() then
-      input_float.resize(input_width(), INPUT_HEIGHT)
-    end
     if chat_tab_current() then
+      sync_input_height()
       draw_panel()
       draw_queue_panel()
     end
-  end,
-})
-
-vim.api.nvim_create_autocmd('WinEnter', {
-  group = group_id,
-  callback = function()
-    if zone_guard or not zone_valid() or vim.api.nvim_get_current_win() ~= zone_win then
-      return
-    end
-    if not chat.is_open() or not input_float_valid() then
-      return
-    end
-    zone_guard = true
-    vim.schedule(function()
-      zone_guard = false
-      if chat.is_open() and input_float_valid() then
-        vim.api.nvim_set_current_win(input_win)
-      end
-    end)
   end,
 })
 
@@ -2450,8 +2384,7 @@ function chat.open(target_bufnr)
       prev_tab = vim.api.nvim_get_current_tabpage()
     end
     vim.api.nvim_set_current_tabpage(tabpage)
-    open_input_float()
-    vim.api.nvim_win_set_buf(input_win, input_buf)
+    open_input_win()
     if target_bufnr ~= nil then
       chat.show(target_bufnr)
     end
@@ -2469,17 +2402,9 @@ function chat.open(target_bufnr)
     end
     vim.api.nvim_set_current_tabpage(tabpage)
     if not win_valid(hist_win) then
-      if input_float_valid() then
-        input_win = nil
-        input_float.close()
-        input_float = nil
-      end
-      if win_valid(zone_win) then
-        hist_win = zone_win
-        zone_win = nil
-      else
-        hist_win = vim.api.nvim_get_current_win()
-      end
+      hist_win = win_valid(input_win) and input_win or vim.api.nvim_get_current_win()
+      input_win = nil
+      vim.api.nvim_set_option_value('winfixheight', false, { win = hist_win })
     end
   else
     prev_tab = vim.api.nvim_get_current_tabpage()
@@ -2488,9 +2413,7 @@ function chat.open(target_bufnr)
     tabpage = vim.api.nvim_get_current_tabpage()
     hist_win = vim.api.nvim_get_current_win()
   end
-  open_zone()
-  open_input_float()
-  vim.api.nvim_win_set_buf(input_win, input_buf)
+  open_input_win()
   chat.show(target_bufnr or current_transcript() or ensure_placeholder())
   sync_panel_with_pending(true)
   discard_empty_buffer(spare_buf)

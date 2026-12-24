@@ -123,18 +123,19 @@ Nerd Font のグリフを使います。
 開き直すと 5 件から表示します。
 開きっぱなしの窓へ入り直すと取り直します。ツリーの窓が開いていれば接続した時も取り直します。
 
-チャット画面は新しいタブで開きます。上は履歴の窓で、下は入力ゾーンの
-分割です。入力欄は入力ゾーンの中に浮かぶ丸枠のフロートで、履歴の文字が
-入力欄の裏に回り込むことはありません。入力欄の上には承認・質問パネルや
-キューのパネルが重なります。
+チャット画面は新しいタブで開きます。上は履歴の窓で、下は入力欄の
+実分割です。どちらもタブ幅いっぱいです。入力欄の窓の高さは入力内容の
+表示行数（折り返し込み）に合わせて3〜10行で変わります。
+入力を消すと3行に戻ります。
+高さは入力内容に合わせて自動で決まり、手動では変えられません。
+この高さには winbar を含み、ローカル statusline は含みません。
+ローカル statusline は表示される場合に別の行として出ます。
+入力欄の上には承認・質問パネルやキューのパネルがフロートで重なります。
 セッションを開くと自動で切り替わります。入力欄で `:w` すると送信します。
 `:x` や `ZZ` は `modified` を見て書き込むため送信しません。
 下書きはバッファに残りますが、Neovim を終了すると消えます。
-入力欄のフロートか入力ゾーンを閉じると、チャットの窓をまとめて閉じます。
-履歴の窓を閉じたときも同じです。ただし履歴と入力ゾーンはタブの実窓なので、
-そのタブが最後のタブなら、他の実窓がある間は閉じられません。
-その場合は入力欄を閉じるか、タブを閉じます。
-画面のサイズを変えると、入力欄と各パネルの位置・幅も追随します。
+入力欄か履歴の窓を閉じると、チャットの窓をまとめて閉じます。
+画面のサイズを変えると、各パネルの位置・幅も追随します。
 
 チャット画面を見ているとき、このセッション直下の subagent か
 job が実行中なら、チャットの右にアクティビティ一覧が
@@ -175,8 +176,8 @@ job の出力は履歴の下に開き、出力窓で q を押すと閉じます
 実行中の行が無くなると、自動で出した一覧は閉じます。
 手動で開いた一覧は閉じません。
 
-履歴の winbar はセッション名（空ならセッションid）、入力フロートの
-タイトルは `<provider>/<model>[:<effort>] · <permission>` を表示します。
+履歴の winbar はセッション名（空ならセッションid）、入力欄の winbar は
+`<provider>/<model>[:<effort>] · <permission>` を表示します。
 provider/model や権限が無い部分は `--`、セッションを開いていないときは空です。
 DSH のステータス表示にはターンの状態を出します。実行中は
 `実行中 3分`（1分未満は `実行中 42秒`）、待機中は `待機中`、失敗した
@@ -201,16 +202,16 @@ request/context が context window を広告しなくなったら捨てます。
 `laststatus~=3` の表示では切断すると `--` に戻り、`nix run .` の
 グローバル bar では表示自体が消えます。
 
-  `laststatus=3`: 履歴窓と入力ゾーンに個別の statusline を出しません。
+  `laststatus=3`: 履歴窓と入力欄に個別の statusline を出しません。
     `nix run .` は lualine のグローバル bar にこの表示を出します。
     セッションを開いていないときは出さず、lualine の1秒更新で
     実行中の経過時間を進めます。自分の設定でグローバル bar を使う場合は
     |dsh-nvim-statusline-api| で組み込みます。
-  `laststatus~=3`: 入力ゾーンの窓に表示し、履歴窓と入力フロートは
-    非表示です。`laststatus=0` では出ません。
+  `laststatus~=3`: 入力欄の窓に表示し、履歴窓は非表示です。
+    `laststatus=0` では出ません。
 
-winbar・フロートのタイトルと statusline は
-DshNvim のハイライトで区間ごとに色分けします。
+履歴の winbar と statusline は DshNvim のハイライトで区間ごとに色分けします。
+入力欄の winbar は `DshNvimInputTitle` で全体を1色にします。
 入力欄の1行が `/` で始まるとスラッシュコマンドとして扱います
 （`/` の後に補完が出ます。先頭に空白を置くと普通のメッセージになります）。
 `/model` と `/permission` は nvim 側で処理し、それ以外は DSH の
@@ -321,10 +322,10 @@ winbar(kind, context)
   扱われるので、% は自分でエスケープする。
 
 statusline(context)
-  `laststatus~=3` の入力ゾーン statusline。context は { session_state, now_ms }。
+  `laststatus~=3` の入力欄 statusline。context は { session_state, now_ms }。
   文字列を返すとそれを、nil を返すと既定を使う。
   %#グループ# で色を付けられる。
-  `laststatus=3` では入力ゾーン側からは呼ばれません。グローバル bar への
+  `laststatus=3` では入力欄側からは呼ばれません。グローバル bar への
   組み込みは |dsh-nvim-statusline-api| を使います。
 
 renderers
@@ -454,9 +455,9 @@ DshNvimFloatNormal    フロートの背景。既定は NormalFloat。
 DshNvimFloatBorder    フロートの枠。既定は FloatBorder。
 DshNvimFloatTitle     フロートのタイトル。既定は Title。
 DshNvimFloatFooter    フロートのフッター。既定は Comment。
-DshNvimInputTitle     入力プロンプトのタイトル。既定は Title。
-DshNvimInputBorder    入力プロンプトの枠。既定は FloatBorder。
-DshNvimInputNormal    入力プロンプトの背景。既定は NormalFloat。
+DshNvimInputTitle     入力欄の winbar。既定は Title。
+DshNvimInputNormal    入力欄の本文。既定は NormalFloat。
+DshNvimInputBorder    ユーザー設定との互換のため定義のみ。表示には使いません。
 DshNvimPanelTitle     承認・質問パネルのタイトル。既定は Title。
 DshNvimPanelQuestion  パネルの質問文。既定は Title。
 DshNvimPanelOption    パネルの選択肢。既定は Identifier。
@@ -479,7 +480,7 @@ DshNvimWinbarBrand    履歴の winbar のブランド。既定は Comment。
 DshNvimWinbarTitle    履歴の winbar のタイトル。既定は Title。
 DshNvimHistoryCursor  履歴のカーソル。既定は Normal（カーソルを見せない）。
 DshNvimHistoryStatusLine
-                      `laststatus~=3` で履歴と入力ゾーンの statusline を
+                      `laststatus~=3` で履歴と入力欄の statusline を
                       隠す。既定は Normal（帯を見せない）。
 DshNvimStatus*        状態・コンテキスト・生成速度の表示。ローカル
                       statusline・グローバル statusline・API で使います。
