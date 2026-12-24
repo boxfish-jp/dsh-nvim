@@ -39,6 +39,9 @@ local function fresh_chat()
     local name = vim.api.nvim_buf_get_name(bufnr)
     if name:sub(-#'dsh-nvim-pending') == 'dsh-nvim-pending' or name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
       vim.api.nvim_buf_delete(bufnr, { force = true })
+    elseif name:sub(-#'dsh-nvim-input') == 'dsh-nvim-input' then
+      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '' })
+      vim.bo[bufnr].modified = false
     end
   end
   package.loaded['dsh_nvim.chat'] = nil
@@ -1491,6 +1494,273 @@ describe('chat window', function()
     check_eq(ok, true)
     check_eq(err, nil)
     check_eq(vim.fn.foldclosed(1), -1)
+  end)
+end)
+
+describe('chat input auto height', function()
+  local function open_chat()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    chat.open()
+    local hist, input = chat_wins()
+    return chat, hist, input
+  end
+
+  local function open_chat_with_meta()
+    local chat = fresh_chat()
+    transcript_buf = make_transcript({ '> hi' })
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].open_session_meta = function()
+      return { provider = 'deepseek', model = 'chat', permission = 'workspace-write' }
+    end
+    package.loaded['dsh_nvim'].open_session_title = function()
+      return '仕事'
+    end
+    chat.open()
+    local hist, input = chat_wins()
+    return chat, hist, input
+  end
+
+  local function set_input(input, lines)
+    local bufnr = vim.api.nvim_win_get_buf(input)
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    vim.api.nvim_exec_autocmds('TextChanged', { buffer = bufnr })
+  end
+
+  local function input_text_rows(input)
+    return vim.fn.getwininfo(input)[1].height
+  end
+
+  local function queue_wins()
+    local wins = vim.api.nvim_tabpage_list_wins(vim.api.nvim_get_current_tabpage())
+    for _, winid in ipairs(wins) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
+      if name:sub(-#'dsh-nvim-queue') == 'dsh-nvim-queue' then
+        return winid
+      end
+    end
+    return nil
+  end
+
+  it('空なら3行で複数行を書くと表示行数に合わせて伸びる', function()
+    local _, _, input = open_chat_with_meta()
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+    set_input(input, { '一行目', '二行目', '三行目' })
+    check_eq(vim.api.nvim_win_get_height(input), 4)
+    check_eq(input_text_rows(input), 3)
+    set_input(input, { '1', '2', '3', '4', '5' })
+    check_eq(vim.api.nvim_win_get_height(input), 6)
+    check_eq(input_text_rows(input), 5)
+  end)
+
+  it('折り返しが増えると表示行数に合わせて伸びる', function()
+    local _, _, input = open_chat()
+    local width = vim.api.nvim_win_get_width(input)
+    set_input(input, { string.rep('x', width * 3 + 3) })
+    check_eq(vim.api.nvim_win_get_height(input), 4)
+    check_eq(input_text_rows(input), 4)
+  end)
+
+  it('挿入モードで改行を打つと高さが伸びる', function()
+    local _, _, input = open_chat()
+    local keys =
+      vim.api.nvim_replace_termcodes('i一行目<CR>二行目<CR>三行目<CR>四行目<Esc>', true, false, true)
+    vim.api.nvim_feedkeys(keys, 'x', false)
+    check_eq(
+      vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(input), 0, -1, false),
+      { '一行目', '二行目', '三行目', '四行目' }
+    )
+    check_eq(vim.api.nvim_win_get_height(input), 4)
+  end)
+
+  it('挿入モードで削除すると高さが縮みカーソルが保たれる', function()
+    local _, _, input = open_chat()
+    local keys =
+      vim.api.nvim_replace_termcodes('i1<CR>2<CR>3<CR>4<CR>5<BS><BS><BS><BS><BS><BS><Esc>', true, false, true)
+    vim.api.nvim_feedkeys(keys, 'x', false)
+    check_eq(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(input), 0, -1, false), { '1', '2' })
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+    check_eq(vim.api.nvim_win_get_cursor(input)[1], 2)
+  end)
+
+  it('10行を超える入力でも高さは10行で止まる', function()
+    local _, _, input = open_chat()
+    local lines = {}
+    for i = 1, 20 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 10)
+    check_eq(input_text_rows(input), 10)
+  end)
+
+  it('送信で入力を消すと3行に戻る', function()
+    local _, _, input = open_chat_with_meta()
+    set_input(input, { '1', '2', '3', '4', '5', '6' })
+    check_eq(vim.api.nvim_win_get_height(input), 7)
+    vim.cmd('write')
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+  end)
+
+  it('セッション切替で編集中の複数行を戻すと高さも戻る', function()
+    local chat, _, input = open_chat_with_meta()
+    local current_session = 's1'
+    package.loaded['dsh_nvim'].open_session_id = function()
+      return current_session
+    end
+    queue_items = { { id = 'q1', text = '1\n2\n3\n4', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    local qbuf = vim.api.nvim_win_get_buf(queue_wins())
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(qbuf, 'n')) do
+      if map.lhs == 'e' then
+        map.callback()
+        break
+      end
+    end
+    check_eq(vim.api.nvim_win_get_height(input), 5)
+    current_session = nil
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+  end)
+
+  it('タブへ戻ると画面高さに合わせて再計算する', function()
+    local _, _, input = open_chat_with_meta()
+    local lines = {}
+    for i = 1, 15 do
+      lines[i] = 'line ' .. i
+    end
+    set_input(input, lines)
+    check_eq(vim.api.nvim_win_get_height(input), 10)
+    local saved_lines = vim.o.lines
+    vim.cmd('tabnew')
+    vim.o.lines = 12
+    vim.cmd('tabprevious')
+    check_eq(vim.api.nvim_win_get_height(input), 6)
+    vim.o.lines = saved_lines
+  end)
+
+  it('入力窓を閉じて開き直しても高さが内容に追従する', function()
+    local chat, _, input = open_chat_with_meta()
+    set_input(input, { '1', '2', '3', '4' })
+    check_eq(vim.api.nvim_win_get_height(input), 5)
+    vim.api.nvim_win_close(input, true)
+    check_true(vim.wait(1000, function()
+      return not chat.is_open()
+    end))
+    chat.open()
+    local _, input2 = chat_wins()
+    check_eq(vim.api.nvim_win_get_height(input2), 5)
+  end)
+
+  it('キューから複数行を読み込むと高さが伸びて中止すると戻る', function()
+    local chat, _, input = open_chat_with_meta()
+    queue_items =
+      { { id = 'q1', text = '一行目\n二行目\n三行目\n四行目', attachments = {}, editable = true } }
+    chat.open_queue_panel()
+    local qbuf = vim.api.nvim_win_get_buf(queue_wins())
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(qbuf, 'n')) do
+      if map.lhs == 'e' then
+        map.callback()
+        break
+      end
+    end
+    check_eq(vim.api.nvim_win_get_height(input), 5)
+    check_eq(input_text_rows(input), 4)
+    local ibuf = vim.api.nvim_win_get_buf(input)
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(ibuf, 'n')) do
+      if map.lhs == '<Esc>' then
+        map.callback()
+        break
+      end
+    end
+    check_eq(vim.api.nvim_win_get_height(input), 3)
+  end)
+
+  it('幅が変わると折り返し行数に合わせて再計算する', function()
+    local _, _, input = open_chat_with_meta()
+    set_input(input, { string.rep('x', 100) })
+    local saved_columns = vim.o.columns
+    local saved_lines = vim.o.lines
+    local ok, err = pcall(function()
+      vim.o.columns = 40
+      vim.o.lines = 40
+      vim.cmd('wincmd =')
+      vim.api.nvim_exec_autocmds('VimResized', {})
+      check_eq(vim.api.nvim_win_get_height(input), 4)
+      check_eq(input_text_rows(input), 3)
+      vim.o.columns = 20
+      vim.cmd('wincmd =')
+      vim.api.nvim_exec_autocmds('VimResized', {})
+      check_eq(vim.api.nvim_win_get_height(input), 6)
+      check_eq(input_text_rows(input), 5)
+    end)
+    vim.o.columns = saved_columns
+    vim.o.lines = saved_lines
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('画面高さが足りないときは利用可能な行数に収める', function()
+    local _, _, input = open_chat_with_meta()
+    local saved_lines = vim.o.lines
+    local saved_laststatus = vim.o.laststatus
+    local ok, err = pcall(function()
+      vim.o.lines = 12
+      local lines = {}
+      for i = 1, 20 do
+        lines[i] = 'line ' .. i
+      end
+      set_input(input, lines)
+      for _, state in ipairs({ { ls = 3, height = 6 }, { ls = 2, height = 6 }, { ls = 0, height = 7 } }) do
+        vim.o.laststatus = state.ls
+        check_true(vim.wait(200, function()
+          return vim.api.nvim_win_get_height(input) == state.height
+        end))
+        if vim.o.laststatus == 3 or vim.o.laststatus == 2 then
+          check_eq(input_text_rows(input), state.height - 1)
+        end
+      end
+    end)
+    vim.o.lines = saved_lines
+    vim.o.laststatus = saved_laststatus
+    if not ok then
+      error(err, 2)
+    end
+  end)
+
+  it('パネルとキューを開閉しても入力欄の高さが変わらない', function()
+    local chat, _, input = open_chat_with_meta()
+    set_input(input, { '1', '2', '3', '4', '5' })
+    local height = vim.api.nvim_win_get_height(input)
+    check_eq(height, 6)
+    package.loaded['dsh_nvim'].pending_session = function()
+      return { kind = 'approval', id = 'a1', sessionId = 's1', toolName = 'bash' }
+    end
+    package.loaded['dsh_nvim'].session_id_for_buffer = function()
+      return 's1'
+    end
+    package.loaded['dsh_nvim'].respond_interaction = function(_, cb)
+      if cb ~= nil then
+        cb(true)
+      end
+      return true
+    end
+    chat.on_pending()
+    check_eq(vim.api.nvim_win_get_height(input), height)
+    package.loaded['dsh_nvim'].pending_session = function()
+      return nil
+    end
+    chat.on_pending()
+    check_eq(vim.api.nvim_win_get_height(input), height)
+    queue_items = { { id = 'q1', text = 'item', attachments = {}, editable = true } }
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_win_get_height(input), height)
+    queue_items = {}
+    chat.refresh_queue()
+    check_eq(vim.api.nvim_win_get_height(input), height)
   end)
 end)
 
