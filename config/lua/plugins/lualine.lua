@@ -37,19 +37,6 @@ require('lualine').setup({
         separator = '',
       },
       { 'filetype', icon_only = true, separator = '', padding = { left = 1, right = 0 } },
-      {
-        function()
-          if vim.bo.buftype == 'terminal' then
-            return ' Terminal'
-          end
-          local filename = vim.fn.expand('%:.')
-          if filename == '' then
-            return '[No Name]'
-          end
-          local modified = vim.bo.modified and ' +' or ''
-          return filename .. modified
-        end,
-      },
     },
     lualine_x = {
       {
