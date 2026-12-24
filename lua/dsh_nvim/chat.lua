@@ -12,7 +12,7 @@ local INPUT_ZONE_NAME = 'dsh-nvim-input-zone'
 local PANEL_NAME = 'dsh-nvim-pending'
 local INPUT_HEIGHT = 3
 local INPUT_MIN_WIDTH = 20
-local INPUT_ZONE_CONTENT_HEIGHT = 7
+local INPUT_ZONE_CONTENT_HEIGHT = 5
 local LOCAL_STATUSLINE_HEIGHT = 1
 local group_id = vim.api.nvim_create_augroup('dsh_nvim_chat', { clear = true })
 
