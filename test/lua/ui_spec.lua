@@ -1497,6 +1497,18 @@ describe('ui.render_from', function()
     vim.api.nvim_win_close(winid, true)
   end)
 
+  it('末尾のアイテムを切り詰めても全描画と一致する', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = false },
+    }
+    local bufnr, winid = open(items)
+    items[2] = nil
+    ui.render_from(bufnr, items, 2)
+    check_matches_full_render(bufnr, items)
+    vim.api.nvim_win_close(winid, true)
+  end)
+
   it('state.apply_itemsのfirstでrender_fromへ繋ぐ', function()
     local mirror = mirror_state.new()
     mirror_state.open_session(mirror, 's1', {
@@ -1694,6 +1706,20 @@ describe('place_user_signs', function()
     end)
     check_eq(unplaced, 1)
     check_eq(placed, 1)
+    check_eq(user_sign_lines(bufnr), { 1 })
+    vim.api.nvim_win_close(winid, true)
+  end)
+
+  it('サインの配置状態をバッファ変数に二重保持しない', function()
+    local items = {
+      { kind = 'user', id = 'u1', seq = 1, text = 'hello' },
+      { kind = 'assistant', id = 'a1', seq = 2, text = 'first', streaming = true },
+    }
+    local bufnr, winid = open(items)
+    check_eq(vim.b[bufnr].dsh_user_sign_lines, nil)
+    items[2] = { kind = 'assistant', id = 'a1', seq = 2, text = 'first more', streaming = true }
+    ui.render_from(bufnr, items, 2)
+    check_eq(vim.b[bufnr].dsh_user_sign_lines, nil)
     check_eq(user_sign_lines(bufnr), { 1 })
     vim.api.nvim_win_close(winid, true)
   end)

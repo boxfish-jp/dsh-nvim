@@ -423,11 +423,10 @@ local function same_lnums(left, right)
   return true
 end
 
-local function place_user_signs(bufnr, lnums, changed_from)
-  local placed = vim.b[bufnr].dsh_user_sign_lines
-  if changed_from ~= nil and placed ~= nil and same_lnums(placed, lnums) then
+local function place_user_signs(bufnr, lnums, previous_lnums, changed_from)
+  if previous_lnums ~= nil and same_lnums(previous_lnums, lnums) then
     local stale = false
-    for _, lnum in ipairs(placed) do
+    for _, lnum in ipairs(previous_lnums) do
       if lnum >= changed_from then
         stale = true
         break
@@ -443,7 +442,6 @@ local function place_user_signs(bufnr, lnums, changed_from)
     signs[#signs + 1] = { buffer = bufnr, group = USER_SIGN_GROUP, lnum = lnum, name = USER_SIGN_NAME }
   end
   vim.fn.sign_placelist(signs)
-  vim.b[bufnr].dsh_user_sign_lines = vim.list_slice(lnums)
 end
 
 local USER_BLANK_LINE = { { ' ', 'Normal' } }
@@ -667,6 +665,7 @@ function ui.render_from(bufnr, items, first_item)
       return ui.render(bufnr, items)
     end
   end
+  local previous_user_lines = vim.list_slice(cache.user_lines)
   local ranges = cache.ranges
   local line_count = #cache.lines
   local function lines_at(index)
@@ -761,17 +760,11 @@ function ui.render_from(bufnr, items, first_item)
   for index = first_item, #items do
     previous_items[index] = items[index]
   end
-  place_user_signs(bufnr, cache.user_lines, first_line)
+  place_user_signs(bufnr, cache.user_lines, previous_user_lines, first_line)
   decorate_user_lines(bufnr, tail_users, first_line - 1)
-  if kept_users > 0 and cache.user_lines[kept_users] == first_line - 1 then
-    local boundary_row = first_line - 2
-    vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, boundary_row, 0, {
-      end_row = first_line - 1,
-      end_col = 0,
-      hl_group = highlights.user_text_group,
-      hl_eol = true,
-      priority = USER_TEXT_PRIORITY,
-    })
+  if kept_users > 0 then
+    local boundary_user = cache.user_lines[kept_users]
+    local boundary_row = boundary_user - 1
     local existing = vim.api.nvim_buf_get_extmarks(
       bufnr,
       user_marks_ns,
@@ -779,17 +772,35 @@ function ui.render_from(bufnr, items, first_item)
       { boundary_row, -1 },
       { details = true }
     )
+    local has_hl_eol = false
     local has_below = false
+    local below_ids = {}
     for _, mark in ipairs(existing) do
-      if mark[4].virt_lines ~= nil and mark[4].virt_lines_above ~= true then
+      if mark[4].hl_group ~= nil then
+        has_hl_eol = true
+      elseif mark[4].virt_lines ~= nil and mark[4].virt_lines_above ~= true then
         has_below = true
-        break
+        below_ids[#below_ids + 1] = mark[1]
       end
     end
-    if not has_below and tail_users[1] ~= first_line then
+    if boundary_user >= first_line - 1 and not has_hl_eol then
+      vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, boundary_row, 0, {
+        end_row = boundary_user,
+        end_col = 0,
+        hl_group = highlights.user_text_group,
+        hl_eol = true,
+        priority = USER_TEXT_PRIORITY,
+      })
+    end
+    local wants_below = boundary_user < vim.api.nvim_buf_line_count(bufnr)
+    if wants_below and not has_below then
       vim.api.nvim_buf_set_extmark(bufnr, user_marks_ns, boundary_row, 0, {
         virt_lines = { USER_BLANK_LINE },
       })
+    elseif not wants_below then
+      for _, id in ipairs(below_ids) do
+        vim.api.nvim_buf_del_extmark(bufnr, user_marks_ns, id)
+      end
     end
   end
   decorate_transcript_marks(bufnr, lines, marks, paddings, first_line - 1)
