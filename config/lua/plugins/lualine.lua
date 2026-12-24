@@ -36,7 +36,6 @@ require('lualine').setup({
         end,
         separator = '',
       },
-      { 'filetype', icon_only = true, separator = '', padding = { left = 1, right = 0 } },
     },
     lualine_x = {
       {
