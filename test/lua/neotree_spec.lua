@@ -1052,6 +1052,7 @@ describe('neotree mappings', function()
     '<C-f>',
     '<C-b>',
     'l',
+    'h',
     'S',
     's',
     't',
