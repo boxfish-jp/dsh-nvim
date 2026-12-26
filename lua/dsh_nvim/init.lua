@@ -13,6 +13,8 @@ local handle = nil
 local connecting = false
 local connection_generation = 0
 local open_generation = 0
+local open_in_flight = {}
+local abandoned_opens = {}
 local connection_listeners = {}
 local config = { node_cmd = nil, bridge_entry = nil, token_url = nil }
 local command_cache = { sessionId = nil, commands = {} }
@@ -31,6 +33,37 @@ local function need_handle()
     return nil
   end
   return handle
+end
+
+local function reset_opens()
+  open_generation = open_generation + 1
+  open_in_flight = {}
+  abandoned_opens = {}
+end
+
+local function release_abandoned_open(rpc_handle, session_id)
+  if type(session_id) ~= 'string' or session_id == '' then
+    return
+  end
+  if mirror.open ~= nil and mirror.open.id == session_id then
+    abandoned_opens[session_id] = nil
+    return
+  end
+  for _, pending_id in pairs(open_in_flight) do
+    if pending_id == session_id then
+      return
+    end
+  end
+  abandoned_opens[session_id] = nil
+  if handle ~= nil and handle == rpc_handle then
+    handle.request('session.release', { sessionId = session_id }, function() end)
+  end
+end
+
+local function flush_abandoned_opens(rpc_handle)
+  for _, session_id in ipairs(vim.tbl_keys(abandoned_opens)) do
+    release_abandoned_open(rpc_handle, session_id)
+  end
 end
 
 local function chat_module()
@@ -442,7 +475,7 @@ function init.connect(url)
   end
   connecting = true
   connection_generation = connection_generation + 1
-  open_generation = open_generation + 1
+  reset_opens()
   local generation = connection_generation
   local startup_reason = nil
   local awaiting_cause = false
@@ -489,7 +522,7 @@ function init.connect(url)
         return
       end
       connecting = false
-      open_generation = open_generation + 1
+      reset_opens()
       command_cache = { sessionId = nil, commands = {} }
       pending_commands = {}
       command_list_warned = false
@@ -676,12 +709,27 @@ function init.open(session_id)
   end
   open_generation = open_generation + 1
   local generation = open_generation
+  local connection_at_open = connection_generation
+  open_in_flight[generation] = session_id
   rpc_handle.request('session.open', { sessionId = session_id }, function(err, result)
+    open_in_flight[generation] = nil
+    if connection_at_open ~= connection_generation then
+      return
+    end
     if generation ~= open_generation then
+      if err == nil then
+        local stale_id = type(result) == 'table' and result.sessionId or nil
+        if type(stale_id) == 'string' and stale_id ~= '' then
+          abandoned_opens[stale_id] = true
+          release_abandoned_open(rpc_handle, stale_id)
+        end
+      end
+      flush_abandoned_opens(rpc_handle)
       return
     end
     if err ~= nil then
       ui.show_error(err.message)
+      flush_abandoned_opens(rpc_handle)
       return
     end
     local previous_id = mirror.open ~= nil and mirror.open.id or nil
@@ -734,6 +782,7 @@ function init.open(session_id)
         ui.forget_buffer(buffers, stale_id)
       end
     end
+    flush_abandoned_opens(rpc_handle)
   end)
 end
 
@@ -1614,7 +1663,7 @@ function init.shutdown()
   local rpc_handle = handle
   rpc_handle.request('shutdown', nil, function()
     connection_generation = connection_generation + 1
-    open_generation = open_generation + 1
+    reset_opens()
     rpc_handle.close()
     handle = nil
     drop_open_session()

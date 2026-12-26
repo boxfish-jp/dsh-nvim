@@ -456,28 +456,30 @@ export type ProjectionInput = {
 
 export type TranscriptProjector = {
   readonly push: (input: ProjectionInput) => void
-  readonly items: () => TranscriptItem[]
+  readonly items: () => readonly TranscriptItem[]
 }
 
 export const create_projector = (): TranscriptProjector => {
   let state = new_projection_state()
   let processed = 0
-  let last_revision: number | undefined
-  let last_entries: readonly SessionEventLikeEntry[] | undefined
+  let last: { readonly revision: number; readonly entries: readonly SessionEventLikeEntry[] } | undefined
+  let cached_items: readonly TranscriptItem[] | undefined
   const push = ({ entries, change, revision }: ProjectionInput): void => {
-    if (revision === last_revision && entries === last_entries) return
-    const continues = last_revision !== undefined && revision === last_revision + 1
+    if (last !== undefined && revision === last.revision && entries === last.entries) return
+    const continues = last !== undefined && revision === last.revision + 1
     const appended = continues && change.kind === 'append' && entries.length === processed + change.entries.length
     if (!appended) {
       state = new_projection_state()
       processed = 0
     }
+    const before = processed
     fold_entries(state, entries, processed)
     processed = entries.length
-    last_revision = revision
-    last_entries = entries
+    last = { revision, entries }
+    if (!appended || processed !== before) cached_items = undefined
   }
-  return { push, items: () => project_items(state) }
+  const items = (): readonly TranscriptItem[] => (cached_items ??= project_items(state))
+  return { push, items }
 }
 
 const same_item = (left: TranscriptItem, right: TranscriptItem): boolean =>

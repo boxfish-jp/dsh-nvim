@@ -67,11 +67,43 @@ end)
 
 describe('split_buffer', function()
   it('分割受信を結合する', function()
-    local lines, rest = codec.split_buffer('', '{"a":')
+    local lines, rest = codec.split_buffer({}, '{"a":')
     check_eq(lines, {})
     lines, rest = codec.split_buffer(rest, '1}\n{"b":2}\npar')
     check_eq(lines, { '{"a":1}', '{"b":2}' })
-    check_eq(rest, 'par')
+    check_eq(rest, { 'par' })
+  end)
+  it('改行で終わるチャンクの後ろを残さない', function()
+    local lines, rest = codec.split_buffer({}, '{"a":1}\n\n')
+    check_eq(lines, { '{"a":1}', '' })
+    check_eq(rest, {})
+  end)
+  it('呼び出し元の残り配列を変更しない', function()
+    local _, buffered = codec.split_buffer({}, '{"a":')
+    local lines, rest = codec.split_buffer(buffered, '1}\npar')
+    check_eq(lines, { '{"a":1}' })
+    check_eq(rest, { 'par' })
+    check_eq(#buffered, 1)
+    check_eq(buffered[1], '{"a":')
+  end)
+  it('大きな1行を分割受信しても組み立てる', function()
+    local payload = string.rep('x', 8 * 1024 * 1024)
+    local line = codec.encode_line({ text = payload })
+    local buffered = {}
+    local lines = {}
+    local chunk_size = 64 * 1024
+    for start = 1, #line, chunk_size do
+      local pieces, rest = codec.split_buffer(buffered, line:sub(start, math.min(start + chunk_size - 1, #line)))
+      buffered = rest
+      for _, piece in ipairs(pieces) do
+        lines[#lines + 1] = piece
+      end
+    end
+    check_eq(#lines, 1)
+    local decoded = codec.decode_line(lines[1])
+    check_eq(decoded.kind, 'value')
+    check_eq(#decoded.value.text, #payload)
+    check_eq(decoded.value.text, payload)
   end)
 end)
 

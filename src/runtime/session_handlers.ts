@@ -258,9 +258,8 @@ type ContextWindowCell = { value: number | undefined }
 type RetainedSession = {
   readonly reference: SessionRetainer
   readonly feed: SessionFeed
-  readonly stop_subscriptions: () => void
+  readonly release: () => void
   readonly context_window: ContextWindowCell
-  backfilling: boolean
 }
 
 const with_context_window = (
@@ -448,7 +447,11 @@ export const create_session_handlers = (
   resolve_workspace_id?: WorkspaceIdResolver,
   options: SessionHandlerOptions = {},
 ): SessionHandlerSet => {
+  type OpeningToken = { cancelled: boolean }
+  type OpeningSession = { readonly token: OpeningToken; readonly ready: Promise<RetainedSession> }
   const retained = new Map<string, RetainedSession>()
+  const opening = new Map<string, OpeningSession>()
+  let disposed = false
   const face_of = (session_id: string) => retained.get(session_id)?.reference.binding.session
   const notify_lifecycle = (run: () => void): void => {
     try {
@@ -459,29 +462,108 @@ export const create_session_handlers = (
   }
 
   const backfill_context_window = async (session_id: string, entry: RetainedSession): Promise<void> => {
-    if (entry.backfilling) return
-    entry.backfilling = true
-    try {
-      for (let page = 0; page < CONTEXT_BACKFILL_PAGE_LIMIT; page += 1) {
-        if (retained.get(session_id) !== entry || entry.context_window.value !== undefined) return
-        if (!entry.reference.binding.eventSource.getSnapshot().hasMore) return
-        try {
-          await entry.reference.binding.session.loadOlder()
-        } catch {
-          return
-        }
+    for (let page = 0; page < CONTEXT_BACKFILL_PAGE_LIMIT; page += 1) {
+      if (retained.get(session_id) !== entry || entry.context_window.value !== undefined) return
+      if (!entry.reference.binding.eventSource.getSnapshot().hasMore) return
+      try {
+        await entry.reference.binding.session.loadOlder()
+      } catch {
+        return
       }
-    } finally {
-      entry.backfilling = false
     }
   }
 
   const dispose = (): void => {
+    disposed = true
+    for (const pending of opening.values()) pending.token.cancelled = true
+    opening.clear()
     for (const [session_id, entry] of retained) {
       notify_lifecycle(() => options.lifecycle?.closed(session_id))
-      run_all_settled([entry.stop_subscriptions, () => entry.feed.dispose(), () => entry.reference.release()])
+      entry.release()
     }
     retained.clear()
+  }
+
+  const install_retained = async (session_id: string, token: OpeningToken): Promise<RetainedSession> => {
+    let reference: SessionRetainer | undefined
+    let feed: SessionFeed | undefined
+    const stops: Array<() => void> = []
+    const stop_subscriptions = (): void => {
+      while (stops.length > 0) {
+        try {
+          stops.pop()?.()
+        } catch {}
+      }
+    }
+    const release = (): void => run_all_settled([stop_subscriptions, () => feed?.dispose(), () => reference?.release()])
+    try {
+      reference = sessions.retain(brandString<SessionId>(session_id), { source: session_source })
+      await reference.ready
+      if (disposed || token.cancelled) throw new Error('session open cancelled')
+      const opened = reference
+      const context_window: ContextWindowCell = { value: undefined }
+      const probe_window = (): ContextWindowProbe =>
+        context_window_probe(opened.binding.eventSource.getSnapshot().entries)
+      const session_sinks: SessionSinks = {
+        items: sinks.items,
+        state: (state) => sinks.state(with_context_window(context_window, state, probe_window())),
+      }
+      feed = create_session_feed(session_id, opened.binding.eventSource, session_sinks)
+      const projections = opened.binding.session.projections
+      const meta = session_meta(session_id, projections)
+      let previous = meta
+      const notify = (): void => {
+        const next = session_meta(session_id, projections)
+        if (same_meta(previous, next)) return
+        previous = next
+        sinks.meta(next)
+      }
+      stops.push(projections.faceOf('modelSelection').subscribe(notify))
+      stops.push(projections.faceOf('permissions').subscribe(notify))
+      let previous_queue = queue_items(projections)
+      stops.push(
+        projections.faceOf('inbox').subscribe(() => {
+          const next = queue_items(projections)
+          if (same_queue(previous_queue, next)) return
+          previous_queue = next
+          sinks.queue({ sessionId: session_id, items: next })
+        }),
+      )
+      const entry: RetainedSession = {
+        reference: opened,
+        feed,
+        release,
+        context_window,
+      }
+      retained.set(session_id, entry)
+      opening.delete(session_id)
+      const read = feed.read()
+      const probe = probe_window()
+      if (probe.kind === 'absent' && read.hasMore) {
+        void backfill_context_window(session_id, entry).catch(() => {})
+      }
+      notify_lifecycle(() => options.lifecycle?.opened({ id: session_id, projections }))
+      return entry
+    } catch (cause) {
+      if (reference !== undefined && retained.get(session_id)?.reference === reference) retained.delete(session_id)
+      release()
+      throw cause
+    }
+  }
+
+  const open_response_of = (id: WireId, session_id: string, entry: RetainedSession): WireResponse => {
+    const read = entry.feed.read()
+    const probe = context_window_probe(entry.reference.binding.eventSource.getSnapshot().entries)
+    const state = with_context_window(entry.context_window, read.state, probe)
+    const projections = entry.reference.binding.session.projections
+    return make_response(id, {
+      sessionId: session_id,
+      state,
+      items: read.items,
+      revision: read.revision,
+      meta: session_meta(session_id, projections),
+      queue: queue_items(projections),
+    })
   }
 
   const handlers: SessionHandlers = {
@@ -541,113 +623,47 @@ export const create_session_handlers = (
     'session.open': async (id, params) => {
       const session_id = field_of(params, 'sessionId')
       if (!non_empty(session_id)) return invalid(id, 'open needs a sessionId')
+      if (disposed) return host_failure(id, new Error('session handlers disposed'))
       const existing = retained.get(session_id)
       if (existing !== undefined) {
-        const read = existing.feed.read()
-        const probe = context_window_probe(existing.reference.binding.eventSource.getSnapshot().entries)
-        const state = with_context_window(existing.context_window, read.state, probe)
         notify_lifecycle(() =>
           options.lifecycle?.opened({
             id: session_id,
             projections: existing.reference.binding.session.projections,
           }),
         )
-        if (probe.kind === 'absent' && existing.context_window.value === undefined && read.hasMore) {
-          void backfill_context_window(session_id, existing).catch(() => {})
-        }
-        return make_response(id, {
-          sessionId: session_id,
-          state,
-          items: read.items,
-          revision: read.revision,
-          meta: session_meta(session_id, existing.reference.binding.session.projections),
-          queue: queue_items(existing.reference.binding.session.projections),
-        })
+        return open_response_of(id, session_id, existing)
       }
-      let reference: SessionRetainer | undefined
+      let pending = opening.get(session_id)
+      if (pending === undefined) {
+        const token: OpeningToken = { cancelled: false }
+        pending = { token, ready: install_retained(session_id, token) }
+        opening.set(session_id, pending)
+      }
+      let entry: RetainedSession
       try {
-        reference = sessions.retain(brandString<SessionId>(session_id), { source: session_source })
-        await reference.ready
+        entry = await pending.ready
       } catch (cause) {
-        reference?.release()
-        return host_failure(id, cause)
+        return pending.token.cancelled ? missing_session(id, session_id) : host_failure(id, cause)
+      } finally {
+        if (opening.get(session_id) === pending) opening.delete(session_id)
       }
-      const opened = reference
-      const stops: Array<() => void> = []
-      const stop_subscriptions = (): void => {
-        while (stops.length > 0) {
-          try {
-            stops.pop()?.()
-          } catch {}
-        }
-      }
-      let feed: SessionFeed | undefined
-      try {
-        const context_window: ContextWindowCell = { value: undefined }
-        const probe_window = (): ContextWindowProbe =>
-          context_window_probe(opened.binding.eventSource.getSnapshot().entries)
-        const session_sinks: SessionSinks = {
-          items: sinks.items,
-          state: (state) => sinks.state(with_context_window(context_window, state, probe_window())),
-        }
-        feed = create_session_feed(session_id, opened.binding.eventSource, session_sinks)
-        const projections = opened.binding.session.projections
-        const meta = session_meta(session_id, projections)
-        let previous = meta
-        const notify = (): void => {
-          const next = session_meta(session_id, projections)
-          if (same_meta(previous, next)) return
-          previous = next
-          sinks.meta(next)
-        }
-        stops.push(projections.faceOf('modelSelection').subscribe(notify))
-        stops.push(projections.faceOf('permissions').subscribe(notify))
-        let previous_queue = queue_items(projections)
-        stops.push(
-          projections.faceOf('inbox').subscribe(() => {
-            const next = queue_items(projections)
-            if (same_queue(previous_queue, next)) return
-            previous_queue = next
-            sinks.queue({ sessionId: session_id, items: next })
-          }),
-        )
-        const entry: RetainedSession = {
-          reference: opened,
-          feed,
-          stop_subscriptions,
-          context_window,
-          backfilling: false,
-        }
-        retained.set(session_id, entry)
-        const read = feed.read()
-        const probe = probe_window()
-        const initial = with_context_window(context_window, read.state, probe)
-        if (probe.kind === 'absent' && read.hasMore) {
-          void backfill_context_window(session_id, entry).catch(() => {})
-        }
-        notify_lifecycle(() => options.lifecycle?.opened({ id: session_id, projections }))
-        return make_response(id, {
-          sessionId: session_id,
-          state: initial,
-          items: read.items,
-          revision: read.revision,
-          meta,
-          queue: previous_queue,
-        })
-      } catch (cause) {
-        if (retained.get(session_id)?.reference === opened) retained.delete(session_id)
-        run_all_settled([stop_subscriptions, () => feed?.dispose(), () => opened.release()])
-        return host_failure(id, cause)
-      }
+      return open_response_of(id, session_id, entry)
     },
     'session.release': async (id, params) => {
       const session_id = field_of(params, 'sessionId')
       if (!non_empty(session_id)) return invalid(id, 'release needs a sessionId')
+      const pending = opening.get(session_id)
+      if (pending !== undefined) {
+        pending.token.cancelled = true
+        opening.delete(session_id)
+        return make_response(id, { done: true })
+      }
       const entry = retained.get(session_id)
       if (entry === undefined) return missing_session(id, session_id)
       retained.delete(session_id)
       notify_lifecycle(() => options.lifecycle?.closed(session_id))
-      run_all_settled([entry.stop_subscriptions, () => entry.feed.dispose(), () => entry.reference.release()])
+      entry.release()
       return make_response(id, { done: true })
     },
     'session.prompt': async (id, params) => {
