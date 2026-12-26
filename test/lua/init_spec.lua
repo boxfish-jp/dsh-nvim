@@ -3918,7 +3918,361 @@ describe('init open', function()
       })
       check_eq(fresh.open_session_id(), 's2')
       check_eq(fresh.current_transcript_buffer(), second_buf)
+      check_eq(releases(requests, 1), { 's1' })
+    end)
+  end)
+
+  it('同じsessionIdの並行openでは古い応答が成功しても解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s1')
+      check_eq(#pending, 2)
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
       check_eq(releases(requests, 1), {})
+      pending[2].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      check_eq(fresh.open_session_id(), 's1')
+    end)
+  end)
+
+  it('古いopenの後に同じsessionIdの新しいopenが飛んでいれば解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s2')
+      fresh.open('s1')
+      check_eq(#pending, 3)
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      pending[2].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), { 's2' })
+      pending[3].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), { 's2' })
+      check_eq(fresh.open_session_id(), 's1')
+    end)
+  end)
+
+  it('同じsessionIdの並行openで古い方が成功し新しい方が失敗したら解放する', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s1')
+      check_eq(#pending, 2)
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      pending[2].callback({ message = 'open failed' })
+      check_eq(releases(requests, 1), { 's1' })
+      check_eq(fresh.open_session_id(), nil)
+    end)
+  end)
+
+  it('同じsessionIdの並行openで古い方が失敗したら解放しない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s1')
+      check_eq(#pending, 2)
+      pending[1].callback({ message = 'open failed' })
+      check_eq(releases(requests, 1), {})
+      pending[2].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      check_eq(fresh.open_session_id(), 's1')
+    end)
+  end)
+
+  it('古いopenの保留が新しいin-flightの失敗で解けたときに解放する', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.open('s1')
+      fresh.open('s2')
+      check_eq(#pending, 3)
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      pending[3].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+      pending[2].callback({ message = 'open failed' })
+      check_eq(releases(requests, 1), { 's1' })
+      check_eq(fresh.open_session_id(), 's2')
+    end)
+  end)
+
+  it('shutdown後に遅延したopen応答ではsession.releaseを送らない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif method == 'shutdown' then
+                callback(nil, {})
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      fresh.shutdown()
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+
+  it('切断後に遅延したopen応答ではsession.releaseを送らない', function()
+    with_stubs({}, nil, function()
+      local requests = {}
+      local pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              requests[#requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                pending[#pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      bridge_options.on_exit()
+      pending[1].callback(nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(requests, 1), {})
+    end)
+  end)
+
+  it('切断と再接続のあとの旧接続open応答はabandoned_opensを汚染しない', function()
+    with_stubs({}, nil, function()
+      local old_requests = {}
+      local old_pending = {}
+      local new_requests = {}
+      local new_pending = {}
+      local fresh = fresh_init()
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              old_requests[#old_requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                old_pending[#old_pending + 1] = callback
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://x/?token=t')
+      fresh.open('s1')
+      check_eq(#old_pending, 1)
+      bridge_options.on_exit()
+
+      bridge_responses = {
+        {
+          err = nil,
+          handle = {
+            request = function(method, params, callback)
+              new_requests[#new_requests + 1] = { method = method, params = params }
+              if method == 'session.open' then
+                new_pending[#new_pending + 1] = { sessionId = params.sessionId, callback = callback }
+              elseif callback ~= nil then
+                callback(nil, { commands = {} })
+              end
+            end,
+            close = function() end,
+          },
+        },
+      }
+      fresh.connect('http://y/?token=t')
+      fresh.open('s2')
+      check_eq(#new_pending, 1)
+      new_pending[1].callback(nil, {
+        sessionId = 's2',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      old_pending[1](nil, {
+        sessionId = 's1',
+        state = { status = 'idle', hasMore = false },
+        items = {},
+        revision = 0,
+      })
+      check_eq(releases(new_requests, 1), {})
+      fresh.open('s1')
+      check_eq(#new_pending, 2)
+      new_pending[2].callback({ message = 'open failed' })
+      check_eq(releases(new_requests, 1), {})
+      check_eq(fresh.open_session_id(), 's2')
     end)
   end)
 

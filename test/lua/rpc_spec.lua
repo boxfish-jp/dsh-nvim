@@ -1,3 +1,4 @@
+local codec = require('dsh_nvim.codec')
 local rpc = require('dsh_nvim.rpc')
 
 local function fake_factory()
@@ -106,6 +107,22 @@ describe('rpc roundtrip', function()
     check_eq(got_result, nil)
     captured.callbacks.on_data('ult":{"version":2}}\n')
     check_eq(got_result, { version = 2 })
+  end)
+  it('大きな1行の分割受信でも解決する', function()
+    local handle, _, captured = start_fake()
+    local got_result = nil
+    handle.request('hello', nil, function(_, result)
+      got_result = result
+    end)
+    local payload = string.rep('x', 2 * 1024 * 1024)
+    local line = codec.encode_line({ kind = 'response', id = 1, result = { text = payload } })
+    local chunk_size = 64 * 1024
+    for start = 1, #line, chunk_size do
+      captured.callbacks.on_data(line:sub(start, math.min(start + chunk_size - 1, #line)))
+    end
+    check_true(got_result ~= nil)
+    check_eq(#got_result.text, #payload)
+    check_eq(got_result.text, payload)
   end)
   it('通知を配送する', function()
     local _, _, captured, notifications = start_fake()

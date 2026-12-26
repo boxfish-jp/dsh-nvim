@@ -156,7 +156,7 @@ export const create_session_feed = (
   let previous: readonly TranscriptItem[] | undefined
   let previous_state: SessionStateView | undefined
   const projector = create_projector()
-  const project = (snapshot: SessionFeedSnapshot): TranscriptItem[] => {
+  const project = (snapshot: SessionFeedSnapshot): readonly TranscriptItem[] => {
     projector.push(snapshot)
     return projector.items()
   }

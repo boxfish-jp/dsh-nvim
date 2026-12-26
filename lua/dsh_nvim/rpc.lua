@@ -44,7 +44,7 @@ function rpc.start(options)
     pending = {},
     next_id = 1,
     sender = nil,
-    buffer = '',
+    buffer = {},
     on_notification = options.on_notification,
     on_log = options.on_log,
     on_exit = options.on_exit,
