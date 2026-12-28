@@ -17,6 +17,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   create_session_handlers,
   type SessionCatalog,
+  type SessionHandlerSet,
   type SessionLink,
   type SessionRetainer,
   type SessionView,
@@ -882,7 +883,7 @@ describe('session.open', () => {
     await flush()
   })
 
-  it('上限で打ち切った後も開き直せば読み込みを再開する', async () => {
+  it('上限で打ち切った後に開き直しても追加で読み込まない', async () => {
     let calls = 0
     const window = growing_window(Array.from({ length: 40 }, () => [] as SessionEventLikeEntry[]))
     const { reference } = reference_with(
@@ -900,6 +901,29 @@ describe('session.open', () => {
     await flush()
     assert.equal(calls, 8)
     await handlers['session.open']!('2', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 8)
+  })
+
+  it('解放して開き直すとcontext windowの読み込み上限が戻る', async () => {
+    let calls = 0
+    const window = growing_window(Array.from({ length: 40 }, () => [] as SessionEventLikeEntry[]))
+    const { reference } = reference_with(
+      binding_from_source(
+        face_with({
+          loadOlder: async () => {
+            calls += 1
+          },
+        }),
+        window.source,
+      ),
+    )
+    const { handlers } = create_session_handlers(sessions_with({ retain: () => reference }))
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await flush()
+    assert.equal(calls, 8)
+    await handlers['session.release']!('2', { sessionId: 's1' })
+    await handlers['session.open']!('3', { sessionId: 's1' })
     await flush()
     assert.equal(calls, 16)
   })
@@ -1197,6 +1221,294 @@ describe('session.open', () => {
       error_of(await handlers['session.release']!('4', { sessionId: 's1' })).code,
       ERROR_CODES.session_required,
     )
+  })
+
+  it('並行のopenはretainを一度だけして同じ結果を返す', async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let retained = 0
+    const projections = projections_with({
+      modelSelection: { next: { provider: 'p', model: 'm' } },
+      permissions: { currentValue: 'auto' },
+    })
+    const { reference, released } = reference_with(
+      binding_with(face_with({ projections: projections.reader }), { hasMore: false, revision: 3 }),
+      gate.then(() => binding_with(face_with({ projections: projections.reader }))),
+    )
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => {
+          retained += 1
+          return reference
+        },
+      }),
+    )
+    const pending_replies = Promise.all(
+      Array.from({ length: 20 }, (_, index) => handlers['session.open']!(`${index}`, { sessionId: 's1' })),
+    )
+    finish?.()
+    const replies = await pending_replies
+    await flush()
+    assert.equal(retained, 1)
+    assert.equal(released(), false)
+    for (const reply of replies) {
+      assert.deepEqual(result_of(reply), result_of(replies[0]!))
+    }
+    assert.equal(projections.listenerCount('modelSelection'), 1)
+    assert.deepEqual(result_of(await handlers['session.release']!('21', { sessionId: 's1' })), { done: true })
+    assert.equal(released(), true)
+  })
+
+  it('並行のopenはlifecycleのopenedを一度だけ起動する', async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const opened: string[] = []
+    const closed: string[] = []
+    const { reference } = reference_with(
+      binding_with(face_with({})),
+      gate.then(() => binding_with(face_with({}))),
+    )
+    const { handlers, dispose } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: (open) => opened.push(open.id),
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    const pending_replies = Promise.all(
+      Array.from({ length: 10 }, (_, index) => handlers['session.open']!(`${index}`, { sessionId: 's1' })),
+    )
+    finish?.()
+    await pending_replies
+    await flush()
+    assert.deepEqual(opened, ['s1'])
+    dispose()
+    assert.deepEqual(closed, ['s1'])
+  })
+
+  it('並行のopenが失敗するとreferenceを解放して再試行できる', async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const first = reference_with(
+      binding_with(face_with({})),
+      gate.then(() => {
+        throw new Error('open failed')
+      }),
+    )
+    const second = reference_with(binding_with(face_with({})))
+    const references = [first.reference, second.reference]
+    let retained = 0
+    const { handlers } = create_session_handlers(
+      sessions_with({
+        retain: () => {
+          const current = references[retained]
+          retained += 1
+          if (current === undefined) throw new Error('unexpected retain')
+          return current
+        },
+      }),
+    )
+    const pending_replies = Promise.all([
+      handlers['session.open']!('1', { sessionId: 's1' }),
+      handlers['session.open']!('2', { sessionId: 's1' }),
+    ])
+    finish?.()
+    const replies = await pending_replies
+    await flush()
+    for (const reply of replies) {
+      assert.equal(error_of(reply).code, ERROR_CODES.host_error)
+    }
+    assert.equal(first.released(), true)
+    assert.equal(second.released(), false)
+    assert.equal(
+      (result_of(await handlers['session.open']!('3', { sessionId: 's1' })) as { sessionId: string }).sessionId,
+      's1',
+    )
+    assert.deepEqual(result_of(await handlers['session.release']!('4', { sessionId: 's1' })), { done: true })
+    assert.equal(second.released(), true)
+  })
+
+  it('破棄後のopenはretainせずhost_errorにする', async () => {
+    let retained = 0
+    const { reference, released } = reference_with(binding_with(face_with({})))
+    const { handlers, dispose } = create_session_handlers(
+      sessions_with({
+        retain: () => {
+          retained += 1
+          return reference
+        },
+      }),
+    )
+    dispose()
+    const failure = error_of(await handlers['session.open']!('1', { sessionId: 's1' }))
+    assert.equal(failure.code, ERROR_CODES.host_error)
+    assert.equal(retained, 0)
+    assert.equal(released(), false)
+  })
+
+  it('retain完了前のreleaseはin-flightをキャンセルしてinstallしない', async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const opened: string[] = []
+    const closed: string[] = []
+    const projections = projections_with({
+      modelSelection: { next: { provider: 'p', model: 'm' } },
+      permissions: { currentValue: 'auto' },
+    })
+    const { reference, released } = reference_with(
+      binding_with(face_with({ projections: projections.reader })),
+      gate.then(() => binding_with(face_with({ projections: projections.reader }))),
+    )
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: (open) => opened.push(open.id),
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    const pending_open = handlers['session.open']!('1', { sessionId: 's1' })
+    assert.deepEqual(result_of(await handlers['session.release']!('2', { sessionId: 's1' })), { done: true })
+    finish?.()
+    assert.equal(error_of(await pending_open).code, ERROR_CODES.session_required)
+    assert.equal(released(), true)
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.equal(projections.listenerCount('permissions'), 0)
+    assert.deepEqual(opened, [])
+    assert.deepEqual(closed, [])
+    assert.equal(
+      error_of(await handlers['session.release']!('3', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
+
+  it('dispose中にretainが完了してもinstallせず解放する', async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const opened: string[] = []
+    const projections = projections_with({
+      modelSelection: { next: { provider: 'p', model: 'm' } },
+      permissions: { currentValue: 'auto' },
+    })
+    const { reference, released } = reference_with(
+      binding_with(face_with({ projections: projections.reader })),
+      gate.then(() => binding_with(face_with({ projections: projections.reader }))),
+    )
+    const { handlers, dispose } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      { lifecycle: { opened: (open) => opened.push(open.id), closed: () => {} } },
+    )
+    const pending_open = handlers['session.open']!('1', { sessionId: 's1' })
+    dispose()
+    finish?.()
+    assert.equal(error_of(await pending_open).code, ERROR_CODES.session_required)
+    assert.equal(released(), true)
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.deepEqual(opened, [])
+  })
+
+  it('確保済みのセッションを開き直すたびにlifecycleのopenedを起動する', async () => {
+    const opened: string[] = []
+    const closed: string[] = []
+    const { reference } = reference_with(binding_with(face_with({})))
+    const { handlers } = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: (open) => opened.push(open.id),
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    await handlers['session.open']!('1', { sessionId: 's1' })
+    await handlers['session.open']!('2', { sessionId: 's1' })
+    assert.deepEqual(opened, ['s1', 's1'])
+    assert.deepEqual(closed, [])
+    await handlers['session.release']!('3', { sessionId: 's1' })
+    assert.deepEqual(closed, ['s1'])
+  })
+
+  it('opened通知から同期でreleaseしてもretainedを解放する', async () => {
+    const closed: string[] = []
+    const projections = projections_with({
+      modelSelection: { next: { provider: 'p', model: 'm' } },
+      permissions: { currentValue: 'auto' },
+    })
+    const { reference, released } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const created: SessionHandlerSet = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: () => {
+            void created.handlers['session.release']!('2', { sessionId: 's1' })
+          },
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    assert.equal(
+      (result_of(await created.handlers['session.open']!('1', { sessionId: 's1' })) as { sessionId: string }).sessionId,
+      's1',
+    )
+    assert.equal(released(), true)
+    assert.deepEqual(closed, ['s1'])
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.equal(projections.listenerCount('permissions'), 0)
+    assert.equal(
+      error_of(await created.handlers['session.release']!('3', { sessionId: 's1' })).code,
+      ERROR_CODES.session_required,
+    )
+  })
+
+  it('opened通知から同期でdisposeしてもretainedを解放する', async () => {
+    const closed: string[] = []
+    const projections = projections_with({
+      modelSelection: { next: { provider: 'p', model: 'm' } },
+      permissions: { currentValue: 'auto' },
+    })
+    const { reference, released } = reference_with(binding_with(face_with({ projections: projections.reader })))
+    const created: SessionHandlerSet = create_session_handlers(
+      sessions_with({ retain: () => reference }),
+      { items: () => {}, state: () => {}, meta: () => {}, queue: () => {} },
+      undefined,
+      {
+        lifecycle: {
+          opened: () => created.dispose(),
+          closed: (session_id) => closed.push(session_id),
+        },
+      },
+    )
+    assert.equal(
+      (result_of(await created.handlers['session.open']!('1', { sessionId: 's1' })) as { sessionId: string }).sessionId,
+      's1',
+    )
+    assert.equal(released(), true)
+    assert.deepEqual(closed, ['s1'])
+    assert.equal(projections.listenerCount('modelSelection'), 0)
+    assert.equal(projections.listenerCount('permissions'), 0)
   })
 })
 

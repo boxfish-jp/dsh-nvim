@@ -1062,8 +1062,10 @@ describe('create_projector', () => {
     const first = projector.items()
     projector.push({ entries, change: appended([]), revision: 2 })
     const second = projector.items()
+    assert.equal(second, first)
     assert.equal(first[0], second[0])
     assert.equal(first[1], second[1])
+    assert.deepEqual(second, project_entries(entries))
   })
 
   it('同じrevisionと同じentriesの再pushは何もしない', () => {
@@ -1072,7 +1074,39 @@ describe('create_projector', () => {
     projector.push({ entries, change: replaced(entries), revision: 1 })
     const first = projector.items()
     projector.push({ entries, change: replaced(entries), revision: 1 })
-    assert.deepEqual(projector.items(), first)
+    assert.equal(projector.items(), first)
+    assert.deepEqual(projector.items(), project_entries(entries))
+  })
+
+  it('同じスナップショットの再pushでもitemsの配列を再利用する', () => {
+    const entries = [durable(user_event(2, 'hi'))]
+    const projector = create_projector()
+    projector.push({ entries, change: replaced(entries), revision: 1 })
+    const first = projector.items()
+    assert.equal(projector.items(), first)
+    projector.push({ entries, change: appended([]), revision: 2 })
+    assert.equal(projector.items(), first)
+  })
+
+  it('状態が変わるとitemsを組み直す', () => {
+    const entries = [durable(user_event(2, 'hi'))]
+    const projector = create_projector()
+    projector.push({ entries, change: replaced(entries), revision: 1 })
+    const first = projector.items()
+    const next = [...entries, durable(assistant_event(3, [text_block('done')]))]
+    projector.push({ entries: next, change: appended(next.slice(entries.length)), revision: 2 })
+    const second = projector.items()
+    assert.notEqual(second, first)
+    assert.deepEqual(second, project_entries(next))
+  })
+
+  it('空のreplaceで古い投影を失う', () => {
+    const entries = [durable(user_event(2, 'hi'))]
+    const projector = create_projector()
+    projector.push({ entries, change: replaced(entries), revision: 1 })
+    assert.deepEqual(projector.items(), project_entries(entries))
+    projector.push({ entries: [], change: replaced([]), revision: 2 })
+    assert.deepEqual(projector.items(), [])
   })
 })
 

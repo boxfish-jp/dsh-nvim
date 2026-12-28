@@ -22,17 +22,26 @@ function codec.decode_line(line)
 end
 
 function codec.split_buffer(buffered, chunk)
-  buffered = buffered .. chunk
+  local parts = {}
+  for index = 1, #buffered do
+    parts[index] = buffered[index]
+  end
   local lines = {}
+  local start = 1
   while true do
-    local stop = buffered:find('\n', 1, true)
+    local stop = chunk:find('\n', start, true)
     if stop == nil then
       break
     end
-    lines[#lines + 1] = buffered:sub(1, stop - 1)
-    buffered = buffered:sub(stop + 1)
+    parts[#parts + 1] = chunk:sub(start, stop - 1)
+    lines[#lines + 1] = table.concat(parts)
+    parts = {}
+    start = stop + 1
   end
-  return lines, buffered
+  if start <= #chunk then
+    parts[#parts + 1] = chunk:sub(start)
+  end
+  return lines, parts
 end
 
 local function is_id(value)
